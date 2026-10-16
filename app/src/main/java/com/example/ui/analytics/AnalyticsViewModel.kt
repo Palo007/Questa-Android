@@ -186,6 +186,8 @@ data class AnData(
     val views: List<AnView> = emptyList(),
     val metrics: List<AnMetric> = emptyList(),
     val events: List<AnEvent> = emptyList(),
+    /** False only for the placeholder before the inputs first emit; range clamping waits for it. */
+    val loaded: Boolean = false,
 )
 
 /** Opti `anMatcher` result (app.js:3478-3519). */
@@ -1030,7 +1032,7 @@ class AnalyticsViewModel(
     val data: StateFlow<AnData> = combine(baseInputs, storedViews, metricsJson, metricsLoaded, _prefs) { inp, rows, mj, loaded, p ->
         val views = if (rows.isEmpty() && !p.viewsTouched) seedViews else rows.map(::toView)
         val metrics = if (mj == null && loaded) seedMetrics else AnalyticsCalc.parseMetrics(mj)
-        AnData(inp.tasks, inp.rewards, inp.tags, inp.logs, views, metrics, AnalyticsCalc.allEvents(inp.tasks))
+        AnData(inp.tasks, inp.rewards, inp.tags, inp.logs, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AnData())
 
     init {
@@ -1068,13 +1070,16 @@ class AnalyticsViewModel(
         return AnalyticsCalc.window(p, AnalyticsCalc.span(d.events, now).first, now, noFloor)
     }
 
-    /** Opti `layout()`'s `normRange()` + `save()`, run when the tab is laid out. */
-    fun normalize() { val g = sliderGeom(); updatePrefs { AnalyticsCalc.normRange(it, g) } }
+    /**
+     * Opti `layout()`'s `normRange()` + `save()`, run when the tab is laid out. Opti lays out only after
+     * the data is loaded, so this is a no-op on the placeholder (its 90-day span would clamp the saved range).
+     */
+    fun normalize() { if (!data.value.loaded) return; val g = sliderGeom(); updatePrefs { AnalyticsCalc.normRange(it, g) } }
 
-    fun selectSnap(snap: String) { val g = sliderGeom(); updatePrefs { AnalyticsCalc.snapTo(it, g, snap) } }
+    fun selectSnap(snap: String) { if (!data.value.loaded) return; val g = sliderGeom(); updatePrefs { AnalyticsCalc.snapTo(it, g, snap) } }
 
     /** The slider commit on release (Opti `up()` -> save + refreshAnalytics). */
-    fun commitRange(p: AnPrefs) { val g = sliderGeom(); updatePrefs { AnalyticsCalc.normRange(it.copy(fromOff = p.fromOff, toOff = p.toOff, snap = p.snap), g) } }
+    fun commitRange(p: AnPrefs) { if (!data.value.loaded) return; val g = sliderGeom(); updatePrefs { AnalyticsCalc.normRange(it.copy(fromOff = p.fromOff, toOff = p.toOff, snap = p.snap), g) } }
 
     fun selectMetric(id: String) {
         updatePrefs { it.copy(activeMetric = id) }

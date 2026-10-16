@@ -904,7 +904,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
     val zone = vm.zone()
     val now = remember(d, p) { vm.nowMs() }
     LaunchedEffect(Unit) { vm.reloadMetrics() }
-    LaunchedEffect(d.events) { vm.normalize() }
+    LaunchedEffect(d.events, d.loaded) { vm.normalize() }
     LaunchedEffect(msg) { msg?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.consumeMessage() } }
 
     // live slider range while dragging (Opti repositions on move, re-renders on release)
