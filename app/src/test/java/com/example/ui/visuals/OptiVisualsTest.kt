@@ -36,12 +36,6 @@ class OptiVisualsTest {
         assertEquals(30.dp, cardRowMinHeight(CardPrefs()))
     }
 
-    @Test fun `interface width is the width pref or 480`() {
-        assertEquals(480.dp, appWidth(CardPrefs()))
-        assertEquals(720.dp, appWidth(CardPrefs(widthPx = 720)))
-        assertEquals(480.dp, appWidth(CardPrefs(widthPx = 0)))
-    }
-
     @Test fun `notes clamp is notesLines, none when off or empty`() {
         assertEquals(3, notesClamp("x", CardPrefs()))
         assertEquals(5, notesClamp("x", CardPrefs(notesLines = 5)))

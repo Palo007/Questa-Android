@@ -312,7 +312,7 @@ fun DashboardScreen(
             OptiNavBar(
                 tabs = tabs,
                 selected = selectedTab,
-                maxWidth = appWidth(cardPrefs),
+                maxWidth = androidx.compose.ui.unit.Dp.Infinity, // fills the phone width (no Interface width cap)
                 onSelect = { index ->
                     activityNav = com.example.ui.activity.activityNavOnTabSelect(activityNav, index)
                     viewModel.setSelectedTab(index)
@@ -345,9 +345,8 @@ fun DashboardScreen(
                 Column(
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // WP-8.18 (PX-88): `header,main{max-width:var(--appw)}` centered; --appw is the
-                    // Interface width pref (Opti applyWidth, app.js:2018).
-                    AppWidthColumn(appWidth(cardPrefs)) {
+                    // The dashboard fills the phone width; the PWA's Interface width cap (--appw) is not used.
+                    AppWidthColumn(androidx.compose.ui.unit.Dp.Infinity) {
                         // Opti <header> (renderStats); only the gear opens Settings. The ↻ runs the
                         // guarded manual sync (Settings "Sync now", incl. the Pull/Push choice); G-39.
                         OptiHeader(

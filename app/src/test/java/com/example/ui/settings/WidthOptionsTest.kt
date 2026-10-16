@@ -8,16 +8,17 @@ import org.junit.Test
 /** WP-8.15 (PX-88): Opti's Appearance choices, labels and defaults (app.js:6823-6894, :2018, :220). */
 class WidthOptionsTest {
 
-    @Test fun widths_are_430_560_720_3000_in_Opti_order() {
-        assertEquals(listOf("Slim" to 430, "Medium" to 560, "Wide" to 720, "Full" to 3000), WIDTH_OPTIONS)
-    }
-
-    @Test fun default_width_is_480_and_reads_Custom() {
+    /** No Settings row any more, but the `width_px` pref keeps Opti's default for the backup round trip. */
+    @Test fun default_width_pref_is_still_480() {
         assertEquals(480, CardPrefs().widthPx)
         assertEquals(480, UiPrefsOverlay.DEFAULT_WIDTH)
-        assertEquals("Custom", AppearanceTexts.widthLabel(480))
-        assertEquals("Slim", AppearanceTexts.widthLabel(430))
-        assertEquals("Full", AppearanceTexts.widthLabel(3000))
+    }
+
+    /** The hide-diagnostics hint names only what FeedFilters hides; conflicts have their own toggle. */
+    @Test fun hide_diag_hint_does_not_mention_conflicts() {
+        assertEquals(false, AppearanceTexts.HIDE_DIAG_DESC.contains("conflict", ignoreCase = true))
+        assertEquals(true, FeedFilters(hideSyncDiag = true, hideConflictDecisions = false).shows("conflictResolved"))
+        FeedFilters.DIAGNOSTIC_KINDS.forEach { assertEquals(false, FeedFilters(hideSyncDiag = true).shows(it)) }
     }
 
     @Test fun note_lines_options_and_labels() {

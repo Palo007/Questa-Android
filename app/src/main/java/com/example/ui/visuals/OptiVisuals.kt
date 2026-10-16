@@ -77,9 +77,6 @@ object OptiDims {
     const val TOAST_RADIUS = 20
 }
 
-/** Opti `applyWidth` (app.js:2018): `--appw = (S.prefs.width || 480) px`. */
-fun appWidth(p: CardPrefs): Dp = (if (p.widthPx > 0) p.widthPx else CardPrefs.DEFAULT_WIDTH_PX).dp
-
 /** Opti `applyCardThick` (app.js:2019): the card min height, `32 + (cardThick || 0)` px. */
 fun cardMinHeight(p: CardPrefs): Dp = (OptiDims.CARD_BASE_MIN_H + p.cardThick.coerceIn(0, 60)).dp
 

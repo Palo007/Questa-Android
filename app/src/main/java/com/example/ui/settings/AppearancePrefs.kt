@@ -9,19 +9,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /**
- * WP-8.15 (PX-88): Opti's Appearance choices (`openOpt('width')` / `openOpt('notes')`,
- * app.js:6874-6894) and the row values of `openCat('appearance')` (app.js:6823-6851).
- * The default width 480 (app.js:2018, :220) is not one of the options, so its row reads "Custom".
+ * WP-8.15 (PX-88): Opti's Appearance choices (`openOpt('notes')`, app.js:6874-6894) and the row
+ * values of `openCat('appearance')` (app.js:6823-6851). The PWA's Interface width row is not shown
+ * on Android (the phone fills the screen); `width_px` is kept only for the backup round trip.
  */
-val WIDTH_OPTIONS: List<Pair<String, Int>> = listOf("Slim" to 430, "Medium" to 560, "Wide" to 720, "Full" to 3000)
-
 val NOTES_OPTIONS: List<Pair<String, Int>> = listOf("Off" to 0, "1 line" to 1, "2 lines" to 2, "3 lines" to 3, "5 lines" to 5)
 
 object AppearanceTexts {
-    const val WIDTH_LABEL = "Interface width"
-    const val WIDTH_DESC = "Caps the width on a monitor and keeps it centered."
-    const val WIDTH_TITLE = "Interface width"
-    const val WIDTH_HINT = "On a phone it always fills the screen. This caps the width on a monitor and keeps it centered."
     const val NOTES_LABEL = "Note lines"
     const val NOTES_DESC = "Lines of a task's notes shown in the list preview."
     const val NOTES_TITLE = "Note lines on cards"
@@ -31,15 +25,15 @@ object AppearanceTexts {
     const val STREAKS_LABEL = "Streak badges"
     const val STREAKS_DESC = "Show the 🔥 streak count on daily cards. Streaks keep counting either way."
     const val HIDE_DIAG_LABEL = "Hide sync & diagnostic events"
-    const val HIDE_DIAG_DESC = "Hide background sync (conflict resolved) and diagnostic events from the Activity Feed."
+    /** Matches [FeedFilters.DIAGNOSTIC_KINDS]; conflict decisions have their own toggle. */
+    const val HIDE_DIAG_DESC = "Hide diagnostic events (app lifecycle, storage, clock skew and clock resets, quota errors) from the Activity Feed."
     const val HIDE_CONFLICTS_LABEL = "Hide conflict decisions"
     const val HIDE_CONFLICTS_DESC = "Hide sync conflict resolution events from the Activity Feed."
+    const val PAUSE_LABEL = "Pause tracking"
+    const val PAUSE_DESC = "Prevent HP loss and streak breaks when away. Dailies still give rewards."
     const val HAPTICS_HINT = "Vibration feedback when you tap buttons, check tasks, and complete dailies. Requires device support."
     const val HAPTICS_DND = "If buzz() returns \"accepted\" but no vibration is felt: Android DND / Silent mode suppresses vibration silently. The API has no way to detect this."
     const val AVATAR_TIP = "Type an emoji, or upload a PNG, JPEG or GIF (max 1 MB) to use as your avatar. An uploaded image takes priority over the emoji."
-
-    /** Opti `widthLabels[wv] || 'Custom'`. */
-    fun widthLabel(px: Int): String = WIDTH_OPTIONS.firstOrNull { it.second == px }?.first ?: "Custom"
 
     /** Opti `nl === 0 ? 'Off' : nl + ' line' + (nl === 1 ? '' : 's')`. */
     fun notesLabel(n: Int): String = if (n == 0) "Off" else "$n line" + (if (n == 1) "" else "s")

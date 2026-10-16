@@ -109,7 +109,7 @@ class A11ySemanticsTest {
     @Test
     fun settingsToggleRows_haveSwitchRoleAndState() {
         rule.setContent {
-            SettingsScreen(SettingsUiState(category = "activityFeed", paused = true), object : SettingsActions {})
+            SettingsScreen(SettingsUiState(paused = true), object : SettingsActions {})
         }
         rule.onNodeWithTag("toggle_pause")
             .assert(role(Role.Switch)).assert(toggle(true)).assert(hasContentDescription("Pause tracking"))
