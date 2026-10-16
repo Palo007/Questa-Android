@@ -150,9 +150,6 @@ data class Adherence(val d: Long, val pct: Double, val done: Int, val tot: Int)
 
 data class CompareSeries(val days: List<Long>, val metrics: List<AnMetric>, val per: Map<String, Map<Long, Double>>)
 
-/** The metric detail charts: [cumulative] is the sparse anRepsSeries, [daily] and [breakdown] are zero-filled (anFillDays). */
-data class DetailCharts(val cumulative: List<DayVal>, val daily: List<DayVal>, val breakdown: List<LabelVal>, val compare: CompareSeries)
-
 sealed class AnBucket {
     data class Day(val series: List<DayVal>, val dayMap: Map<Long, Double>) : AnBucket()
     data class Cat(val rows: List<AnRow>) : AnBucket()
@@ -469,14 +466,10 @@ object AnalyticsCalc {
         return Milestones(r.total, r.taps, big, bigV, act.size, repDays, first, r.matched)
     }
 
-    /** Opti `anBreakdown` (Opti 5cab7e9; week = Monday date, month = yyyy-MM): zero-fills days first, then buckets. */
-    fun breakdown(events: List<AnEvent>, m: AnMetric?, from: Long, to: Long, mode: String, zone: ZoneId): List<LabelVal> =
-        breakdownOf(repsSeries(events, m, from, to, zone), from, to, mode, zone)
-
-    /** [breakdown] over a known sparse reps series: `anFillDays`, then sum per week or month. */
-    fun breakdownOf(series: List<DayVal>, from: Long, to: Long, mode: String, zone: ZoneId): List<LabelVal> {
+    /** Opti `anBreakdown` (week = Monday date, month = yyyy-MM). */
+    fun breakdown(events: List<AnEvent>, m: AnMetric?, from: Long, to: Long, mode: String, zone: ZoneId): List<LabelVal> {
         val b = HashMap<String, Double>()
-        fillDays(series, from, to, zone).forEach { s ->
+        repsSeries(events, m, from, to, zone).forEach { s ->
             val k = if (mode == "month") monthKey(s.d, zone) else mondayKey(s.d, zone)
             b[k] = (b[k] ?: 0.0) + s.v
         }
@@ -495,38 +488,52 @@ object AnalyticsCalc {
         return CompareSeries(days.toList(), metrics, per)
     }
 
-    // ---- chart zero-fill (CR-KT-006 = Opti 5cab7e9 `anFillDays`) ------------------------------------
-    // Only the metric's "reps per day" chart and [breakdown] are filled, as in the PWA. Cumulative,
-    // compare and custom views stay sparse (PWA svgSpark(series), anCompareSeries, renderView).
+    // ---- gap fill (Questa, 2026-09-26): charts show empty days/weeks/months as 0, not skipped ----------
+    // The calc functions above stay PWA-exact (golden tests); only the chart inputs are filled.
+    // An empty input stays empty so the chart still says "No data". from <= 0 (unbounded) is not filled.
+    // Accepted divergence DIV-KT-006 (CR-KT-006): every chart (views, cumulative, compare, breakdown) fills
+    // from the window start. Do NOT narrow this to the PWA's anFillDays: that was done and reverted.
 
-    /**
-     * [DEFERRED_OPEN_QUESTION] PWA `AN_FILL_MAX_DAYS`: the fill keeps only the last 3700 days before
-     * `to`, so a longer window drops the older days' reps from [breakdown] buckets. Legacy quirk,
-     * mirrored exactly.
-     */
-    const val FILL_MAX_DAYS = 3700
-
-    /**
-     * Opti `anFillDays`: every local day from max(day of [from], first series day) to the day of [to],
-     * 0 where the series has no point; at most [FILL_MAX_DAYS] back from `to`. Steps with
-     * [nextLocalDay] (DST-safe). An empty series stays empty (the chart says "No data").
-     */
-    fun fillDays(series: List<DayVal>, from: Long, to: Long, zone: ZoneId): List<DayVal> {
-        if (series.isEmpty()) return emptyList()
-        val have = HashMap<Long, Double>(); series.forEach { have[it.d] = it.v }
-        val out = ArrayList<DayVal>()
-        val end = localDayKey(to, zone)
-        var d = max(localDayKey(from, zone), series[0].d)
-        if (end - d > FILL_MAX_DAYS * DAY) d = localDayKey(end - FILL_MAX_DAYS * DAY, zone)
-        while (d <= end) { out += DayVal(d, have[d] ?: 0.0); d = nextLocalDay(d, zone) }
+    /** Every local day key in [from, to]. */
+    fun dayKeys(from: Long, to: Long, zone: ZoneId): List<Long> {
+        val out = ArrayList<Long>()
+        var x = localDayKey(from, zone); val end = localDayKey(to, zone)
+        while (x <= end) { out += x; x = nextLocalDay(x, zone) }
         return out
     }
 
-    /** The metric detail charts (Opti `anDetailDashboard`). */
-    fun detailCharts(d: AnData, m: AnMetric?, from: Long, to: Long, bdMode: String, zone: ZoneId): DetailCharts {
-        val s = repsSeries(d.events, m, from, to, zone)
-        return DetailCharts(s, fillDays(s, from, to, zone), breakdownOf(s, from, to, bdMode, zone), compareSeries(d.events, d.metrics, from, to, zone))
+    /** Every week (Monday date) or month (yyyy-MM) label in [from, to], in the keys [breakdown] and [bucket] use. */
+    fun periodKeys(from: Long, to: Long, mode: String, zone: ZoneId): List<String> {
+        val out = ArrayList<String>()
+        val end = localDate(to, zone)
+        var d = localDate(from, zone).let { if (mode == "month") it.withDayOfMonth(1) else it.minusDays((it.dayOfWeek.value - 1).toLong()) }
+        while (!d.isAfter(end)) {
+            out += if (mode == "month") "%04d-%02d".format(d.year, d.monthValue) else d.toString()
+            d = if (mode == "month") d.plusMonths(1) else d.plusWeeks(1)
+        }
+        return out
     }
+
+    fun fillDays(s: List<DayVal>, from: Long, to: Long, zone: ZoneId): List<DayVal> {
+        if (s.isEmpty() || from <= 0) return s
+        val m = s.associate { it.d to it.v }
+        return dayKeys(from, to, zone).map { DayVal(it, m[it] ?: 0.0) }
+    }
+
+    fun fillPeriods(rows: List<LabelVal>, from: Long, to: Long, mode: String, zone: ZoneId): List<LabelVal> {
+        if (rows.isEmpty() || from <= 0) return rows
+        val m = rows.associate { it.label to it.v }
+        return periodKeys(from, to, mode, zone).map { LabelVal(it, m[it] ?: 0.0) }
+    }
+
+    fun fillRows(rows: List<AnRow>, from: Long, to: Long, mode: String, zone: ZoneId): List<AnRow> {
+        if (rows.isEmpty() || from <= 0) return rows
+        val m = rows.associate { it.label to it.v }
+        return periodKeys(from, to, mode, zone).map { AnRow(it, m[it] ?: 0.0) }
+    }
+
+    fun fillCompare(c: CompareSeries, from: Long, to: Long, zone: ZoneId): CompareSeries =
+        if (c.days.isEmpty() || from <= 0) c else c.copy(days = dayKeys(from, to, zone))
 
     // ---- views ----------------------------------------------------------------------------------------
     /** Opti `anViewItems`. */
@@ -707,16 +714,15 @@ object AnalyticsCalc {
         if (bucket is AnBucket.Cat) {
             if (chart == "line" || chart == "heatmap") chart = "bar"
             if (chart == "list") return ViewBody.ListRows(bucket.rows)
-            return ViewBody.Bars(bucket.rows)
+            return ViewBody.Bars(if (v.group == "week" || v.group == "month") fillRows(bucket.rows, from, to, v.group, zone) else bucket.rows)
         }
-        // PWA renderView never zero-fills a view (CR-KT-006 parity).
         val b = bucket as AnBucket.Day
-        val series = b.series
+        val filled = fillDays(b.series, from, to, zone)
         return when (chart) {
             "heatmap" -> ViewBody.Heatmap(heatmapCells(from, to, b.dayMap, max(1.0, b.dayMap.values.maxOrNull() ?: 0.0), zone))
-            "list" -> ViewBody.ListRows(series.map { AnRow(fmtDate(it.d, zone), it.v) }.asReversed())
-            "bar" -> ViewBody.Bars(series.map { AnRow(fmtDate(it.d, zone), it.v) })
-            else -> ViewBody.Line(SeriesChart(series, false, "var(--accent)", 80, series.map { "📅 " + fmtDate(it.d, zone) + "\n" + loc(it.v, locale) }))
+            "list" -> ViewBody.ListRows(b.series.map { AnRow(fmtDate(it.d, zone), it.v) }.asReversed())
+            "bar" -> ViewBody.Bars(filled.map { AnRow(fmtDate(it.d, zone), it.v) })
+            else -> ViewBody.Line(SeriesChart(filled, false, "var(--accent)", 80, filled.map { "📅 " + fmtDate(it.d, zone) + "\n" + loc(it.v, locale) }))
         }
     }
 

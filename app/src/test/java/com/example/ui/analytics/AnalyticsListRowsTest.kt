@@ -47,31 +47,50 @@ class AnalyticsListRowsTest {
         assertEquals(listOf(1.0, 2.0, 1.0), rows.map { it.v })
     }
 
-    // CR-KT-006 parity: PWA renderView/anBucket never zero-fill a custom view (only the metric's
-    // "reps per day" and "by week/month" charts are filled, see AnalyticsFillParityTest).
     @Test
-    fun barChart_dayBucket_keepsOldestFirst_sparseLikePwa() {
+    fun barChart_dayBucket_keepsOldestFirst_withEmptyDaysAsZero() {
         val body = AnalyticsCalc.renderView(view("bar"), data, AnPrefs(), from, to, now, zone, Locale.US)
         assertTrue("bar chart on a day bucket is Bars, got $body", body is ViewBody.Bars)
         val rows = (body as ViewBody.Bars).rows
-        assertEquals(listOf("2026-09-03", "2026-09-05", "2026-09-10"), rows.map { it.label })
-        assertEquals(listOf(1.0, 2.0, 1.0), rows.map { it.v })
+        assertEquals((1..20).map { "2026-09-%02d".format(it) }, rows.map { it.label })
+        assertEquals(listOf(1.0, 2.0, 1.0), rows.filter { it.v > 0 }.map { it.v })
+        assertEquals(0.0, rows.first { it.label == "2026-09-04" }.v, 0.0)
     }
 
     @Test
-    fun lineChart_dayBucket_sparseLikePwa() {
+    fun lineChart_dayBucket_fillsEveryDayOfWindow() {
         val body = AnalyticsCalc.renderView(view("line"), data, AnPrefs(), from, to, now, zone, Locale.US) as ViewBody.Line
         val s = body.chart.series
-        assertEquals(3, s.size)
-        assertEquals(3, body.chart.tips!!.size)
+        assertEquals(20, s.size)
+        assertEquals(20, body.chart.tips!!.size)
         assertEquals(4.0, s.sumOf { it.v }, 0.0)
     }
 
     @Test
-    fun barChart_weekBucket_onlyWeeksWithEvents() {
+    fun barChart_weekBucket_fillsEmptyWeeks() {
         val v = AnView(id = "v2", name = "Created", source = "created", group = "week", chart = "bar")
         val rows = (AnalyticsCalc.renderView(v, data, AnPrefs(), from, to, now, zone, Locale.US) as ViewBody.Bars).rows
-        assertEquals(listOf("2026-08-31", "2026-09-07"), rows.map { it.label })
-        assertEquals(listOf(3.0, 1.0), rows.map { it.v })
+        // Mondays covering 2026-09-01 .. 2026-09-20: Aug 31, Sep 7, Sep 14.
+        assertEquals(listOf("2026-08-31", "2026-09-07", "2026-09-14"), rows.map { it.label })
+        assertEquals(listOf(3.0, 1.0, 0.0), rows.map { it.v })
+    }
+
+    @Test
+    fun fill_emptyInputStaysEmpty_soChartSaysNoData() {
+        assertEquals(emptyList<DayVal>(), AnalyticsCalc.fillDays(emptyList(), from, to, zone))
+        assertEquals(emptyList<LabelVal>(), AnalyticsCalc.fillPeriods(emptyList(), from, to, "month", zone))
+    }
+
+    @Test
+    fun fillPeriods_monthKeysSpanWindow() {
+        val r = AnalyticsCalc.fillPeriods(listOf(LabelVal("2026-09", 5.0)), ms(2026, 7, 15), ms(2026, 10, 2), "month", zone)
+        assertEquals(listOf("2026-07", "2026-08", "2026-09", "2026-10"), r.map { it.label })
+        assertEquals(listOf(0.0, 0.0, 5.0, 0.0), r.map { it.v })
+    }
+
+    @Test
+    fun fillCompare_daysCoverWindow() {
+        val c = CompareSeries(listOf(ms(2026, 9, 5, 0)), emptyList(), emptyMap())
+        assertEquals(20, AnalyticsCalc.fillCompare(c, from, to, zone).days.size)
     }
 }
