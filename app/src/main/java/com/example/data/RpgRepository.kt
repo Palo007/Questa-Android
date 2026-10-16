@@ -460,8 +460,12 @@ class RpgRepository(
 
     suspend fun uncompleteTask(taskId: String): Boolean {
         val task = taskDao.getTaskByIdSync(taskId) ?: return false
+        // The PWA un-ticks only a done task (`toggle`: `if(t.done){ uncompleteDaily(t) }`,
+        // `t.done? uncompleteTodo(t) : ...`, Opti 3581f49 app.js:6268/6272): no char/task write
+        // and no `uncomplete` event otherwise, so a double tap cannot log a spurious un-tick.
+        if (!task.done) return false
         val char = getCharacterSync()
-        
+
         val (updatedChar, updatedTask) = RpgEngine.uncompleteTask(char, task, pauseState().paused, hlcClock.now())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
