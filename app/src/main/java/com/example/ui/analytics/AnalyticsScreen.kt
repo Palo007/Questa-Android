@@ -772,13 +772,16 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
     val model = remember(d, p, from, to) {
         object {
             val reps = AnalyticsCalc.cumulativeReps(d.events, m, from, to)
-            val series = AnalyticsCalc.fillDays(AnalyticsCalc.repsSeries(d.events, m, from, to, zone), from, to, zone)
             val mile = AnalyticsCalc.milestones(d.events, m, now, zone)
             val bdMode = if (days > 120) "month" else "week"
-            val bd = AnalyticsCalc.fillPeriods(AnalyticsCalc.breakdown(d.events, m, from, to, bdMode, zone), from, to, bdMode, zone)
+            // CR-KT-006 parity: cumulative + compare sparse, reps-per-day + breakdown filled (PWA anFillDays)
+            val charts = AnalyticsCalc.detailCharts(d, m, from, to, bdMode, zone)
+            val series = charts.cumulative
+            val daily = charts.daily
+            val bd = charts.breakdown
             val yr = AnalyticsCalc.rollup(d.events, m, "year", now, zone)
             val totals = d.metrics.map { mm -> mm to AnalyticsCalc.cumulativeReps(d.events, mm, from, to) }
-            val cmp = AnalyticsCalc.fillCompare(AnalyticsCalc.compareSeries(d.events, d.metrics, from, to, zone), from, to, zone)
+            val cmp = charts.compare
             val adh = AnalyticsCalc.adherence(d.events, from, to, zone)
             val inten = AnalyticsCalc.intensity(d.events, from, to, zone)
             val streaks = AnalyticsCalc.streaks(d.tasks)
@@ -808,7 +811,7 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
 
     AnSection("$mname — reps per day")
     FullCard("Repetitions done each day") {
-        SparkChart(SeriesChart(model.series, false, "var(--mp)", 60, model.series.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n🔁 " + AnalyticsCalc.loc(it.v, locale) + " reps" }))
+        SparkChart(SeriesChart(model.daily, false, "var(--mp)", 60, model.daily.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n🔁 " + AnalyticsCalc.loc(it.v, locale) + " reps" }))
     }
     AnSection("$mname — by ${model.bdMode}")
     FullCard { BarsChart(model.bd.map { it.label }, model.bd.map { it.v }, T.Accent, locale) }
