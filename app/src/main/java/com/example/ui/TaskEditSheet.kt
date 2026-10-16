@@ -546,11 +546,11 @@ fun TaskEditSheet(
                     .border(1.dp, BorderLavender, RoundedCornerShape(16.dp))
                     .animateContentSize()
             ) {
-                var first = true
+                // Difficulty is always the first row; every other row gets a divider above it.
+                // (A mutable "first" flag breaks when only one row recomposes.)
                 val row: @Composable (String, ImageVector, String, String, Boolean, @Composable ColumnScope.() -> Unit) -> Unit =
                     { key, icon, label, summary, on, content ->
-                        if (!first) HorizontalDivider(color = BorderLavender.copy(alpha = 0.4f), thickness = 1.dp)
-                        first = false
+                        if (key != "difficulty") HorizontalDivider(color = BorderLavender.copy(alpha = 0.4f), thickness = 1.dp)
                         PropertyRow(key, icon, label, summary, on, openRow == key, { toggleRow(key) }, content)
                     }
 
