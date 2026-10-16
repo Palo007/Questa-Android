@@ -2,6 +2,8 @@ package com.example.ui.gestures
 
 import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -42,6 +44,8 @@ class HabitButtonsEditorTest {
             )
         }
         rule.waitForIdle()
+        rule.onNodeWithTag("edit_row_buttons").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
         rule.onNodeWithTag("habit_up_toggle").performScrollTo().performClick()
         rule.onNodeWithTag("save_task_button").performScrollTo().performClick()
         rule.waitForIdle()
@@ -61,6 +65,8 @@ class HabitButtonsEditorTest {
             )
         }
         rule.waitForIdle()
+        rule.onNodeWithTag("edit_row_buttons").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
         rule.onNodeWithTag("habit_up_toggle").performScrollTo().performClick()
         rule.onNodeWithTag("habit_down_toggle").performScrollTo().performClick()
         rule.onNodeWithTag("save_task_button").performScrollTo().performClick()
@@ -78,6 +84,8 @@ class HabitButtonsEditorTest {
                 onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, d -> savedDown = d },
             )
         }
+        rule.waitForIdle()
+        rule.onNodeWithTag("edit_row_buttons").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         rule.onNodeWithTag("habit_down_toggle").performScrollTo().performClick()
         rule.onNodeWithTag("save_task_button").performScrollTo().performClick()

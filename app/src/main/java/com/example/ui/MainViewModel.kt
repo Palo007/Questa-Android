@@ -606,19 +606,6 @@ class MainViewModel(
             initialValue = false
         )
 
-    val isSaveButtonTop: StateFlow<Boolean> = syncDataStore.isSaveButtonTop
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = true
-        )
-
-    fun setSaveButtonTop(isTop: Boolean) {
-        viewModelScope.launch {
-            syncDataStore.setSaveButtonTop(isTop)
-        }
-    }
-
     val hapticsEnabled: StateFlow<Boolean> = syncDataStore.hapticsEnabled
         .stateIn(
             scope = viewModelScope,

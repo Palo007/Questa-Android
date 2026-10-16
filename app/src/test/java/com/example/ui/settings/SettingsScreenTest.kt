@@ -216,12 +216,14 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `interaction category - haptics, save button, notifications row`() {
+    fun `interaction category - haptics and notifications rows, no save button row`() {
         val a = RecordingActions()
         rule.setContent { SettingsScreen(SettingsUiState(category = "interaction"), a) }
         rule.onNodeWithText("⚙️ Interaction").assertIsDisplayed()
         rule.onNodeWithText("Haptics").assertIsDisplayed()
-        rule.onNodeWithText("Save button position").assertIsDisplayed()
+        rule.onNodeWithText("Save button position").assertDoesNotExist()
+        rule.onNodeWithTag("toggle_saveBtnTop").assertDoesNotExist()
+        rule.onNodeWithText("Show reminder notifications on this phone.").assertIsDisplayed()
         rule.onNodeWithText("Off ›").performClick()
         assertTrue("option:notifications" in a.calls)
     }
@@ -237,15 +239,17 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `activity feed category - pause tracking toggle`() {
+    fun `main sheet - pause tracking toggle right after the character block`() {
         val b = FakeSettingsBackend()
         val vm = newVm(b)
-        vm.openCategory("activityFeed")
         rule.setContent {
             val s = vm.state.value
             SettingsScreen(s, vm)
         }
-        rule.onNodeWithText("Pause tracking").assertIsDisplayed()
+        rule.onNodeWithText("Pause tracking").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(AppearanceTexts.PAUSE_DESC).assertIsDisplayed()
+        val top = { tag: String -> rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top }
+        assertTrue(top("toggle_pause") < top("cat_row"))
         rule.onNodeWithTag("toggle_pause").performClick()
         rule.waitForIdle()
         assertTrue("pause:true" in b.calls)

@@ -182,6 +182,8 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             ) { actions.close() }
         }
         CharacterRow(state, actions)
+        // Gameplay setting: on the main sheet, right after the character name / avatar block.
+        ToggleSetting(AppearanceTexts.PAUSE_LABEL, AppearanceTexts.PAUSE_DESC, state.paused, "toggle_pause") { actions.setPaused(it) }
         // Opti .catBtnRow: wrap, gap 10px; .catBtn flex 1 1 30%, min-width 140px.
         OptiFlexRow(Modifier.fillMaxWidth().testTag("cat_row"), basis = 0.3f, gap = 10.dp, minItemWidth = 140.dp) {
             CatButton("🎨", "Appearance", "cat_appearance") { actions.openCategory("appearance") }
@@ -428,7 +430,6 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             when (key) {
                 "appearance" -> {
-                    MultiSetting(AppearanceTexts.WIDTH_LABEL, AppearanceTexts.WIDTH_DESC, AppearanceTexts.widthLabel(state.card.widthPx), "multi_width") { actions.openOption("width") }
                     MultiSetting(AppearanceTexts.NOTES_LABEL, AppearanceTexts.NOTES_DESC, AppearanceTexts.notesLabel(state.card.notesLines), "multi_notes") { actions.openOption("notes") }
                     CardThickSetting(state.card.cardThick) { actions.setCardThick(it) }
                     ToggleSetting(AppearanceTexts.STREAKS_LABEL, AppearanceTexts.STREAKS_DESC, state.card.showStreaks, "toggle_showStreaks") { actions.setShowStreaks(it) }
@@ -436,13 +437,11 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
                 "interaction" -> {
                     // WP-8.15: tapping the label opens Opti's Haptics menu (diagnostics + Test vibration).
                     ToggleSetting("Haptics", "Vibration on taps and completions.", state.haptics, "toggle_haptics", onLabelClick = { actions.openOption("haptics") }) { actions.setHaptics(it) }
-                    ToggleSetting("Save button position", "Top = centered next to title; Bottom = at foot of sheet.", state.saveBtnTop, "toggle_saveBtnTop") { actions.setSaveBtnTop(it) }
-                    MultiSetting("Notifications", "Browser-based notification permission and status.", if (state.notificationsEnabled) "On" else "Off", "multi_notifications") { actions.openOption("notifications") }
+                    MultiSetting("Notifications", "Show reminder notifications on this phone.", if (state.notificationsEnabled) "On" else "Off", "multi_notifications") { actions.openOption("notifications") }
                 }
                 "activityFeed" -> {
                     ToggleSetting(AppearanceTexts.HIDE_DIAG_LABEL, AppearanceTexts.HIDE_DIAG_DESC, state.feed.hideSyncDiag, "toggle_hideSyncDiag") { actions.setHideSyncDiag(it) }
                     ToggleSetting(AppearanceTexts.HIDE_CONFLICTS_LABEL, AppearanceTexts.HIDE_CONFLICTS_DESC, state.feed.hideConflictDecisions, "toggle_hideConflictDecisions") { actions.setHideConflictDecisions(it) }
-                    ToggleSetting("Pause tracking", "Prevent HP loss and streak breaks when away. Dailies still give rewards.", state.paused, "toggle_pause") { actions.setPaused(it) }
                 }
                 else -> Unit
             }
@@ -504,13 +503,6 @@ private fun OptionMenu(key: String, state: SettingsUiState, actions: SettingsAct
                             }
                             Text(dm.first, fontSize = 12.sp, color = OptiRootTokens.Muted)
                         }
-                    }
-                }
-                "width" -> {
-                    Text(AppearanceTexts.WIDTH_TITLE, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
-                    Hint(AppearanceTexts.WIDTH_HINT)
-                    OptiFlexRow(Modifier.fillMaxWidth(), gap = 6.dp) {
-                        WIDTH_OPTIONS.forEach { (label, px) -> Choice(label, state.card.widthPx == px, "width_$px") { actions.setWidth(px) } }
                     }
                 }
                 "notes" -> {
