@@ -39,6 +39,8 @@ class AnalyticsGoldenTest {
         }
         val fixture: JsonObject by lazy { Json.parseToJsonElement(res("fixture.json")).jsonObject }
         val golden: JsonObject by lazy { Json.parseToJsonElement(res("goldens.json")).jsonObject }
+        /** CR-KT-006: PWA anFillDays/anBreakdown at 3581f49 over the same sparse series (gen_fill_goldens.js). */
+        val fillGolden: JsonObject by lazy { Json.parseToJsonElement(res("fill_goldens.json")).jsonObject }
         val zone: ZoneId = ZoneId.of("Europe/Bratislava")
         val now: Long get() = fixture.getValue("now").jsonPrimitive.long
 
@@ -133,8 +135,16 @@ class AnalyticsGoldenTest {
                 assertEquals("$name/${m.id} matched", e.getValue("matched").jsonPrimitive.int, r.matched)
                 assertEquals("$name/${m.id} byTask", e.getValue("byTask").jsonObject.mapValues { it.value.d() }, r.byTask.toMap())
                 assertDayVals("$name/${m.id} series", c.getValue("series").jsonArray[i].jsonArray, AnalyticsCalc.repsSeries(data.events, m, from, to, zone))
-                assertLabelVals("$name/${m.id} week", c.getValue("breakdownWeek").jsonArray[i].jsonArray, AnalyticsCalc.breakdown(data.events, m, from, to, "week", zone))
-                assertLabelVals("$name/${m.id} month", c.getValue("breakdownMonth").jsonArray[i].jsonArray, AnalyticsCalc.breakdown(data.events, m, from, to, "month", zone))
+                // CR-KT-006: the PWA breakdown fills days first (anFillDays, 3581f49), so it is checked against fill_goldens.json.
+                val fc = fillGolden.getValue("fixture").jsonObject.getValue(name).jsonObject
+                assertLabelVals("$name/${m.id} week", fc.getValue("breakdownWeek").jsonArray[i].jsonArray, AnalyticsCalc.breakdown(data.events, m, from, to, "week", zone))
+                assertLabelVals("$name/${m.id} month", fc.getValue("breakdownMonth").jsonArray[i].jsonArray, AnalyticsCalc.breakdown(data.events, m, from, to, "month", zone))
+                // Detail charts: cumulative stays sparse, reps-per-day is anFillDays, breakdown is anBreakdown.
+                val ch = AnalyticsCalc.detailCharts(data, m, from, to, "week", zone)
+                assertDayVals("$name/${m.id} cumulative", c.getValue("series").jsonArray[i].jsonArray, ch.cumulative)
+                assertDayVals("$name/${m.id} daily", fc.getValue("fill").jsonArray[i].jsonArray, ch.daily)
+                assertLabelVals("$name/${m.id} chart week", fc.getValue("breakdownWeek").jsonArray[i].jsonArray, ch.breakdown)
+                assertEquals("$name/${m.id} chart compare", AnalyticsCalc.compareSeries(data.events, metrics, from, to, zone), ch.compare)
             }
             val cmp = AnalyticsCalc.compareSeries(data.events, metrics, from, to, zone)
             val ec = c.getValue("compare").jsonObject
