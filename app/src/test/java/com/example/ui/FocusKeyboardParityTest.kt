@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -70,6 +71,12 @@ class FocusKeyboardParityTest {
                 onSave = { _, title, _, _, _, checklist, t, _, _, _, _, _, _, _ -> saves += Saved(title, checklist); savedTags += t },
             )
         }
+        rule.waitForIdle()
+    }
+
+    /** Option B: opens a property row of the edit sheet (its controls are hidden until then). */
+    private fun openRow(key: String) {
+        rule.onNodeWithTag("edit_row_$key").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
@@ -265,6 +272,7 @@ class FocusKeyboardParityTest {
 
     @Test fun `Enter in the new tag name adds the tag and does not save the task`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("work")
@@ -276,6 +284,7 @@ class FocusKeyboardParityTest {
     // Opti addTagToEdit clears #eTagInput even when addTag refused the name (app.js:3299-3301).
     @Test fun `a blank tag name is refused and the input is cleared`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("   ")
@@ -289,6 +298,7 @@ class FocusKeyboardParityTest {
     // Opti addTag reuses a tag whose name matches ignoring case and attaches it (app.js:3259, 3300).
     @Test fun `a tag name matching an existing tag in another case reuses and attaches it`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()), listOf(TagEntity("g1", "Work", "#4488ff", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())))
+        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("work")
@@ -301,6 +311,7 @@ class FocusKeyboardParityTest {
 
     @Test fun `a new tag is attached to the task being edited`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput(" Home ")
@@ -331,6 +342,7 @@ class FocusKeyboardParityTest {
      * clipped to zero bounds and the injected tap lands outside it.
      */
     private fun clickTagChip(name: String) {
+        if (rule.onAllNodesWithTag("task_tag_$name").fetchSemanticsNodes().isEmpty()) openRow("tags")
         rule.onNodeWithTag("task_tag_$name").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
     }

@@ -3,6 +3,8 @@ package com.example.ui.gestures
 import android.app.Application
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -34,6 +36,8 @@ class QuickLogEditorWiringTest {
                 onSave = { _, _, _, _, _, _, _, _, _, _, _, q, _, _ -> saved = q; saves++ },
             )
         }
+        rule.waitForIdle()
+        rule.onNodeWithTag("edit_row_shortcut").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         rule.onNodeWithTag("quicklog_editor").performScrollTo()
         rule.onNode(hasText("+1 and −1")).performClick()
