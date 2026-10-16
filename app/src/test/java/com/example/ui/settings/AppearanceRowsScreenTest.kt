@@ -3,6 +3,8 @@ package com.example.ui.settings
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -44,34 +46,28 @@ class AppearanceRowsScreenTest {
         val a = AppearanceActions()
         rule.setContent { SettingsScreen(SettingsUiState(category = "appearance"), a) }
         rule.onNodeWithText("🎨 Appearance").assertIsDisplayed()
-        rule.onNodeWithText("Interface width").assertIsDisplayed()
-        rule.onNodeWithText("Custom ›").assertIsDisplayed()
+        rule.onNodeWithText("Interface width").assertDoesNotExist()
+        rule.onNodeWithTag("multi_width").assertDoesNotExist()
         rule.onNodeWithText("Note lines").assertIsDisplayed()
         rule.onNodeWithText("3 lines ›").assertIsDisplayed()
         rule.onNodeWithText("Card thickness").assertIsDisplayed()
         rule.onNodeWithTag("cardThick_value").assertTextEquals("Default")
         rule.onNodeWithText("Streak badges").assertIsDisplayed()
-        rule.onNodeWithTag("multi_width").performClick()
         rule.onNodeWithTag("multi_notes").performClick()
         rule.onNodeWithTag("toggle_showStreaks").performClick()
-        assertEquals(listOf("option:width", "option:notes", "showStreaks:false"), a.calls)
+        assertEquals(listOf("option:notes", "showStreaks:false"), a.calls)
     }
 
     @Test fun slider_value_label_follows_the_pref() {
         rule.setContent { SettingsScreen(SettingsUiState(category = "appearance", card = CardPrefs(cardThick = 14, widthPx = 720, notesLines = 1)), AppearanceActions()) }
         rule.onNodeWithTag("cardThick_value").assertTextEquals("+14 px")
-        rule.onNodeWithText("Wide ›").assertIsDisplayed()
         rule.onNodeWithText("1 line ›").assertIsDisplayed()
     }
 
-    @Test fun width_menu_offers_the_four_widths() {
-        val a = AppearanceActions()
-        rule.setContent { SettingsScreen(SettingsUiState(option = "width"), a) }
-        rule.onNodeWithText(AppearanceTexts.WIDTH_HINT).assertIsDisplayed()
-        listOf("Slim", "Medium", "Wide", "Full").forEach { rule.onNodeWithText(it).assertIsDisplayed() }
-        rule.onNodeWithTag("width_560").performClick()
-        rule.onNodeWithTag("width_3000").performClick()
-        assertEquals(listOf("width:560", "width:3000"), a.calls)
+    @Test fun width_menu_is_gone() {
+        rule.setContent { SettingsScreen(SettingsUiState(option = "width"), AppearanceActions()) }
+        rule.onNodeWithTag("width_560").assertDoesNotExist()
+        rule.onNodeWithText("Slim").assertDoesNotExist()
     }
 
     @Test fun notes_menu_offers_off_1_2_3_5() {
@@ -82,15 +78,15 @@ class AppearanceRowsScreenTest {
         assertEquals(listOf("notes:0", "notes:1", "notes:2", "notes:3", "notes:5"), a.calls)
     }
 
-    @Test fun activity_feed_has_the_two_hide_toggles_before_pause() {
+    @Test fun activity_feed_has_only_the_two_hide_toggles() {
         val a = AppearanceActions()
         rule.setContent { SettingsScreen(SettingsUiState(category = "activityFeed"), a) }
         rule.onNodeWithText("Hide sync & diagnostic events").assertIsDisplayed()
         rule.onNodeWithText("Hide conflict decisions").assertIsDisplayed()
-        rule.onNodeWithText("Pause tracking").assertIsDisplayed()
+        rule.onNodeWithTag("category_activityFeed").assertIsDisplayed()
+        rule.onNode(hasTestTag("toggle_pause") and hasAnyAncestor(hasTestTag("category_activityFeed"))).assertDoesNotExist()
         val top = { t: String -> rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.top }
         assertTrue(top("Hide sync & diagnostic events") < top("Hide conflict decisions"))
-        assertTrue(top("Hide conflict decisions") < top("Pause tracking"))
         rule.onNodeWithTag("toggle_hideSyncDiag").performClick()
         rule.onNodeWithTag("toggle_hideConflictDecisions").performClick()
         assertEquals(listOf("hideSyncDiag:false", "hideConflicts:true"), a.calls)
