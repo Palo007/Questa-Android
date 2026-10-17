@@ -1,28 +1,14 @@
 package com.example.launcher
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entities.QuickLogMode
-import com.example.ui.theme.BorderLavender
-import com.example.ui.theme.PrimaryNeon
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -47,24 +33,14 @@ fun QuickLogShortcutEditor(value: QuickLogMode?, onChange: (QuickLogMode) -> Uni
     val current = value ?: QuickLogMode.OFF
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(QuickLogEditorText.LABEL, fontSize = 13.sp, color = TextSecondary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            QuickLogEditorText.OPTIONS.forEach { (mode, label) ->
-                val on = mode == current
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (on) PrimaryNeon else BorderLavender.copy(alpha = 0.2f))
-                        .border(1.dp, if (on) PrimaryNeon else BorderLavender, RoundedCornerShape(8.dp))
-                        .clickable { onChange(mode) }
-                        .padding(vertical = 8.dp)
-                        .testTag("ql_${mode.name.lowercase()}"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(label, color = if (on) Color.White else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        // Option C segmented control (track #1D1233, accent selected segment).
+        com.example.ui.Segmented(
+            options = QuickLogEditorText.OPTIONS.map { (mode, label) -> mode.name.lowercase() to label },
+            selected = current.name.lowercase(),
+            onSelect = { key -> QuickLogEditorText.OPTIONS.firstOrNull { it.first.name.lowercase() == key }?.let { onChange(it.first) } },
+            modifier = Modifier.fillMaxWidth(),
+            tagPrefix = "ql_",
+        )
         Text(QuickLogEditorText.HINT, fontSize = 12.sp, color = TextSecondary)
     }
 }

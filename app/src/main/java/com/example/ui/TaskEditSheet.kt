@@ -4,9 +4,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +25,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,23 +36,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.Exposure
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Exposure
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,10 +60,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,14 +77,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +99,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -112,24 +116,20 @@ import com.example.ui.attachments.AttachmentStrip
 import com.example.ui.attachments.LocalAttachmentRepository
 import com.example.ui.gestures.PasteParse
 import com.example.ui.gestures.reorderMove
-import com.example.ui.theme.BorderLavender
-import com.example.ui.theme.OptiRootTokens
-import com.example.ui.theme.PrimaryNeon
-import com.example.ui.theme.SecondaryPurple
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.flow.flowOf
 import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.detectReorder
 import org.burnoutcrew.reorderable.rememberReorderableLazyListState
 import org.burnoutcrew.reorderable.reorderable
 import java.util.UUID
+import com.example.ui.theme.EditSheetColors as C
 
 /**
- * Task editor, "Option B: property rows" layout. Header (Cancel, ⋮ Copy/Paste, Save), type pill,
- * title, notes, checklist, then one card of setting rows that open in place (one at a time),
- * History, and a bottom Delete + Save row. Behaviour is unchanged from the earlier stacked layout.
+ * Task editor, "Option C" layout: header (Cancel | type icon + "Edit habit" | ⋯ Copy/Paste | Save),
+ * dark boxes for title, notes and checklist, then ONE purple settings block (habit buttons and
+ * counters, daily repeat days, tags, reminder, then accordion rows for Difficulty, Images and the
+ * Android shortcut), History, and a bottom Delete + Save bar. Behaviour is unchanged from Option B,
+ * except that the title is auto-focused only when it is blank ([shouldAutoFocusTitle]).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -149,15 +149,17 @@ fun TaskEditSheet(
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
     // WP-8.16-R1: Opti openEdit focuses #eTitle and selects all of it (app.js:5876-5886).
+    // Option C: only a blank title is focused; a titled task opens with the keyboard closed.
+    val autoFocusTitle = remember { shouldAutoFocusTitle(task?.title ?: "") }
     var titleField by remember {
         val t = task?.title ?: ""
-        mutableStateOf(TextFieldValue(t, TextRange(0, t.length)))
+        mutableStateOf(TextFieldValue(t, if (autoFocusTitle) TextRange(0, t.length) else TextRange(t.length)))
     }
     val title = titleField.text
     val titleFocus = remember { FocusRequester() }
     val subtaskFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    FocusOnOpen(titleFocus)
+    if (autoFocusTitle) FocusOnOpen(titleFocus)
     var notes by remember { mutableStateOf(task?.notes ?: "") }
     var type by remember { mutableStateOf(task?.type ?: "habit") }
     var difficulty by remember { mutableStateOf(task?.difficulty ?: "easy") }
@@ -288,26 +290,53 @@ fun TaskEditSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceDark,
-        contentColor = TextPrimary
+        containerColor = C.SheetBg,
+        contentColor = C.Ink,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 40.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(C.Line)
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 1. Header: Cancel | ⋮ (Copy, Paste) | Save
+            // 1. Header: Cancel | type icon + title | ⋯ (Copy, Paste) | Save
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = cancelNow,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
                     modifier = Modifier.heightIn(min = 44.dp).testTag("cancel_task_button")
-                ) { Text("Cancel", color = TextSecondary) }
+                ) { Text("Cancel", color = C.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    typeIcon(type),
+                    contentDescription = null,
+                    tint = C.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    editSheetTitle(type, isNew = !isSaved),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = C.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("task_type_pill")
+                )
                 Spacer(Modifier.weight(1f))
                 // PX-95: Opti's 📋 paste and ⧉ copy buttons (app.js:5983-5984, :6233-6394), now in a menu.
                 val clipboard = LocalClipboardManager.current
@@ -317,10 +346,17 @@ fun TaskEditSheet(
                     IconButton(
                         onClick = { menuOpen = true },
                         modifier = Modifier.size(44.dp).testTag("task_more_button")
-                    ) { Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TextSecondary) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    ) { Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = C.Accent) }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = C.Block,
+                        border = BorderStroke(1.dp, C.Line),
+                    ) {
+                        val itemColors = MenuDefaults.itemColors(textColor = C.Ink)
                         DropdownMenuItem(
                             text = { Text("Copy") },
+                            colors = itemColors,
                             onClick = {
                                 menuOpen = false
                                 clipboard.setText(AnnotatedString(PasteParse.copyText(title, notes, checklistItems)))
@@ -330,6 +366,7 @@ fun TaskEditSheet(
                         )
                         DropdownMenuItem(
                             text = { Text("Paste") },
+                            colors = itemColors,
                             onClick = {
                                 menuOpen = false
                                 val r = PasteParse.fromClipboard(clipboard.getText()?.text)
@@ -349,69 +386,65 @@ fun TaskEditSheet(
                 Spacer(Modifier.width(4.dp))
                 Button(
                     onClick = saveNow,
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
-                    modifier = Modifier.heightIn(min = 44.dp).testTag("save_task_button")
-                ) { Text("Save") }
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.height(40.dp).testTag("save_task_button")
+                ) { Text("Save", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }
             }
 
-            // 2. Type pill, title, notes
-            Text(
-                typePillText(type, isNew = !isSaved),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                color = PrimaryNeon,
-                modifier = Modifier
-                    .background(SecondaryPurple.copy(alpha = 0.25f), RoundedCornerShape(50))
-                    .border(1.dp, SecondaryPurple, RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                    .testTag("task_type_pill")
-            )
-
-            // Opti #eTitle is a one-line <input>; Enter saves & closes (onSheetKeydown).
-            BasicTextField(
-                value = titleField,
-                onValueChange = { titleField = it },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 23.sp, fontWeight = FontWeight.Bold, color = TextPrimary),
-                cursorBrush = SolidColor(PrimaryNeon),
-                keyboardOptions = OptiKeyboard.TextDone,
-                keyboardActions = KeyboardActions(onDone = { saveNow() }),
-                decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
-                        if (titleField.text.isEmpty()) {
-                            Text("Title", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = TextSecondary.copy(alpha = 0.6f))
+            // 2. Title (Opti #eTitle is a one-line <input>; Enter saves & closes, onSheetKeydown).
+            DarkBox {
+                BasicTextField(
+                    value = titleField,
+                    onValueChange = { titleField = it },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink),
+                    cursorBrush = SolidColor(C.Accent),
+                    keyboardOptions = OptiKeyboard.TextDone,
+                    keyboardActions = KeyboardActions(onDone = { saveNow() }),
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxWidth().heightIn(min = 32.dp), contentAlignment = Alignment.CenterStart) {
+                            if (titleField.text.isEmpty()) {
+                                Text("Title", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Muted.copy(alpha = 0.6f))
+                            }
+                            inner()
                         }
-                        inner()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(titleFocus)
-                    .testTag("task_title_input")
-            )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(titleFocus)
+                        .testTag("task_title_input")
+                )
+            }
 
-            // Opti #eNotes is a <textarea>, so Enter types a newline.
-            BasicTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                textStyle = TextStyle(fontSize = 15.sp, color = TextSecondary),
-                cursorBrush = SolidColor(PrimaryNeon),
-                keyboardOptions = OptiKeyboard.Text,
-                decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.TopStart) {
-                        if (notes.isEmpty()) {
-                            Text("Notes", fontSize = 15.sp, color = TextSecondary.copy(alpha = 0.6f))
+            // 3. Notes (Opti #eNotes is a <textarea>, so Enter types a newline).
+            DarkBox {
+                BasicTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    textStyle = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = C.Muted),
+                    cursorBrush = SolidColor(C.Accent),
+                    keyboardOptions = OptiKeyboard.Text,
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.TopStart) {
+                            if (notes.isEmpty()) {
+                                Text("Notes", fontSize = 14.sp, lineHeight = 20.sp, color = C.Muted.copy(alpha = 0.6f))
+                            }
+                            inner()
                         }
-                        inner()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().testTag("task_notes_input")
-            )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("task_notes_input")
+                )
+            }
 
-            // 3. Checklist (dailies & todos)
+            // 4. Checklist (dailies & todos)
             if (type == "daily" || type == "todo") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DarkBox {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SectionCaption("Checklist", Modifier.weight(1f))
+                        Text(checklistCount(checklistItems), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Green)
+                    }
                     // Drag-to-reorder (P12/2b): small drag handle, immediate pickup (detectReorder),
                     // scoped to this task's in-memory checklist working copy only.
                     val checklistListState = rememberLazyListState()
@@ -422,7 +455,6 @@ fun TaskEditSheet(
 
                     LazyColumn(
                         state = checklistReorderState.listState,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 240.dp)
@@ -433,34 +465,37 @@ fun TaskEditSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .shadow(if (isDragging) 4.dp else 0.dp, RoundedCornerShape(6.dp)),
+                                        .heightIn(min = 40.dp)
+                                        .shadow(if (isDragging) 4.dp else 0.dp, RoundedCornerShape(6.dp))
+                                        .background(C.Box),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         Icons.Default.DragIndicator,
                                         contentDescription = "Drag to reorder",
-                                        tint = TextSecondary,
+                                        tint = C.Line,
                                         modifier = Modifier
                                             .size(20.dp)
                                             .detectReorder(checklistReorderState)
                                             .testTag("drag_handle_subtask_$index")
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .size(20.dp)
-                                            .background(if (item.done) OptiRootTokens.Green else Color(0xFF2A1947), RoundedCornerShape(5.dp))
-                                            .border(1.dp, if (item.done) OptiRootTokens.Green else BorderLavender, RoundedCornerShape(5.dp))
-                                            .clickable {
+                                            .size(22.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (item.done) C.Green else Color.Transparent)
+                                            .border(2.dp, if (item.done) C.Green else C.Line, RoundedCornerShape(7.dp))
+                                            .clickable(role = Role.Checkbox) {
                                                 checklistItems = checklistItems.map { if (it.id == item.id) it.copy(done = !it.done) else it }
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (item.done) {
-                                            Text("✔", fontSize = 13.sp, color = Color.White)
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = C.OnAccent, modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     // Opti drawChecklist (app.js:6035): each row is a text <input> bound to
                                     // EDIT.checklist[i].text, so a saved subtask stays editable. Enter saves
                                     // the task (onSheetKeydown); blank rows are dropped at save.
@@ -469,202 +504,153 @@ fun TaskEditSheet(
                                         onValueChange = { v -> checklistItems = checklistItems.map { if (it.id == item.id) it.copy(text = v) else it } },
                                         singleLine = true,
                                         textStyle = TextStyle(
-                                            fontSize = 14.sp,
-                                            color = if (item.done) TextSecondary else TextPrimary,
+                                            fontSize = 15.sp,
+                                            color = if (item.done) C.Muted else C.Ink,
                                             textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None
                                         ),
-                                        cursorBrush = SolidColor(PrimaryNeon),
+                                        cursorBrush = SolidColor(C.Accent),
                                         keyboardOptions = OptiKeyboard.TextDone,
                                         keyboardActions = KeyboardActions(onDone = { saveNow() }),
                                         modifier = Modifier
                                             .weight(1f)
-                                            // Opti's row is a boxed <input>; a thin underline shows it is editable.
-                                            .drawBehind {
-                                                drawLine(BorderLavender.copy(alpha = 0.5f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-                                            }
                                             .padding(vertical = 6.dp)
                                             .testTag("subtask_text_${item.id}")
                                     )
 
                                     IconButton(
                                         onClick = { checklistItems = checklistItems.filter { it.id != item.id } },
-                                        modifier = Modifier.size(44.dp).testTag("delete_subtask_$index")
+                                        modifier = Modifier.size(40.dp).testTag("delete_subtask_$index")
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove sub-task", tint = OptiRootTokens.Hp, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Remove sub-task", tint = C.Muted, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
                         }
                     }
 
+                    // "+ Add item": the + adds the typed row; Enter adds it and saves the task.
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
+                                    addPendingSubtask()
+                                    // Opti addSubtask (app.js:5937-5949) focuses the row just added so
+                                    // typing goes on at once; here that row is this input.
+                                    runCatching { subtaskFocus.requestFocus() }
+                                }
+                                .testTag("add_subtask_button"),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add sub-task", tint = C.Accent, modifier = Modifier.size(20.dp))
+                        }
+                        BasicTextField(
                             value = newChecklistItemText,
                             onValueChange = { newChecklistItemText = it },
-                            placeholder = { Text("Add checklist item", fontSize = 13.sp) },
                             // Opti subtask rows are <input>s inside #sheet, so Enter there saves the
                             // task with the typed row (onSheetKeydown). Here the typed row is the
                             // pending text: add it, then save.
                             singleLine = true,
+                            textStyle = TextStyle(fontSize = 14.sp, color = C.Ink),
+                            cursorBrush = SolidColor(C.Accent),
                             keyboardOptions = OptiKeyboard.TextDone,
                             keyboardActions = KeyboardActions(onDone = { addPendingSubtask(); saveNow() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PrimaryNeon,
-                                unfocusedBorderColor = BorderLavender,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            ),
+                            decorationBox = { inner ->
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    if (newChecklistItemText.isEmpty()) {
+                                        Text("Add item", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent)
+                                    }
+                                    inner()
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
+                                .padding(vertical = 8.dp)
                                 .focusRequester(subtaskFocus)
                                 .testTag("checklist_subtask_input")
                         )
-                        IconButton(
-                            onClick = {
-                                addPendingSubtask()
-                                // Opti addSubtask (app.js:5937-5949) focuses the row just added so
-                                // typing goes on at once; here that row is this input.
-                                runCatching { subtaskFocus.requestFocus() }
-                            },
-                            modifier = Modifier.size(48.dp).testTag("add_subtask_button")
-                        ) {
-                            Icon(Icons.Default.AddCircle, contentDescription = "Add sub-task", tint = OptiRootTokens.Green)
-                        }
                     }
                 }
             }
 
-            // 4. Properties card
+            // 5. The purple settings block: sections separated by 1dp lines, no gaps.
             Column(
                 modifier = Modifier
+                    .padding(top = 4.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceDark)
-                    .border(1.dp, BorderLavender, RoundedCornerShape(16.dp))
+                    .background(C.Block)
+                    .border(1.dp, C.Line, RoundedCornerShape(16.dp))
                     .animateContentSize()
             ) {
-                // Difficulty is always the first row; every other row gets a divider above it.
-                // (A mutable "first" flag breaks when only one row recomposes.)
-                val row: @Composable (String, ImageVector, String, String, Boolean, @Composable ColumnScope.() -> Unit) -> Unit =
-                    { key, icon, label, summary, on, content ->
-                        if (key != "difficulty") HorizontalDivider(color = BorderLavender.copy(alpha = 0.4f), thickness = 1.dp)
-                        PropertyRow(key, icon, label, summary, on, openRow == key, { toggleRow(key) }, content)
-                    }
-
-                row("difficulty", Icons.Default.Speed, "Difficulty", difficultySummary(difficulty), true) {
-                    Text("Multiplies rewards & miss damage", fontSize = 12.sp, color = TextSecondary)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        difficultyOptions(type).forEach { (diff, label) ->
-                            SegmentButton(label, difficulty == diff, Modifier.weight(1f).testTag("diff_tab_$diff")) { difficulty = diff }
-                        }
-                    }
+                // Every section but the first gets a divider above it. The first is the habit or
+                // daily section, else Tags. (A mutable "first" flag breaks on partial recomposition.)
+                val section: @Composable (Boolean, @Composable ColumnScope.() -> Unit) -> Unit = { divider, content ->
+                    if (divider) HorizontalDivider(color = C.Line, thickness = 1.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        content = content
+                    )
                 }
 
                 if (type == "habit") {
-                    val upOn = habitUp != false
-                    val downOn = habitDown != false
-                    row("buttons", Icons.Default.Exposure, "Buttons", buttonsSummary(habitUp, habitDown, editedCUp, editedCDown), upOn || downOn) {
+                    section(false) {
                         // Opti app.js:6279-6282: the + / − toggles; counters compound reward / damage.
-                        Text("+ rewards XP/gold; − costs HP. Enable either or both.", fontSize = 12.sp, color = TextSecondary)
-                        listOf(true, false).forEach { isUp ->
-                            val isOn = if (isUp) upOn else downOn
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                SegmentButton(
-                                    if (isUp) "+ Positive" else "− Negative",
-                                    isOn,
-                                    Modifier.weight(1f).testTag(if (isUp) "habit_up_toggle" else "habit_down_toggle")
-                                ) {
-                                    if (isUp) habitUp = !(habitUp != false) else habitDown = !(habitDown != false)
-                                }
-                                val count = if (isUp) editedCUp else editedCDown
-                                val name = if (isUp) "Up" else "Down"
-                                IconButton(
-                                    onClick = { if (isUp) { if (editedCUp > 0) editedCUp-- } else { if (editedCDown > 0) editedCDown-- } },
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Decrease $name", tint = TextSecondary, modifier = Modifier.size(18.dp))
-                                }
-                                Text("$count", color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                IconButton(
-                                    onClick = { if (isUp) editedCUp++ else editedCDown++ },
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Increase $name", tint = if (isUp) OptiRootTokens.Green else OptiRootTokens.Hp, modifier = Modifier.size(18.dp))
-                                }
-                            }
+                        SectionCaption("Buttons and counters")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CounterTile(
+                                positive = true,
+                                on = habitUp != false,
+                                count = editedCUp,
+                                onToggle = { habitUp = !(habitUp != false) },
+                                onDec = { if (editedCUp > 0) editedCUp-- },
+                                onInc = { editedCUp++ },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CounterTile(
+                                positive = false,
+                                on = habitDown != false,
+                                count = editedCDown,
+                                onToggle = { habitDown = !(habitDown != false) },
+                                onDec = { if (editedCDown > 0) editedCDown-- },
+                                onInc = { editedCDown++ },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    }
-
-                    row("reset", Icons.Default.Refresh, "Counters reset", resetSummary(resetFreq), true) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf("daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly").forEach { (freq, label) ->
-                                SegmentButton(label, resetFreq == freq, Modifier.weight(1f)) { resetFreq = freq }
-                            }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Counters reset", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = C.Ink, modifier = Modifier.weight(1f))
+                            Segmented(
+                                options = listOf("daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly"),
+                                selected = resetFreq,
+                                onSelect = { resetFreq = it },
+                                tagPrefix = "reset_tab_",
+                                compact = true
+                            )
                         }
                     }
                 }
 
                 if (type == "daily") {
-                    row("repeats", Icons.Default.Repeat, "Repeats", repeatSummary(repeatDays), repeatDays.any { it }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            listOf("S", "M", "T", "W", "T", "F", "S").forEachIndexed { index, day ->
-                                val isSelected = repeatDays[index]
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) PrimaryNeon else BorderLavender.copy(alpha = 0.2f))
-                                        .border(1.dp, if (isSelected) PrimaryNeon else BorderLavender, CircleShape)
-                                        .clickable {
-                                            val newDays = repeatDays.toMutableList()
-                                            newDays[index] = !isSelected
-                                            repeatDays = newDays
-                                        }
-                                        .testTag("repeat_day_$index"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        day,
-                                        color = if (isSelected) Color.White else TextSecondary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                    section(false) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            SectionCaption("Repeats", Modifier.weight(1f))
+                            Text(repeatSummary(repeatDays), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Accent)
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("Every day" to REPEAT_EVERY_DAY, "Weekdays" to REPEAT_WEEKDAYS, "Weekends" to REPEAT_WEEKENDS).forEach { (label, preset) ->
-                                SegmentButton(label, repeatDays == preset, Modifier.weight(1f)) { repeatDays = preset }
-                            }
-                        }
+                        DayChips(repeatDays, { index ->
+                            val newDays = repeatDays.toMutableList()
+                            newDays[index] = !newDays[index]
+                            repeatDays = newDays
+                        }, tagPrefix = "repeat_day_")
                     }
                 }
 
-                row("reminder", Icons.Default.Notifications, "Reminder", reminderSummary(type, reminderDraft), reminderDraft.enabled) {
-                    // WP-8.11: reminder editor (app.js:6039 drawReminderEditor)
-                    ReminderEditor(type = type, repeat = repeatDays, value = reminderDraft, onChange = { reminderDraft = it })
-                }
-
-                row("tags", Icons.Default.LocalOffer, "Tags", tagsSummary(selectedTags, availableTags), tagsSummary(selectedTags, availableTags) != "None") {
+                section(type == "habit" || type == "daily") {
+                    SectionCaption("Tags")
                     TagsEditor(
                         availableTags = availableTags,
                         selectedTags = selectedTags,
@@ -675,21 +661,41 @@ fun TaskEditSheet(
                     )
                 }
 
+                section(true) {
+                    // WP-8.11: reminder editor (app.js:6039 drawReminderEditor)
+                    ReminderSection(type = type, repeat = repeatDays, value = reminderDraft, onChange = { reminderDraft = it })
+                }
+
+                // Accordion rows (one open at a time).
+                HorizontalDivider(color = C.Line, thickness = 1.dp)
+                PropertyRow("difficulty", Icons.Outlined.StarOutline, "Difficulty", difficultySummary(difficulty), true, openRow == "difficulty", { toggleRow("difficulty") }) {
+                    Text("Multiplies rewards & miss damage", fontSize = 12.sp, color = C.Muted)
+                    Segmented(
+                        options = difficultyOptions(type),
+                        selected = difficulty,
+                        onSelect = { difficulty = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        tagPrefix = "diff_tab_"
+                    )
+                }
+
                 if (attachRepo != null) {
-                    row("images", Icons.Default.Image, "Images", imagesSummary(imageCount.size), imageCount.isNotEmpty()) {
+                    HorizontalDivider(color = C.Line, thickness = 1.dp)
+                    PropertyRow("images", Icons.Outlined.Image, "Images", imagesSummary(imageCount.size), imageCount.isNotEmpty(), openRow == "images", { toggleRow("images") }) {
                         // CR-KT-015: the "Images" strip.
                         AttachmentStrip(taskId = task?.id)
                     }
                 }
 
                 if (type == "habit") {
-                    row("shortcut", Icons.Default.TouchApp, "Android shortcut", shortcutSummary(quickLog), (quickLog ?: QuickLogMode.OFF) != QuickLogMode.OFF) {
+                    HorizontalDivider(color = C.Line, thickness = 1.dp)
+                    PropertyRow("shortcut", Icons.Outlined.TouchApp, "Android shortcut", shortcutSummary(quickLog), (quickLog ?: QuickLogMode.OFF) != QuickLogMode.OFF, openRow == "shortcut", { toggleRow("shortcut") }) {
                         QuickLogShortcutEditor(quickLog, { quickLog = it }, Modifier.testTag("quicklog_editor"))
                     }
                 }
             }
 
-            // 5. CR-KT-012: "History" opens the Activity tab filtered by this task.
+            // 6. CR-KT-012: "History" opens the Activity tab filtered by this task.
             if (onHistory != null && isSaved) {
                 Row(
                     modifier = Modifier
@@ -698,19 +704,19 @@ fun TaskEditSheet(
                         .clickable(role = Role.Button) {
                             if (isDirtyNow()) { historyAfterDiscard = true; showDiscardConfirm = true } else onHistory()
                         }
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 44.dp)
                         .padding(horizontal = 14.dp)
                         .testTag("edit_history_row"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.History, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.History, contentDescription = null, tint = C.Muted, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
-                    Text("History", color = TextPrimary, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+                    Text("History", color = C.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = C.Muted)
                 }
             }
 
-            // 6. Bottom actions: Delete (saved tasks) + a wide Save.
+            // 7. Bottom bar: Delete (saved tasks) + a wide Save.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -719,20 +725,21 @@ fun TaskEditSheet(
                 if (isSaved) {
                     OutlinedIconButton(
                         onClick = { showDeleteConfirm = true },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, OptiRootTokens.Hp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, C.Red),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = Color.Transparent, contentColor = C.Red),
                         modifier = Modifier.width(56.dp).height(52.dp).testTag("delete_task_button")
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = OptiRootTokens.Hp)
+                        Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = C.Red)
                     }
                 }
                 Button(
                     onClick = saveNow,
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
-                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f).height(52.dp).testTag("save_task_button_bottom")
                 ) {
-                    Text("Save", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Save", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
 
@@ -750,15 +757,17 @@ fun TaskEditSheet(
                             },
                             modifier = Modifier.testTag("confirm_delete_task_button")
                         ) {
-                            Text("Delete", color = OptiRootTokens.Hp)
+                            Text("Delete", color = C.Red)
                         }
                     },
                     dismissButton = {
                         TextButton(onClick = { showDeleteConfirm = false }) {
-                            Text("Cancel")
+                            Text("Cancel", color = C.Muted)
                         }
                     },
-                    containerColor = SurfaceDark
+                    containerColor = C.SheetBg,
+                    titleContentColor = C.Ink,
+                    textContentColor = C.Muted
                 )
             }
 
@@ -780,7 +789,7 @@ fun TaskEditSheet(
                             },
                             modifier = Modifier.testTag("discard_dialog_save_button")
                         ) {
-                            Text("Save", color = PrimaryNeon)
+                            Text("Save", color = C.Accent)
                         }
                     },
                     dismissButton = {
@@ -789,7 +798,7 @@ fun TaskEditSheet(
                                 onClick = { showDiscardConfirm = false; historyAfterDiscard = false },
                                 modifier = Modifier.testTag("discard_dialog_keep_editing_button")
                             ) {
-                                Text("Keep Editing")
+                                Text("Keep Editing", color = C.Muted)
                             }
                             TextButton(
                                 onClick = {
@@ -799,18 +808,105 @@ fun TaskEditSheet(
                                 },
                                 modifier = Modifier.testTag("discard_dialog_discard_button")
                             ) {
-                                Text("Discard", color = OptiRootTokens.Hp)
+                                Text("Discard", color = C.Red)
                             }
                         }
                     },
-                    containerColor = SurfaceDark
+                    containerColor = C.SheetBg,
+                    titleContentColor = C.Ink,
+                    textContentColor = C.Muted
                 )
             }
         }
     }
 }
 
-/** One property row: icon, label, value summary, chevron; tapping opens [content] below it. */
+/** Header icon per task type: habit ±, daily repeat, to-do checkbox. */
+private fun typeIcon(type: String): ImageVector = when (type) {
+    "daily" -> Icons.Outlined.Repeat
+    "todo" -> Icons.Outlined.CheckBox
+    else -> Icons.Outlined.Exposure
+}
+
+/**
+ * Habit "+ Positive" / "− Negative" tile: label + switch on top, − value + stepper below.
+ * The stepper stays usable when the side is off (as before), only dimmed.
+ */
+@Composable
+private fun CounterTile(
+    positive: Boolean,
+    on: Boolean,
+    count: Int,
+    onToggle: () -> Unit,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+    modifier: Modifier,
+) {
+    val tone = if (positive) C.Green else C.Red
+    val name = if (positive) "Up" else "Down"
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (on) C.Active else C.Box)
+            .border(1.dp, if (on) tone else C.Line, shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (positive) "+ Positive" else "− Negative",
+                fontSize = 13.sp,
+                fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold,
+                color = if (on) tone else C.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            EditSwitch(
+                checked = on,
+                onCheckedChange = { onToggle() },
+                modifier = Modifier.testTag(if (positive) "habit_up_toggle" else "habit_down_toggle"),
+                onColor = tone,
+                compact = true
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().alpha(if (on) 1f else 0.45f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StepButton(Icons.Default.Remove, "Decrease $name", onDec)
+            Text("$count", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink, textAlign = TextAlign.Center)
+            StepButton(Icons.Default.Add, "Increase $name", onInc)
+        }
+    }
+}
+
+/** 32dp visual step button (#1D1233, line border, radius 9) inside a 44dp touch target. */
+@Composable
+private fun StepButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(C.Box)
+                .border(1.dp, C.Line, RoundedCornerShape(9.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = description, tint = C.Ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** One accordion row: icon, label, value, chevron; tapping opens [content] below it. */
 @Composable
 private fun PropertyRow(
     key: String,
@@ -822,7 +918,7 @@ private fun PropertyRow(
     onToggle: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().background(if (open) C.Active else Color.Transparent)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -832,24 +928,25 @@ private fun PropertyRow(
                 .testTag("edit_row_$key"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = if (open) PrimaryNeon else TextSecondary, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = C.Muted, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
-            Text(label, color = TextPrimary, fontSize = 15.sp)
+            Text(label, color = C.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(12.dp))
             Text(
                 summary,
-                color = if (on) PrimaryNeon else TextSecondary,
-                fontSize = 14.sp,
+                color = if (on) C.Accent else C.Muted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                textAlign = TextAlign.End,
                 modifier = Modifier.weight(1f).testTag("edit_row_${key}_value")
             )
             Spacer(Modifier.width(4.dp))
             Icon(
                 if (open) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = TextSecondary,
+                tint = C.Muted,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -865,26 +962,11 @@ private fun PropertyRow(
     }
 }
 
-/** A selectable segment (difficulty, counters reset, habit buttons, repeat presets). */
-@Composable
-private fun SegmentButton(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) SecondaryPurple else SurfaceDark,
-            contentColor = if (selected) Color.White else TextSecondary
-        ),
-        border = BorderStroke(1.dp, if (selected) SecondaryPurple else BorderLavender),
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier.heightIn(min = 44.dp)
-    ) {
-        Text(label, fontSize = 12.sp, maxLines = 1)
-    }
-}
-
-/** The Tags row body: tag chips (wrapping) and the "+ New tag" inline panel. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * The Tags section body: tag chips (tap toggles, long-press asks to delete the tag everywhere),
+ * a "+ New" chip, and the inline new-tag panel.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun TagsEditor(
     availableTags: List<TagEntity>,
@@ -896,6 +978,7 @@ private fun TagsEditor(
 ) {
     var showNewTagInput by remember { mutableStateOf(false) }
     var newTagName by remember { mutableStateOf("") }
+    var tagToDelete by remember { mutableStateOf<TagEntity?>(null) }
     val tagColors = listOf("#90E0EF", "#FFD166", "#FF9F1C", "#EF476F", "#06D6A0", "#118AB2", "#8338EC")
     var newTagColor by remember { mutableStateOf(tagColors[0]) }
     // Opti addTagToEdit (app.js:3299-3301): addTag trims, refuses empty, reuses a tag whose
@@ -911,85 +994,94 @@ private fun TagsEditor(
         newTagName = ""
     }
 
-    if (availableTags.isNotEmpty()) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            availableTags.forEach { tag ->
-                val isSelected = holdsTag(selectedTags, tag)
-                val tagColor = safeTagColor(tag.color)
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) tagColor.copy(alpha = 0.3f) else SurfaceDark)
-                        .border(1.dp, if (isSelected) tagColor else BorderLavender, RoundedCornerShape(16.dp))
-                        .clickable { onSelectedChange(toggleEditorTag(selectedTags, tag)) }
-                        .heightIn(min = 44.dp)
-                        .padding(start = 12.dp)
-                        .testTag("task_tag_${tag.name}"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = tag.name,
-                        fontSize = 13.sp,
-                        color = if (isSelected) TextPrimary else TextSecondary
+    val chipShape = RoundedCornerShape(16.dp)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        availableTags.forEach { tag ->
+            val isSelected = holdsTag(selectedTags, tag)
+            val tagColor = safeTagColor(tag.color)
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(chipShape)
+                    .background(if (isSelected) tagColor.copy(alpha = 0x33 / 255f) else Color.Transparent)
+                    .border(1.dp, if (isSelected) tagColor else C.Line, chipShape)
+                    .combinedClickable(
+                        role = Role.Checkbox,
+                        onLongClickLabel = "Delete tag",
+                        onLongClick = { tagToDelete = tag },
+                        onClick = { onSelectedChange(toggleEditorTag(selectedTags, tag)) }
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clickable {
-                                onDeleteTag(tag.id, tag.name)
-                                onSelectedChange(removeEditorTag(selectedTags, tag))
-                            }
-                            .testTag("delete_tag_${tag.name}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Delete tag", tint = OptiRootTokens.Hp, modifier = Modifier.size(14.dp))
-                    }
-                }
+                    .padding(horizontal = 12.dp)
+                    .testTag("task_tag_${tag.name}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = tag.name,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) C.Ink else C.Muted
+                )
             }
         }
-    } else {
-        Text("No custom tags created yet.", fontSize = 12.sp, color = TextSecondary)
+        Box(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(chipShape)
+                .drawBehind {
+                    val stroke = 1.dp.toPx()
+                    drawRoundRect(
+                        color = C.Accent,
+                        topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+                        size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = CornerRadius(16.dp.toPx() - stroke / 2),
+                        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+                    )
+                }
+                .clickable(role = Role.Button) { showNewTagInput = !showNewTagInput }
+                .padding(horizontal = 12.dp)
+                .testTag("toggle_new_tag_input_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (showNewTagInput) "Close" else "+ New", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent)
+        }
     }
-
-    Text(
-        text = if (showNewTagInput) "Close" else "+ New tag",
-        color = PrimaryNeon,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { showNewTagInput = !showNewTagInput }
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 4.dp, vertical = 12.dp)
-            .testTag("toggle_new_tag_input_button")
-    )
 
     if (showNewTagInput) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, BorderLavender, RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(C.Box)
+                .border(1.dp, C.Line, RoundedCornerShape(12.dp))
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
+            BasicTextField(
                 value = newTagName,
                 onValueChange = { newTagName = it },
-                label = { Text("New Tag Name", fontSize = 12.sp) },
                 // Opti #eTagInput: Enter adds the tag and does not save the task (app.js:3313).
                 singleLine = true,
+                textStyle = TextStyle(fontSize = 14.sp, color = C.Ink),
+                cursorBrush = SolidColor(C.Accent),
                 keyboardOptions = OptiKeyboard.TextDone,
                 keyboardActions = KeyboardActions(onDone = { addTagNow() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PrimaryNeon,
-                    unfocusedBorderColor = BorderLavender,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
+                decorationBox = { inner ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp)
+                            .border(1.dp, C.Line, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (newTagName.isEmpty()) Text("New tag name", fontSize = 14.sp, color = C.Muted.copy(alpha = 0.7f))
+                        inner()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("new_tag_name_input")
             )
 
@@ -1003,7 +1095,7 @@ private fun TagsEditor(
                         val isSelected = newTagColor == colorHex
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .clickable { newTagColor = colorHex },
                             contentAlignment = Alignment.Center
@@ -1013,7 +1105,7 @@ private fun TagsEditor(
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(Color(android.graphics.Color.parseColor(colorHex)))
-                                    .border(if (isSelected) 2.dp else 1.dp, if (isSelected) Color.White else Color.Transparent, CircleShape)
+                                    .border(if (isSelected) 2.dp else 1.dp, if (isSelected) C.Ink else Color.Transparent, CircleShape)
                             )
                         }
                     }
@@ -1021,12 +1113,38 @@ private fun TagsEditor(
 
                 Button(
                     onClick = { addTagNow() },
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
-                    modifier = Modifier.heightIn(min = 44.dp).testTag("create_tag_button")
+                    colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.OnAccent),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.heightIn(min = 40.dp).testTag("create_tag_button")
                 ) {
-                    Text("Add", fontSize = 12.sp, color = Color.Black)
+                    Text("Add Tag", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
+    }
+
+    tagToDelete?.let { tag ->
+        AlertDialog(
+            onDismissRequest = { tagToDelete = null },
+            title = { Text("Delete tag \"${tag.name}\"?") },
+            text = { Text("It is removed from all tasks.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        tagToDelete = null
+                        onDeleteTag(tag.id, tag.name)
+                        onSelectedChange(removeEditorTag(selectedTags, tag))
+                    },
+                    modifier = Modifier.testTag("confirm_delete_tag_button")
+                ) { Text("Delete", color = C.Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagToDelete = null }) { Text("Cancel", color = C.Muted) }
+            },
+            containerColor = C.SheetBg,
+            titleContentColor = C.Ink,
+            textContentColor = C.Muted
+        )
     }
 }

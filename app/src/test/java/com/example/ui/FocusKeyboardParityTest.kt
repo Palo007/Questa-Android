@@ -74,12 +74,6 @@ class FocusKeyboardParityTest {
         rule.waitForIdle()
     }
 
-    /** Option B: opens a property row of the edit sheet (its controls are hidden until then). */
-    private fun openRow(key: String) {
-        rule.onNodeWithTag("edit_row_$key").performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitForIdle()
-    }
-
     /** The EditorInfo the focused text field would hand the soft keyboard. */
     private fun focusedEditorInfo(): EditorInfo {
         val wmg = Class.forName("android.view.WindowManagerGlobal")
@@ -109,14 +103,20 @@ class FocusKeyboardParityTest {
         rule.onNodeWithTag("task_title_input").assertIsFocused()
     }
 
-    @Test fun `edit task opens with the title focused and all of it selected`() {
+    // Option C: a task that already has a title opens with the keyboard closed (no focus).
+    @Test fun `edit task with a title opens without focusing the title`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Buy milk", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
-        val n = rule.onNodeWithTag("task_title_input").assertIsFocused().fetchSemanticsNode()
-        assertEquals(TextRange(0, 8), n.config[SemanticsProperties.TextSelectionRange])
+        rule.onNodeWithTag("task_title_input").assertIsNotFocused()
     }
 
-    @Test fun `typing over the selected title replaces it`() {
-        editor(TaskEntity(id = "t1", type = "todo", title = "Old", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+    @Test fun `edit task with a blank title opens with the title focused`() {
+        editor(TaskEntity(id = "t1", type = "todo", title = "", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+        val n = rule.onNodeWithTag("task_title_input").assertIsFocused().fetchSemanticsNode()
+        assertEquals(TextRange(0, 0), n.config[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test fun `typing into a new task's focused title sets it`() {
+        editor(null)
         rule.onNodeWithTag("task_title_input").performTextInput("New")
         rule.onNodeWithTag("task_title_input").performImeAction()
         assertEquals("New", saves.single().title)
@@ -272,7 +272,6 @@ class FocusKeyboardParityTest {
 
     @Test fun `Enter in the new tag name adds the tag and does not save the task`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
-        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("work")
@@ -284,7 +283,6 @@ class FocusKeyboardParityTest {
     // Opti addTagToEdit clears #eTagInput even when addTag refused the name (app.js:3299-3301).
     @Test fun `a blank tag name is refused and the input is cleared`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
-        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("   ")
@@ -298,7 +296,6 @@ class FocusKeyboardParityTest {
     // Opti addTag reuses a tag whose name matches ignoring case and attaches it (app.js:3259, 3300).
     @Test fun `a tag name matching an existing tag in another case reuses and attaches it`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()), listOf(TagEntity("g1", "Work", "#4488ff", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())))
-        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput("work")
@@ -311,7 +308,6 @@ class FocusKeyboardParityTest {
 
     @Test fun `a new tag is attached to the task being edited`() {
         editor(TaskEntity(id = "t1", type = "todo", title = "Todo", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
-        openRow("tags")
         rule.onNodeWithTag("toggle_new_tag_input_button").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performScrollTo().performClick()
         rule.onNodeWithTag("new_tag_name_input").performTextInput(" Home ")
@@ -342,7 +338,6 @@ class FocusKeyboardParityTest {
      * clipped to zero bounds and the injected tap lands outside it.
      */
     private fun clickTagChip(name: String) {
-        if (rule.onAllNodesWithTag("task_tag_$name").fetchSemanticsNodes().isEmpty()) openRow("tags")
         rule.onNodeWithTag("task_tag_$name").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
     }
