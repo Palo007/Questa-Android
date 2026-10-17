@@ -642,7 +642,8 @@ fun TaskEditSheet(
                             Text(repeatSummary(repeatDays), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Accent)
                         }
                         DayChips(repeatDays, { index ->
-                            val newDays = repeatDays.toMutableList()
+                            // Pad to 7 so a short stored repeat list cannot crash the toggle.
+                            val newDays = MutableList(7) { repeatDays.getOrElse(it) { false } }
                             newDays[index] = !newDays[index]
                             repeatDays = newDays
                         }, tagPrefix = "repeat_day_")
@@ -650,7 +651,10 @@ fun TaskEditSheet(
                 }
 
                 section(type == "habit" || type == "daily") {
-                    SectionCaption("Tags")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionCaption("Tags") }
+                        Text("Long-press a tag to delete it", fontSize = 11.sp, color = C.Muted)
+                    }
                     TagsEditor(
                         availableTags = availableTags,
                         selectedTags = selectedTags,
