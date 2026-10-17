@@ -57,6 +57,24 @@ object OptiSelectorTokens {
     val DeathScrim = Color(0xEB280514) // .deathOverlay background rgba(40,5,20,.92), index.html:569
 }
 
+/**
+ * Task edit sheet, "Option C" mockup colours. Exact hex values from the approved mockup; equal
+ * values reuse the Opti tokens above. Display only (not part of the Opti token parity table).
+ */
+object EditSheetColors {
+    val SheetBg = Color(0xFF2A1747) // sheet background
+    val Box = OptiSelectorTokens.PageBg // #1D1233: title/notes/checklist boxes, step buttons, tracks, off tile
+    val Block = OptiRootTokens.Panel // #432263: the purple settings block
+    val Active = OptiRootTokens.Panel2 // #4F2A93: opened row, "on" tile
+    val Accent = OptiRootTokens.Accent // #BDA8FF
+    val OnAccent = OptiSelectorTokens.PageBg // #1D1233: text on accent
+    val Line = OptiRootTokens.Line // #5B3A86
+    val Ink = OptiRootTokens.Ink // #F4F1FB
+    val Muted = OptiRootTokens.Muted // #BCA8E0
+    val Green = OptiRootTokens.Green // #48B677
+    val Red = OptiRootTokens.Red // #F74E52
+}
+
 val Purple80 = Color(0xFFD0BCFF)
 val PurpleGrey80 = Color(0xFFCCC2DC)
 val Pink80 = Color(0xFFEFB8C8)

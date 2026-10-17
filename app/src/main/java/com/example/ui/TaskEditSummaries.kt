@@ -51,7 +51,7 @@ internal fun reminderSummary(type: String, draft: ReminderEditorRules.Draft): St
     if (!draft.enabled) return "Off"
     val time = draft.time.ifEmpty { "09:00" }
     return when (type) {
-        "todo" -> shortDate(draft.date)?.let { "$it, $time" } ?: time
+        "todo" -> reminderDateLabel(draft.date)?.let { "$it, $time" } ?: time
         "daily" -> time
         else -> {
             val days = repeatSummary(draft.days)
@@ -61,7 +61,7 @@ internal fun reminderSummary(type: String, draft: ReminderEditorRules.Draft): St
 }
 
 /** "yyyy-MM-dd" -> "Fri, 23 Oct"; null when it does not parse. Calendar, not java.time: minSdk 24. */
-private fun shortDate(date: String): String? {
+internal fun reminderDateLabel(date: String): String? {
     val parts = date.split("-")
     if (parts.size != 3) return null
     val y = parts[0].toIntOrNull() ?: return null
@@ -105,13 +105,23 @@ internal fun shortcutSummary(mode: QuickLogMode?): String {
     return QuickLogEditorText.OPTIONS.firstOrNull { it.first == m }?.second ?: "Off"
 }
 
-/** The small pill above the title: "HABIT" / "DAILY" / "TO-DO", with "NEW " for a task not yet saved. */
-internal fun typePillText(type: String, isNew: Boolean): String {
+/** The header title: "Edit habit" / "Edit daily" / "Edit to-do", or "New …" for a task not yet saved. */
+internal fun editSheetTitle(type: String, isNew: Boolean): String {
     val t = when (type) {
-        "habit" -> "HABIT"
-        "daily" -> "DAILY"
-        "todo" -> "TO-DO"
-        else -> "TASK"
+        "habit" -> "habit"
+        "daily" -> "daily"
+        "todo" -> "to-do"
+        else -> "task"
     }
-    return if (isNew) "NEW $t" else t
+    return if (isNew) "New $t" else "Edit $t"
 }
+
+/** Done / total checklist count for the checklist header ("2 / 5"). */
+internal fun checklistCount(items: List<com.example.data.local.entities.ChecklistItem>): String =
+    "${items.count { it.done }} / ${items.size}"
+
+/**
+ * Focus rule: the title is focused (keyboard opens, text selected) only when it is blank, i.e. a
+ * new task or an empty title. A task that already has a title opens with the keyboard closed.
+ */
+internal fun shouldAutoFocusTitle(title: String): Boolean = title.isBlank()

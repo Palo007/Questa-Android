@@ -2,136 +2,129 @@ package com.example.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.reminders.ReminderEditorRules
-import com.example.ui.theme.BorderLavender
-import com.example.ui.theme.PrimaryNeon
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-
-private val DAY_LABELS = listOf("S", "M", "T", "W", "T", "F", "S")
+import com.example.ui.theme.EditSheetColors as C
 
 /**
- * WP-8.11: the task-sheet reminder block, Opti `drawReminderEditor` (app.js:5888-5930):
- * "Enable notification reminder" checkbox; when on, a Time picker, plus a Date picker for a
- * to-do, a "Repeat reminder on" day row for a habit, or the daily's repeat days as text.
- * State is the sheet's [ReminderEditorRules.Draft]; [ReminderEditorRules.save] runs on Save.
+ * WP-8.11: the task-sheet reminder section, Opti `drawReminderEditor` (app.js:5888-5930), laid
+ * out as the Option C mockup. Same state and rules as before: an on/off switch; when on, a time
+ * (TimePickerDialog), plus a date for a to-do, the reminder days for a habit, or a hint that a
+ * daily follows its repeat days. State is the sheet's [ReminderEditorRules.Draft];
+ * [ReminderEditorRules.save] runs on Save.
  */
 @Composable
-fun ReminderEditor(
+fun ReminderSection(
     type: String,
     repeat: List<Boolean>?,
     value: ReminderEditorRules.Draft,
     onChange: (ReminderEditorRules.Draft) -> Unit
 ) {
     val context = LocalContext.current
+    val time = value.time.ifEmpty { "09:00" }
+    val pickTime: () -> Unit = {
+        val (h, m) = parseHm(value.time)
+        TimePickerDialog(context, { _, hh, mm ->
+            onChange(value.copy(time = "${pad2(hh)}:${pad2(mm)}"))
+        }, h, m, true).show()
+    }
+    val toggle: (Boolean) -> Unit = { onChange(value.copy(enabled = it)) }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Reminder", fontSize = 13.sp, color = TextSecondary)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = value.enabled,
-                onCheckedChange = { onChange(value.copy(enabled = it)) },
-                colors = CheckboxDefaults.colors(checkedColor = PrimaryNeon),
-                modifier = Modifier.testTag("reminderEnabled")
-            )
-            Text("Enable notification reminder", color = TextPrimary, fontSize = 14.sp)
-        }
-        if (!value.enabled) return@Column
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, BorderLavender, RoundedCornerShape(8.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Time", fontSize = 12.sp, color = TextSecondary, modifier = Modifier.width(60.dp))
-                OutlinedButton(
-                    modifier = Modifier.testTag("reminderTime"),
-                    onClick = {
-                        val (h, m) = parseHm(value.time)
-                        TimePickerDialog(context, { _, hh, mm ->
-                            onChange(value.copy(time = "${pad2(hh)}:${pad2(mm)}"))
-                        }, h, m, true).show()
-                    }
-                ) { Text(value.time.ifEmpty { "09:00" }, color = TextPrimary) }
-            }
-            when (type) {
-                "todo" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Date", fontSize = 12.sp, color = TextSecondary, modifier = Modifier.width(60.dp))
-                    OutlinedButton(
-                        modifier = Modifier.testTag("reminderDate"),
-                        onClick = {
-                            val p = value.date.split("-").mapNotNull { it.toIntOrNull() }
-                            if (p.size != 3) return@OutlinedButton
-                            DatePickerDialog(context, { _, y, mo, d ->
-                                onChange(value.copy(date = "$y-${pad2(mo + 1)}-${pad2(d)}"))
-                            }, p[0], p[1] - 1, p[2]).show()
-                        }
-                    ) { Text(value.date, color = TextPrimary) }
+        when (type) {
+            "todo" -> {
+                SectionCaption("Reminder")
+                ReminderRow(Icons.Outlined.Notifications, "Remind me") {
+                    EditSwitch(value.enabled, toggle, Modifier.testTag("reminderEnabled"))
                 }
-                "habit" -> {
-                    Text("Repeat reminder on", fontSize = 12.sp, color = TextSecondary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        DAY_LABELS.forEachIndexed { i, label ->
-                            val on = value.days.getOrElse(i) { false }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (on) PrimaryNeon else BorderLavender.copy(alpha = 0.2f))
-                                    .border(1.dp, if (on) PrimaryNeon else BorderLavender, CircleShape)
-                                    .clickable {
-                                        val d = value.days.toMutableList()
-                                        while (d.size < 7) d.add(false)
-                                        d[i] = !on
-                                        onChange(value.copy(days = d))
-                                    }
-                                    .testTag("reminderDay$i"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(label, color = if (on) Color.White else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (value.enabled) {
+                    ReminderRow(Icons.Outlined.CalendarToday, "On") {
+                        ValuePill(reminderDateLabel(value.date) ?: value.date, Modifier.testTag("reminderDate")) {
+                            val p = value.date.split("-").mapNotNull { it.toIntOrNull() }
+                            if (p.size == 3) {
+                                DatePickerDialog(context, { _, y, mo, d ->
+                                    onChange(value.copy(date = "$y-${pad2(mo + 1)}-${pad2(d)}"))
+                                }, p[0], p[1] - 1, p[2]).show()
                             }
                         }
+                        Spacer(Modifier.width(8.dp))
+                        ValuePill(time, Modifier.testTag("reminderTime"), pickTime)
                     }
                 }
-                "daily" -> {
+            }
+            "daily" -> {
+                ReminderRow(Icons.Outlined.Notifications, "Remind me") {
+                    if (value.enabled) {
+                        ValuePill(time, Modifier.testTag("reminderTime"), pickTime)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    EditSwitch(value.enabled, toggle, Modifier.testTag("reminderEnabled"))
+                }
+                if (value.enabled) {
                     // app.js:5922-5925: `(t.repeat||[])`, "Never" when no day is on.
-                    val active = (repeat ?: emptyList()).mapIndexedNotNull { i, on -> if (on) DAY_LABELS.getOrNull(i) else null }.joinToString(", ")
                     Text(
-                        "Reminder repeats on daily's repeat schedule: ${active.ifEmpty { "Never" }}",
+                        "Follows this daily's repeat days: ${repeatSummary(repeat ?: emptyList())}",
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = C.Muted
                     )
                 }
             }
+            else -> {
+                ReminderRow(Icons.Outlined.Notifications, "Reminder") {
+                    Text(
+                        if (value.enabled) time else "Off",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (value.enabled) C.Accent else C.Muted
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    EditSwitch(value.enabled, toggle, Modifier.testTag("reminderEnabled"))
+                }
+                if (value.enabled) {
+                    ValuePill(time, Modifier.testTag("reminderTime"), pickTime)
+                    DayChips(value.days, { i ->
+                        val d = value.days.toMutableList()
+                        while (d.size < 7) d.add(false)
+                        d[i] = !d[i]
+                        onChange(value.copy(days = d))
+                    }, tagPrefix = "reminderDay")
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ReminderRow(icon: ImageVector, label: String, trailing: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = C.Muted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = C.Ink, modifier = Modifier.weight(1f))
+        trailing()
     }
 }
 

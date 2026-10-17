@@ -101,9 +101,32 @@ class TaskEditSummariesTest {
         assertEquals("+1 and −1", shortcutSummary(QuickLogMode.BOTH))
     }
 
-    @Test fun `type pill text`() {
-        assertEquals("HABIT", typePillText("habit", isNew = false))
-        assertEquals("TO-DO", typePillText("todo", isNew = false))
-        assertEquals("NEW DAILY", typePillText("daily", isNew = true))
+    @Test fun `header title names the type and new vs edit`() {
+        assertEquals("Edit habit", editSheetTitle("habit", isNew = false))
+        assertEquals("Edit to-do", editSheetTitle("todo", isNew = false))
+        assertEquals("Edit daily", editSheetTitle("daily", isNew = false))
+        assertEquals("New daily", editSheetTitle("daily", isNew = true))
+        assertEquals("New habit", editSheetTitle("habit", isNew = true))
+        assertEquals("New to-do", editSheetTitle("todo", isNew = true))
+    }
+
+    @Test fun `title auto-focus only when the title is blank`() {
+        assertEquals(true, shouldAutoFocusTitle(""))
+        assertEquals(true, shouldAutoFocusTitle("   "))
+        assertEquals(false, shouldAutoFocusTitle("Buy milk"))
+    }
+
+    @Test fun `checklist count is done over total`() {
+        val items = listOf(
+            com.example.data.local.entities.ChecklistItem(id = "a", text = "A", done = true),
+            com.example.data.local.entities.ChecklistItem(id = "b", text = "B", done = false),
+        )
+        assertEquals("1 / 2", checklistCount(items))
+        assertEquals("0 / 0", checklistCount(emptyList()))
+    }
+
+    @Test fun `reminder date label is short day and month`() {
+        assertEquals("Fri, 23 Oct", reminderDateLabel("2026-10-23"))
+        assertEquals(null, reminderDateLabel("bad"))
     }
 }
