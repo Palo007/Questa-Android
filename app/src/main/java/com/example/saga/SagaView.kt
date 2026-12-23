@@ -23,6 +23,75 @@ data class SagaView(
     /** Road scenes finished, out of [roadLength]. */
     val walked: Int = 0,
     val roadLength: Int = 0,
+    /** The Shade of the stage the hero is in, standing or fallen; null when there is none. */
+    val shade: ShadeView? = null,
+    val today: TodayView = TodayView(),
+    /** The user's habits and dailies, for links and the vow. */
+    val tasks: List<TaskRef> = emptyList(),
+    /** taskId -> virtue id. */
+    val taskLinks: Map<String, String> = emptyMap(),
+    /** Tasks counted towards the next point of each virtue. */
+    val virtueProgress: Map<Virtue, Int> = emptyMap(),
+    /** The tasks that fed each virtue most. */
+    val fedBy: Map<Virtue, List<String>> = emptyMap(),
+    /** What happened to each fallen Shade, in order. */
+    val fallen: List<FallenShade> = emptyList(),
+    /** Texts of the road finds, newest first. */
+    val finds: List<String> = emptyList(),
+)
+
+data class ShadeView(
+    val name: String,
+    val picture: String?,
+    val pictureAlt: String?,
+    /** How it arrives, or how it fell. */
+    val text: String,
+    val health: Int,
+    /** Strikes landed, at most [health]. */
+    val damage: Int,
+    val fallen: Boolean,
+    /** Title of the vowed task, or null when no vow is made in this stage. */
+    val vow: String?,
+)
+
+data class FallenShade(val name: String, val text: String)
+
+data class TaskRef(
+    val id: String,
+    val title: String,
+    val type: String,
+    /** False for habits that can never strike: tally-only ones and those without a plus. */
+    val canStrike: Boolean = true,
+)
+
+data class StrikeLine(val title: String, val strikes: Int, val notes: Set<StrikeNote>)
+
+data class TodayView(
+    val strikes: List<StrikeLine> = emptyList(),
+    /** Different tasks until the next ember; null = no more today. */
+    val toNextEmber: Int? = 1,
+    /** Different tasks until today's find; null when [find] is set or there is nothing to find. */
+    val toFind: Int? = null,
+    val find: String? = null,
+    /** Dailies due today and still open; null = none is due. */
+    val dailiesLeft: Int? = null,
+    val fullLantern: Boolean = false,
+)
+
+/** What one look at the log brought in; for the short message after a task. */
+data class Collected(
+    val embers: Int = 0,
+    val strikes: Int = 0,
+    val shadeName: String? = null,
+    val damage: Int = 0,
+    val health: Int = 0,
+    val fell: Boolean = false,
+    /** The Shade was down already: these strikes are for the next one. */
+    val forNext: Boolean = false,
+    val fullLantern: Boolean = false,
+    val find: Boolean = false,
+    /** When the newest counted event happened; 0 = nothing new. */
+    val newestAt: Long = 0,
 )
 
 sealed interface NextStep {
@@ -33,7 +102,13 @@ sealed interface NextStep {
     /** A free extra scene: the comeback after 0 HP, or the welcome back after days away. */
     data class Extra(val sceneId: String) : NextStep
     /** The next story scene; opening it costs 1 ember. */
-    data class Road(val sceneId: String, val stage: Stage, val numberInStage: Int) : NextStep
+    data class Road(
+        val sceneId: String,
+        val stage: Stage,
+        val numberInStage: Int,
+        /** The stage's Shade still stands in front of this scene. */
+        val guarded: Boolean = false,
+    ) : NextStep
     /** All scenes are walked. Embers keep collecting. */
     data object RoadGoesOn : NextStep
 }
@@ -47,6 +122,8 @@ data class OpenScene(
     val skillReady: Boolean = false,
     /** Stage title shown above the scene, or null for prologue and extras. */
     val stageTitle: String? = null,
+    /** A task that can stand with the hero on one roll now (once per stage). */
+    val ally: String? = null,
 )
 
 data class ChoiceView(
@@ -70,6 +147,7 @@ data class SceneResult(
     val bonus: Int = 0,
     val target: Int = 0,
     val skillUsed: Boolean = false,
+    val ally: String? = null,
 )
 
 data class ChronicleEntry(

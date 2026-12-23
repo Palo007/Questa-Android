@@ -56,6 +56,10 @@ fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
             viewModel.setEnabled(it)
         }
         if (enabled) {
+            val strip by viewModel.strip.collectAsStateWithLifecycle()
+            ToggleSetting(AppearanceTexts.LANTERN_STRIP_LABEL, AppearanceTexts.LANTERN_STRIP_DESC, strip, "toggle_lantern_strip") {
+                viewModel.setStrip(it)
+            }
             OptiButton("Save game to a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_export")) {
                 files.save()
             }

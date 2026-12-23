@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaScreen
+import com.example.saga.ui.SagaStrip
+import com.example.saga.ui.chipText
 import com.example.ui.freshMainDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -107,5 +110,55 @@ class SagaScreenTest {
         val result = SceneResult("look", "Look closer", Outcome("A long line of story. ".repeat(20)))
         show(view(result), fontScale = 2f)
         rule.onNodeWithTag("saga_continue").performScrollTo().assertIsDisplayed()
+    }
+
+    private val shade = ShadeView("The Fogling", null, null, "It sits in the lane.", health = 15, damage = 9, fallen = false, vow = null)
+
+    @Test fun `the strip names the shade and opens the game`() {
+        var opened = 0
+        rule.setContent { SagaStrip(SagaView(ready = true, embers = 1, shade = shade), onClick = { opened++ }) }
+        rule.onNodeWithContentDescription("The Fogling, 9 of 15 strikes, 1 ember").assertIsDisplayed().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test fun `a guarded scene cannot be opened and today's tasks are listed`() {
+        val stage = Stage(1, "One", listOf("s1"))
+        val v = SagaView(
+            ready = true, embers = 2, classId = "Bard", roadLength = 4, walked = 3, shade = shade,
+            next = NextStep.Road("s1", stage, 1, guarded = true),
+            today = TodayView(listOf(StrikeLine("Morning run", 3, setOf(StrikeNote.STREAK))), toNextEmber = 2, toFind = 1, dailiesLeft = 2),
+            tasks = listOf(TaskRef("d1", "Morning run", "daily")),
+        )
+        val vows = mutableListOf<String>()
+        rule.setContent { SagaScreen(v, book.copy(stages = listOf(stage)), SagaActions(vow = { vows += it }), onClose = {}) }
+        rule.onNodeWithTag("saga_next").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("The Fogling stands in the way. Your tasks wear it down.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Morning run: 3 strikes").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Next ember: 2 more tasks.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("saga_vow").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_vow_d1").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_vow_confirm").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("d1"), vows)
+    }
+
+    @Test fun `the ally is on by default, inside the odds, and can be switched off`() {
+        val picks = mutableListOf<String>()
+        val v = view().let { it.copy(scene = it.scene!!.copy(ally = "Morning run")) }
+        show(v, actions = SagaActions(choose = { _, _, _ -> picks += "alone" }, chooseWithAlly = { _, _, _ -> picks += "ally" }))
+        val o = SagaEngine.odds(9, 1)
+        rule.onNodeWithText("Triumph ${o.triumph}%, at a cost ${o.cost}%, setback ${o.setback}%").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_ally_look").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("ally", "alone"), picks)
+    }
+
+    @Test fun `the message after a task is one text`() {
+        assertEquals("+1 ember\n3 strikes, Fog 9/15", chipText(Collected(1, 3, "Fog", 9, 15)))
+        assertEquals("Fog has fallen!", chipText(Collected(0, 3, "Fog", 15, 15, fell = true)))
+        assertEquals(null, chipText(Collected()))
+        assertEquals("3 strikes for the next Shade", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true)))
     }
 }

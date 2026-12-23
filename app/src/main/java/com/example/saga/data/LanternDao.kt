@@ -67,4 +67,40 @@ interface LanternDao {
 
     @Query("DELETE FROM saga_item")
     suspend fun clearItems()
+
+    @Query("SELECT * FROM strike ORDER BY at, eventKey")
+    fun observeStrikes(): Flow<List<StrikeEntity>>
+
+    @Query("SELECT * FROM strike ORDER BY at, eventKey")
+    suspend fun strikes(): List<StrikeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addStrikes(strikes: List<StrikeEntity>)
+
+    @Query("SELECT * FROM shade ORDER BY stage")
+    fun observeShades(): Flow<List<ShadeEntity>>
+
+    @Query("SELECT * FROM shade ORDER BY stage")
+    suspend fun shades(): List<ShadeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putShade(shade: ShadeEntity)
+
+    @Query("SELECT * FROM road_find ORDER BY localDay")
+    fun observeFinds(): Flow<List<FindEntity>>
+
+    @Query("SELECT * FROM road_find ORDER BY localDay")
+    suspend fun finds(): List<FindEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addFinds(finds: List<FindEntity>)
+
+    @Query("DELETE FROM strike")
+    suspend fun clearStrikes()
+
+    @Query("DELETE FROM shade")
+    suspend fun clearShades()
+
+    @Query("DELETE FROM road_find")
+    suspend fun clearFinds()
 }

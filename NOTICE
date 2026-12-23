@@ -91,7 +91,8 @@ NOTES
    party icon packs or stock artwork are bundled.
 
 4. Art for The Lantern Road (app/src/main/res/drawable-nodpi/art_*.webp):
-   art_fox_companion, art_nemesis_later and art_item_first_mile_lantern were
+   art_fox_companion, art_nemesis_later, art_shade_fogling, art_shade_naysayer,
+   art_shade_tangle, art_shade_toll_taker and art_item_first_mile_lantern were
    drawn as SVG by Claude (Anthropic). art_item_first_mile_lantern_large,
    art_scene_rope_river, art_portrait_keykeeper and art_scene_waking_road were
    generated with Google Gemini from prompts written by Claude.

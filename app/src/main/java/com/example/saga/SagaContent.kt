@@ -85,6 +85,20 @@ data class Item(val id: String, val name: String, val text: String, val picture:
 @Serializable
 data class MemoryInfo(val id: String, val line: String)
 
+/** The Shade of a stage. [falls] may use `{task}`: the task that landed the last strike. */
+@Serializable
+data class ShadeInfo(
+    val stage: Int,
+    val name: String,
+    val picture: String? = null,
+    val pictureAlt: String? = null,
+    val arrives: String,
+    val falls: String,
+)
+
+@Serializable
+data class FindInfo(val id: String, val text: String)
+
 @Serializable
 data class SagaBook(
     val title: String = "",
@@ -99,6 +113,8 @@ data class SagaBook(
     /** One line per memory, for the chronicle. */
     val memories: List<MemoryInfo> = emptyList(),
     val scenes: List<Scene> = emptyList(),
+    val shades: List<ShadeInfo> = emptyList(),
+    val finds: List<FindInfo> = emptyList(),
 ) {
     private val byId: Map<String, Scene> by lazy { scenes.associateBy { it.id } }
 
@@ -108,6 +124,8 @@ data class SagaBook(
     fun scene(id: String): Scene? = byId[id]
 
     fun classInfo(id: String?): ClassInfo? = classes.firstOrNull { it.id == id }
+
+    fun shade(stage: Int): ShadeInfo? = shades.firstOrNull { it.stage == stage }
 
     fun item(id: String): Item? = items.firstOrNull { it.id == id }
 
@@ -139,6 +157,8 @@ object SagaContent {
         items = parts.flatMap { it.items },
         memories = parts.flatMap { it.memories },
         scenes = parts.flatMap { it.scenes },
+        shades = parts.flatMap { it.shades },
+        finds = parts.flatMap { it.finds },
     )
 
     /** [files] = file contents, any order. */
@@ -198,6 +218,14 @@ object SagaContent {
                 }
             }
         }
+        check(book.shades.map { it.stage }.toSet().size == book.shades.size) { "two shades in one stage" }
+        book.shades.forEach { s ->
+            check(book.stages.any { it.number == s.stage }) { "shade of unknown stage ${s.stage}" }
+            check(s.name.isNotBlank() && s.arrives.isNotBlank() && s.falls.isNotBlank()) { "shade ${s.stage}: empty text" }
+            check(s.picture == null || !s.pictureAlt.isNullOrBlank()) { "shade ${s.stage}: picture without description" }
+        }
+        check(book.finds.map { it.id }.toSet().size == book.finds.size) { "duplicate find ids" }
+        book.finds.forEach { check(it.text.isNotBlank()) { "find ${it.id}: empty text" } }
         check(book.prologue.isNotEmpty()) { "no prologue" }
         check(book.road.isNotEmpty()) { "no stages" }
         Virtue.entries.forEach { v -> check(book.classes.count { it.virtue == v.id } == 1) { "need one class for ${v.id}" } }

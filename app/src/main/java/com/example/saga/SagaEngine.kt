@@ -48,6 +48,38 @@ data class EmberEvent(
     val kind: String,
     val taskId: String?,
     val direction: Int? = null,
+    val taskType: String? = null,
+    val title: String? = null,
+    val streak: Int? = null,
+    /** The task's value AFTER the event: below 0 = still in the red, so long neglected. */
+    val value: Double? = null,
+    /** A tally-only habit: no strikes. */
+    val logOnly: Boolean = false,
+    /** A daily confirmed the morning after: it strikes for the day before. */
+    val late: Boolean = false,
+)
+
+/** Why a strike is stronger than the plain one. */
+enum class StrikeNote(val id: String, val label: String) {
+    STREAK("streak", "7-day streak"),
+    NEGLECTED("neglected", "long avoided"),
+    VOW("vow", "your chosen task, doubled");
+
+    companion object {
+        fun of(id: String): StrikeNote? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/** What one task event did to a Shade. */
+data class Strike(
+    val eventKey: String,
+    val localDay: Int,
+    val taskId: String,
+    val title: String,
+    val strikes: Int,
+    val at: Long,
+    val todo: Boolean = false,
+    val notes: Set<StrikeNote> = emptySet(),
 )
 
 /**
@@ -73,6 +105,26 @@ object SagaEngine {
 
     /** A gap of this many missed days opens the welcome-back scene. */
     const val WELCOME_BACK_AFTER = 3
+
+    const val HABIT_STRIKES = 1
+    const val HABIT_TAPS_A_DAY = 3
+    const val DAILY_STRIKES = 2
+    const val TODO_STRIKES = 3
+    const val FULL_LANTERN_STRIKES = 3
+    const val STREAK_DAYS = 7
+    const val ALLY_BONUS = 1
+
+    /** The n-th different task of a day that brings a road find. */
+    const val FIND_AT = 3
+
+    /** Task counts of a day that may give an ember. */
+    private val EMBER_AT = listOf(1, 4, 7)
+
+    /** A Shade takes this many of the user's usual days. */
+    private const val SHADE_DAYS = 3
+    private val SHADE_HEALTH = 12..60
+    private const val SHADE_HEALTH_NEW = 15
+    const val PACE_DAYS = 14
 
     // ------------------------------------------------------------ dice
 
@@ -242,5 +294,83 @@ object SagaEngine {
             keys.add(e.key)
         }
         return CreditResult(added, longestMiss)
+    }
+
+    /** How many more different tasks until the next ember today; null = no more today. */
+    fun tasksToNextEmber(tasksToday: Int, embersToday: Int): Int? =
+        if (embersToday >= DAILY_CAP) null else EMBER_AT.firstOrNull { it > tasksToday }?.minus(tasksToday)
+
+    // ------------------------------------------------------------ strikes
+
+    /**
+     * Turns events into new strikes. Idempotent: a known event adds nothing, so the whole log can
+     * be read again. A habit counts for its first [HABIT_TAPS_A_DAY] taps a day, a daily once a
+     * day, a to-do once ever; undoing and redoing adds nothing. [vow] = the task that counts double.
+     */
+    fun strikes(
+        events: List<EmberEvent>,
+        existing: List<Strike>,
+        fromDay: Int,
+        zone: ZoneId,
+        vow: String? = null,
+    ): List<Strike> {
+        val keys = existing.mapTo(HashSet()) { it.eventKey }
+        val perDay = HashMap<Pair<Int, String>, Int>()
+        val todosDone = HashSet<String>()
+        existing.forEach {
+            perDay.merge(it.localDay to it.taskId, 1, Int::plus)
+            if (it.todo) todosDone += it.taskId
+        }
+        val added = mutableListOf<Strike>()
+        for (e in events.sortedBy { it.timestamp }) {
+            if (!counts(e) || e.logOnly || e.key in keys) continue
+            val booked = dayOf(e.timestamp, zone)
+            val day = if (e.late) dayStamp(date(booked).minusDays(1)) else booked
+            if (day < fromDay) continue
+            val taskId = e.taskId!!
+            val before = perDay[day to taskId] ?: 0
+            val habit = e.kind != "complete"
+            val todo = !habit && e.taskType == "todo"
+            if (before >= (if (habit) HABIT_TAPS_A_DAY else 1) || (todo && !todosDone.add(taskId))) continue
+
+            val notes = LinkedHashSet<StrikeNote>()
+            var n = when {
+                habit -> HABIT_STRIKES
+                todo -> TODO_STRIKES
+                else -> DAILY_STRIKES
+            }
+            if (!habit && !todo && (e.streak ?: 0) >= STREAK_DAYS) {
+                n++
+                notes += StrikeNote.STREAK
+            }
+            if (before == 0 && (e.value ?: 0.0) < 0) {
+                n++
+                notes += StrikeNote.NEGLECTED
+            }
+            if (taskId == vow) {
+                n *= 2
+                notes += StrikeNote.VOW
+            }
+            perDay[day to taskId] = before + 1
+            keys += e.key
+            added += Strike(e.key, day, taskId, e.title?.ifBlank { null } ?: "A task", n, e.timestamp, todo, notes)
+        }
+        return added
+    }
+
+    /** The health of a new Shade: [SHADE_DAYS] usual days, from the active days in [history]. */
+    fun shadeHealth(history: List<Strike>): Int {
+        if (history.isEmpty()) return SHADE_HEALTH_NEW
+        val days = history.map { it.localDay }.toSet().size
+        return Math.round(history.sumOf { it.strikes } * SHADE_DAYS / days.toFloat()).coerceIn(SHADE_HEALTH)
+    }
+
+    /** Strikes left over from the last Shade help against the next, for up to half its health. */
+    fun carryOver(excess: Int, health: Int): Int = excess.coerceIn(0, health / 2)
+
+    /** The strike that felled the Shade, or null while it stands. */
+    fun fellingStrike(health: Int, carried: Int, strikes: List<Strike>): Strike? {
+        var sum = carried
+        return strikes.firstOrNull { sum += it.strikes; sum >= health }
     }
 }

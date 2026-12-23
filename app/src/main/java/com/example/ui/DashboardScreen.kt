@@ -67,8 +67,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import com.example.saga.ui.SagaChipHost
 import com.example.saga.ui.SagaHost
 import com.example.saga.ui.SagaSettingsBlock
+import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.SagaViewModel
 import com.example.saga.ui.rememberSagaFiles
 import com.example.data.local.entities.QuickLogMode
@@ -377,6 +379,15 @@ fun DashboardScreen(
                         // `main{padding:0 10px}` (index.html:84)
                         Column(modifier = Modifier.weight(1f).padding(horizontal = OptiDims.MAIN_PAD_H.dp)) {
                         Spacer(modifier = Modifier.height(8.dp))
+
+                        val stripOn by sagaViewModel.strip.collectAsStateWithLifecycle()
+                        if (lanternOn && stripOn) {
+                            val sagaView by sagaViewModel.stripView.collectAsStateWithLifecycle()
+                            if (sagaView.ready) {
+                                SagaStrip(sagaView, sagaViewModel::open)
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
 
                         // §5.0 B13: Opti prepends `<div class="syncGate">syncing…</div>` to #view.
                         SyncGateBanner(inputGated)
@@ -1167,6 +1178,8 @@ fun DashboardScreen(
         QuestaToastHost(toastState, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         // Habitica-style +XP/+GP chips, rising and fading at the lower third of the screen.
         RewardBurstHost(viewModel.rewardBursts, Modifier.align(BiasAlignment(0f, 0.35f)))
+        // What the task did in The Lantern Road, just below them.
+        SagaChipHost(sagaViewModel.chips, Modifier.align(BiasAlignment(0f, 0.6f)))
       }
 } // End of Scaffold content
 } // End of CompositionLocalProvider

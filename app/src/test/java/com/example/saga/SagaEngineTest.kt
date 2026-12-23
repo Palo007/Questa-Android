@@ -164,4 +164,72 @@ class SagaEngineTest {
         assertEquals(0, SagaEngine.missedDays(20260110, 20260111, emptySet()))
         assertEquals(SagaEngine.WELCOME_BACK_AFTER, SagaEngine.missedDays(20200101, SagaEngine.dayStamp(LocalDate.of(2026, 1, 1)), emptySet()))
     }
+
+    // ---- strikes
+
+    private fun done(day: Int, task: String, type: String, streak: Int? = null, value: Double? = null, hour: Int = 12) =
+        event(day, task, hour = hour).copy(taskType = type, title = "T $task", streak = streak, value = value)
+
+    private fun plus(day: Int, task: String, value: Double? = null, log: Boolean = false, direction: Int = 1) =
+        event(day, task, "habitTap", direction).copy(taskType = "habit", value = value, logOnly = log)
+
+    private fun strike(events: List<EmberEvent>, existing: List<Strike> = emptyList(), vow: String? = null) =
+        SagaEngine.strikes(events, existing, 20260110, utc, vow)
+
+    @Test fun each_kind_of_task_strikes_by_its_own_weight() {
+        val s = strike(listOf(plus(20260110, "h"), done(20260110, "d", "daily", streak = 6), done(20260110, "t", "todo")))
+        assertEquals(mapOf("h" to 1, "d" to 2, "t" to 3), s.associate { it.taskId to it.strikes })
+        assertEquals(3, strike(listOf(done(20260110, "d", "daily", streak = 7))).single().strikes)
+    }
+
+    @Test fun a_habit_strikes_three_times_a_day_and_minus_or_tally_never() {
+        assertEquals(3, strike(List(5) { plus(20260110, "h") }).size)
+        assertEquals(4, strike(List(5) { plus(20260110, "h") } + plus(20260111, "h")).size)
+        assertTrue(strike(listOf(plus(20260110, "h", direction = -1), plus(20260110, "l", log = true))).isEmpty())
+    }
+
+    @Test fun a_neglected_task_strikes_harder_once_a_day_and_the_vow_doubles() {
+        assertEquals(listOf(2, 1), strike(listOf(plus(20260110, "h", value = -3.0), plus(20260110, "h", value = -2.0))).map { it.strikes })
+        val s = strike(listOf(done(20260110, "d", "daily", streak = 9, value = -0.5)), vow = "d").single()
+        assertEquals(8, s.strikes)
+        assertEquals(setOf(StrikeNote.STREAK, StrikeNote.NEGLECTED, StrikeNote.VOW), s.notes)
+    }
+
+    @Test fun redoing_adds_nothing_and_a_todo_counts_once_ever() {
+        val first = strike(listOf(done(20260110, "d", "daily"), done(20260110, "t", "todo")))
+        val again = listOf(done(20260110, "d", "daily", hour = 13), done(20260110, "t", "todo", hour = 13), done(20260111, "t", "todo"))
+        assertTrue(strike(again, first).isEmpty())
+        assertEquals(1, strike(listOf(done(20260111, "d", "daily")), first).size)
+    }
+
+    @Test fun strikes_start_on_their_day_and_reading_twice_changes_nothing() {
+        val events = listOf(done(20260109, "d", "daily"), done(20260110, "d", "daily"), plus(20260110, "h"))
+        val s = strike(events)
+        assertEquals(2, s.size)
+        assertTrue(strike(events, s).isEmpty())
+    }
+
+    @Test fun a_shade_fits_the_usual_pace() {
+        assertEquals(15, SagaEngine.shadeHealth(emptyList()))
+        fun days(n: Int, perDay: Int) = (0 until n).map { Strike("k$it", 20260101 + it, "t", "t", perDay, 0) }
+        assertEquals(12, SagaEngine.shadeHealth(days(5, 1)))
+        assertEquals(24, SagaEngine.shadeHealth(days(5, 8)))
+        assertEquals(60, SagaEngine.shadeHealth(days(5, 40)))
+        assertEquals(12, SagaEngine.carryOver(50, 24))
+        assertEquals(0, SagaEngine.carryOver(-3, 24))
+    }
+
+    @Test fun the_felling_strike_is_the_one_that_reaches_the_health() {
+        val s = listOf("a", "b", "c").mapIndexed { i, t -> Strike(t, 20260101, t, t, 2, i.toLong()) }
+        assertEquals("b", SagaEngine.fellingStrike(4, 0, s)?.taskId)
+        assertEquals("a", SagaEngine.fellingStrike(4, 2, s)?.taskId)
+        assertNull(SagaEngine.fellingStrike(7, 0, s))
+    }
+
+    @Test fun next_ember_counts_different_tasks() {
+        assertEquals(1, SagaEngine.tasksToNextEmber(0, 0))
+        assertEquals(2, SagaEngine.tasksToNextEmber(2, 1))
+        assertEquals(3, SagaEngine.tasksToNextEmber(4, 2))
+        assertNull(SagaEngine.tasksToNextEmber(5, 3))
+    }
 }

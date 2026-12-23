@@ -114,4 +114,24 @@ class SagaContentTest {
             assertTrue(id, book.scene(id)!!.choices.any { it.requires == null })
         }
     }
+
+    @Test
+    fun everyStageHasAShadeWithAPicture() {
+        assertEquals(book.stages.map { it.number }, book.shades.map { it.stage })
+        val drawables = File("src/main/res/drawable-nodpi").list()!!.map { it.substringBeforeLast('.') }.toSet()
+        book.shades.forEach { s ->
+            assertTrue(s.name, s.picture in drawables)
+            assertTrue(s.name, "{task}" in s.falls && "{task}" !in s.arrives)
+            assertTrue(s.name, wordCount(s.arrives) in 35..60 && wordCount(s.falls) in 30..60)
+            val filled = listOf(s.name, s.arrives, s.falls.replace("{task}", "x")).map { SagaContent.fill(it, words) }
+            assertTrue(s.name, filled.none { '{' in it || '}' in it })
+        }
+    }
+
+    @Test
+    fun thereAreThirtyFindsAndNoneNeedsAWord() {
+        assertEquals(30, book.finds.size)
+        assertEquals(30, book.finds.map { it.text }.toSet().size)
+        assertTrue(book.finds.none { '{' in it.text })
+    }
 }

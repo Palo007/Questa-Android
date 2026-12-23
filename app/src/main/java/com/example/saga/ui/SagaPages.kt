@@ -1,13 +1,20 @@
 package com.example.saga.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,8 +23,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +71,6 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, actions: SagaActions) {
     val info = book.classInfo(view.classId)
@@ -81,8 +89,47 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
                 color = OptiRootTokens.Ink,
                 fontWeight = FontWeight.Bold,
             )
-            val rule = "Grows by 1 with every ${SagaEngine.CREDITS_PER_VIRTUE_POINT} tasks with a linked tag."
-            SagaNote(if (info?.virtue == v.id) "$rule Tasks with no linked tag feed it too." else rule)
+            val full = (view.virtues[v] ?: 0) >= SagaEngine.VIRTUE_MAX
+            val done = view.virtueProgress[v] ?: 0
+            val need = SagaEngine.CREDITS_PER_VIRTUE_POINT
+            if (!full) {
+                SagaNote("$done of $need tasks to the next point")
+                Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(OptiRootTokens.Line).clearAndSetSemantics {}) {
+                    if (done > 0) Box(Modifier.fillMaxWidth(done / need.toFloat()).height(6.dp).background(OptiRootTokens.Gold))
+                }
+            }
+            view.fedBy[v].orEmpty().takeIf { it.isNotEmpty() }?.let { SagaNote("Fed most by: ${it.joinToString(", ")}") }
+            if (info?.virtue == v.id) SagaNote("Your class virtue: tasks without a link feed it too.")
+        }
+    }
+
+    SagaHeading("Your habits and dailies")
+    if (view.tasks.isEmpty()) {
+        SagaNote("You have no habits or dailies yet.")
+    } else {
+        SagaNote("Optional: tap a task to pick the virtue it feeds from now on. This wins over its tags.")
+    }
+    var openTask by rememberSaveable { mutableStateOf<String?>(null) }
+    view.tasks.forEach { task ->
+        key(task.id) {
+            val open = openTask == task.id
+            SagaCard {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClickLabel = if (open) "Close" else "Pick a virtue") {
+                            openTask = if (open) null else task.id
+                        }
+                        .testTag("saga_task_${task.id}"),
+                ) {
+                    Text(task.title, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+                    SagaNote(Virtue.of(view.taskLinks[task.id])?.let { "Feeds ${it.label}" } ?: "By its tags or your class")
+                }
+                if (open) {
+                    VirtuePicker(task.title, "saga_tasklink_${task.id}", view.taskLinks[task.id]) { actions.linkTask(task.id, it) }
+                }
+            }
         }
     }
 
@@ -96,27 +143,7 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
         key(tag.id) {
             SagaCard {
                 Text(tag.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    (listOf<Virtue?>(null) + Virtue.entries).forEach { v ->
-                        val selected = view.tagLinks[tag.id] == v?.id
-                        val label = v?.label ?: "None"
-                        Text(
-                            if (selected) "[$label]" else label,
-                            color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier
-                                .testTag("saga_link_${tag.id}_${v?.id ?: "none"}")
-                                .selectable(selected = selected, role = Role.RadioButton) { actions.linkTag(tag.id, v?.id) }
-                                .heightIn(min = 48.dp)
-                                .widthIn(min = 72.dp)
-                                .wrapContentHeight()
-                                .semantics { contentDescription = "${tag.name}: $label" },
-                        )
-                    }
-                }
+                VirtuePicker(tag.name, "saga_link_${tag.id}", view.tagLinks[tag.id]) { actions.linkTag(tag.id, it) }
             }
         }
     }
@@ -136,6 +163,32 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VirtuePicker(name: String, tag: String, linked: String?, onPick: (virtueId: String?) -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        (listOf<Virtue?>(null) + Virtue.entries).forEach { v ->
+            val selected = linked == v?.id
+            val label = v?.label ?: "None"
+            Text(
+                if (selected) "[$label]" else label,
+                color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier
+                    .testTag("${tag}_${v?.id ?: "none"}")
+                    .selectable(selected = selected, role = Role.RadioButton) { onPick(v?.id) }
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 72.dp)
+                    .wrapContentHeight()
+                    .semantics { contentDescription = "$name: $label" },
+            )
+        }
+    }
+}
+
 @Composable
 internal fun ChroniclePage(view: SagaView) {
     SagaHeading("Chronicle")
@@ -148,4 +201,13 @@ internal fun ChroniclePage(view: SagaView) {
             SagaBody(entry.resultText)
         }
     }
+    if (view.fallen.isNotEmpty()) SagaHeading("Shades that fell")
+    view.fallen.forEach { shade ->
+        SagaCard {
+            Text(shade.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            SagaBody(shade.text)
+        }
+    }
+    if (view.finds.isNotEmpty()) SagaHeading("Found on the road")
+    view.finds.forEach { SagaCard { SagaBody(it) } }
 }

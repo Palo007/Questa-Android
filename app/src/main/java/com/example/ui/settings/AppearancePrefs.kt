@@ -18,9 +18,11 @@ val NOTES_OPTIONS: List<Pair<String, Int>> = listOf("Off" to 0, "1 line" to 1, "
 object AppearanceTexts {
     const val LANTERN_LABEL = "The Lantern Road"
     const val LANTERN_DESC = "The story game behind your avatar. Turning it off hides it and keeps your progress."
+    const val LANTERN_STRIP_LABEL = "Show the Shade above my tasks"
+    const val LANTERN_STRIP_DESC = "A slim line with the creature your tasks are wearing down. Tap it to open the game."
     const val LANTERN_TIP = "Finished tasks light embers, and embers open new scenes. " +
         "The game never changes your tasks, gold or HP. Its save file is separate from the Questa backup."
-    const val LANTERN_CREDITS = "Art: the fox, the moth and the small lantern drawn as SVG by Claude; " +
+    const val LANTERN_CREDITS = "Art: the fox, the moth, the other Shades and the small lantern drawn as SVG by Claude; " +
         "the river, the road, the ferrywoman and the large lantern generated with Google Gemini."
     const val NOTES_LABEL = "Note lines"
     const val NOTES_DESC = "Lines of a task's notes shown in the list preview."

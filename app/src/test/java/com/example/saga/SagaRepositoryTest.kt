@@ -369,7 +369,7 @@ class SagaRepositoryTest {
         val bad = listOf(
             "", "hello", "[]", "{}", """{"format":"lantern-road-save","version":1}""",
             file.replace("lantern-road-save", "something-else"),
-            file.replace("\"version\":1", "\"version\":2"),
+            file.replace("\"version\":2", "\"version\":3"),
             file.replace("\"embersSpent\":0", "\"embersSpent\":-1"),
             file.replace("\"classId\":\"Warrior\"", "\"classId\":\"Wizard\""),
             file.replace("\"wordsJson\":\"{", "\"wordsJson\":\"x{"),

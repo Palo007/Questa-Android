@@ -36,6 +36,12 @@ data class SagaStateEntity(
     val wordsJson: String = "{}",
     /** JSON object: tagId -> virtue id. */
     val tagLinksJson: String = "{}",
+    /** `yyyymmdd`: strikes are counted from this day; 0 = not started yet. */
+    val strikeDay: Int = 0,
+    /** Stage number whose ally has helped on a roll; 0 = none. */
+    val allyUsedStage: Int = 0,
+    /** JSON object: taskId -> virtue id. Wins over the task's tags. */
+    val taskLinksJson: String = "{}",
 )
 
 /** One task counted on one local day; the columns of the engine's `Credit`. */
@@ -68,6 +74,8 @@ data class SagaChoiceEntity(
     val target: Int = 0,
     val skillUsed: Boolean = false,
     val at: Long,
+    /** The task that stood with the hero on this roll. */
+    val allyTitle: String? = null,
 )
 
 @Serializable
@@ -82,4 +90,44 @@ data class SagaMemoryEntity(
 data class SagaItemEntity(
     @PrimaryKey(autoGenerate = true) val seq: Long = 0,
     val itemId: String,
+)
+
+/** One task event that struck a Shade; the columns of the engine's `Strike`. */
+@Serializable
+@Entity(tableName = "strike")
+data class StrikeEntity(
+    @PrimaryKey val eventKey: String,
+    val localDay: Int,
+    val taskId: String,
+    val title: String,
+    val strikes: Int,
+    val at: Long,
+    val todo: Boolean = false,
+    /** `StrikeNote` ids, comma separated. */
+    val notes: String = "",
+    /** Stage number of the Shade it hit; 0 = none was there. */
+    val stage: Int = 0,
+)
+
+/** The Shade of one stage, from the moment it appears. */
+@Serializable
+@Entity(tableName = "shade")
+data class ShadeEntity(
+    @PrimaryKey val stage: Int,
+    val health: Int,
+    /** Strikes left over from the Shade before. */
+    val carried: Int = 0,
+    /** The task whose strikes count double in this stage. */
+    val vowTaskId: String? = null,
+    val vowTitle: String? = null,
+    /** Title of the task that landed the last strike; null = it still stands. */
+    val fellBy: String? = null,
+)
+
+/** One small find on a day with enough tasks. */
+@Serializable
+@Entity(tableName = "road_find")
+data class FindEntity(
+    @PrimaryKey val localDay: Int,
+    val findId: String,
 )

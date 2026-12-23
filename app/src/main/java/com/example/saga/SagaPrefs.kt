@@ -16,7 +16,16 @@ class SagaPrefs private constructor(context: Context) {
         _enabled.value = on
     }
 
+    private val _strip = MutableStateFlow(prefs.getBoolean(KEY_STRIP, true))
+    val strip: StateFlow<Boolean> = _strip.asStateFlow()
+
+    fun setStrip(on: Boolean) {
+        prefs.edit().putBoolean(KEY_STRIP, on).apply()
+        _strip.value = on
+    }
+
     companion object {
+        private const val KEY_STRIP = "strip"
         private const val KEY_ENABLED = "enabled"
         @Volatile private var instance: SagaPrefs? = null
         @Volatile private var owner: Context? = null

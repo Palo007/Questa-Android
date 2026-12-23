@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
 import com.example.data.local.entities.TagEntity
+import com.example.saga.Collected
 import com.example.saga.SagaBook
 import com.example.saga.SagaContent
 import com.example.saga.SagaPrefs
@@ -21,9 +22,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
@@ -50,6 +54,14 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
 
     val enabled: StateFlow<Boolean> = prefs.enabled
 
+    /** Whether the Shade is shown above the tasks. */
+    val strip: StateFlow<Boolean> = prefs.strip
+
+    private val _chips = MutableSharedFlow<Collected>(extraBufferCapacity = 4)
+
+    /** What a task just did in the game. */
+    val chips: SharedFlow<Collected> = _chips.asSharedFlow()
+
     /** Typed but unsent lines, so Back never loses them. */
     val drafts = mutableMapOf<String, String>()
     val isOpen: StateFlow<Boolean> = _isOpen.asStateFlow()
@@ -58,6 +70,9 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     val book: StateFlow<SagaBook?> = _book.asStateFlow()
 
     val view: StateFlow<SagaView> = whenEnabled(SagaView()) { it.view }
+
+    /** The little the task screen shows. */
+    val stripView: StateFlow<SagaView> = whenEnabled(SagaView()) { it.strip }
 
     val emberCount: StateFlow<Int> = whenEnabled(0) { it.emberCount }
 
@@ -77,7 +92,7 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
                     val repo = repository()
                     // New log rows may earn embers. The mark is one small row, not the whole log.
                     app.repository.logMark.collect {
-                        guard("counting embers") { withContext(Dispatchers.Default) { repo.collectEmbers() } }
+                        guard("counting embers") { announce(withContext(Dispatchers.Default) { repo.collectEmbers() }) }
                         delay(SETTLE_MS)
                     }
                 }
@@ -88,8 +103,18 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     fun open() {
         if (!enabled.value) return
         _isOpen.value = true
-        act("counting embers") { it.collectEmbers() }
+        act("counting embers") {
+            it.collectEmbers()
+            it.lookAgain()
+        }
     }
+
+    /** Only for what was done just now: events that arrive late from another device stay silent. */
+    private fun announce(c: Collected) {
+        if (c.newestAt > 0 && app.repository.physicalNow() - c.newestAt < JUST_NOW_MS) _chips.tryEmit(c)
+    }
+
+    fun setStrip(on: Boolean) = prefs.setStrip(on)
 
     fun close() {
         _isOpen.value = false
@@ -108,6 +133,13 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
 
     fun choose(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) =
         act("choosing") { it.choose(choiceId, useSkill, inputs) }
+
+    fun chooseWithAlly(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) =
+        act("choosing") { it.choose(choiceId, useSkill, inputs, useAlly = true) }
+
+    fun linkTask(taskId: String, virtueId: String?) = act("linking a task") { it.linkTask(taskId, virtueId) }
+
+    fun vow(taskId: String) = act("choosing a task") { it.vow(taskId) }
 
     fun finishScene() = act("finishing a scene") { it.finishScene() }
 
@@ -139,7 +171,9 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
                     val input = app.contentResolver.openInputStream(uri) ?: error("no input stream")
                     input.use { it.bufferedReader().readText() }
                 }
-                ok = repository().importSave(text)
+                ok = withContext(Dispatchers.Default) {
+                    repository().importSave(text).also { if (it) repository().collectEmbers() }
+                }
             }
             onDone(ok)
         }
@@ -171,7 +205,7 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
 
     private fun act(what: String, block: suspend (SagaRepository) -> Unit) {
         if (!enabled.value) return
-        viewModelScope.launch { guard(what) { block(repository()) } }
+        viewModelScope.launch { guard(what) { withContext(Dispatchers.Default) { block(repository()) } } }
     }
 
     private suspend fun guard(what: String, block: suspend () -> Unit) {
@@ -187,6 +221,7 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     companion object {
         private const val TAG = "LanternRoad"
         private const val SETTLE_MS = 500L
+        private const val JUST_NOW_MS = 30_000L
         private const val STOP_MS = 5_000L
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {

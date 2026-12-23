@@ -44,6 +44,7 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
     }
 
     if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength)
+    if (view.classId == null) StrikeRules()
 
     when {
         open != null -> SagaButton("Return to the scene", showStory, Modifier.fillMaxWidth().testTag("saga_next"))
@@ -63,15 +64,25 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
                 "Open the next scene (1 ember)",
                 { actions.openNext(); showStory() },
                 Modifier.fillMaxWidth().testTag("saga_next"),
-                enabled = view.embers > 0,
+                enabled = view.embers > 0 && !next.guarded,
             )
-            if (view.embers <= 0) SagaNote("Finish a task to light the lantern.")
+            if (next.guarded) {
+                SagaNote("${view.shade?.name ?: "A Shade"} stands in the way. Your tasks wear it down.", Modifier.testTag("saga_guarded"))
+            } else if (view.embers <= 0) {
+                SagaNote("Finish a habit, daily or to-do to light the lantern.")
+            }
         }
         else -> book.scene(book.roadGoesOn)?.let { end ->
             SagaPicture(end.picture, end.pictureAlt)
             SagaBody(SagaContent.fill(end.text, view.words))
         }
     }
+
+    view.shade?.let { shade ->
+        ShadePart(shade)
+        if (view.classId != null && !shade.fallen && shade.vow == null) VowPart(view.tasks.filter { it.canStrike }, actions.vow)
+    }
+    TodayPart(view.today, view.shade)
 }
 
 private fun numberIn(stage: Stage, book: SagaBook, sceneId: String): Int =

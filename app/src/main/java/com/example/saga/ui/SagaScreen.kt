@@ -53,6 +53,10 @@ import com.example.ui.theme.OptiRootTokens
 class SagaActions(
     val openNext: () -> Unit = {},
     val choose: (choiceId: String, useSkill: Boolean, inputs: Map<String, String>) -> Unit = { _, _, _ -> },
+    /** Like [choose], with a task standing by the hero. */
+    val chooseWithAlly: (choiceId: String, useSkill: Boolean, inputs: Map<String, String>) -> Unit = { _, _, _ -> },
+    val linkTask: (taskId: String, virtueId: String?) -> Unit = { _, _ -> },
+    val vow: (taskId: String) -> Unit = {},
     val finishScene: () -> Unit = {},
     val chooseClass: (classId: String) -> Unit = {},
     val linkTag: (tagId: String, virtueId: String?) -> Unit = { _, _ -> },
@@ -75,6 +79,9 @@ fun SagaHost(viewModel: SagaViewModel) {
     val actions = SagaActions(
         openNext = viewModel::openNext,
         choose = viewModel::choose,
+        chooseWithAlly = viewModel::chooseWithAlly,
+        linkTask = viewModel::linkTask,
+        vow = viewModel::vow,
         finishScene = viewModel::finishScene,
         chooseClass = viewModel::chooseClass,
         linkTag = viewModel::linkTag,

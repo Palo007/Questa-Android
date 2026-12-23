@@ -89,8 +89,8 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
 
     open.choices.forEach { c ->
         key(scene.id, c.choice.id) {
-            ChoiceCard(c, open.skillReady, book.classInfo(view.classId)?.skill) { useSkill ->
-                actions.choose(c.choice.id, useSkill, typed)
+            ChoiceCard(c, open.skillReady, book.classInfo(view.classId)?.skill, open.ally) { useSkill, useAlly ->
+                (if (useAlly) actions.chooseWithAlly else actions.choose)(c.choice.id, useSkill, typed)
             }
         }
     }
@@ -107,7 +107,13 @@ internal fun targetWord(target: Int): String = when (target) {
 internal fun oddsText(o: Odds): String = "Triumph ${o.triumph}%, at a cost ${o.cost}%, setback ${o.setback}%"
 
 @Composable
-private fun ChoiceCard(c: ChoiceView, skillReady: Boolean, skill: String?, onPick: (useSkill: Boolean) -> Unit) {
+private fun ChoiceCard(
+    c: ChoiceView,
+    skillReady: Boolean,
+    skill: String?,
+    ally: String?,
+    onPick: (useSkill: Boolean, useAlly: Boolean) -> Unit,
+) {
     val choice = c.choice
     val tag = Modifier.testTag("saga_choice_${choice.id}")
     if (c.locked) {
@@ -118,11 +124,13 @@ private fun ChoiceCard(c: ChoiceView, skillReady: Boolean, skill: String?, onPic
         return
     }
     var wantSkill by rememberSaveable { mutableStateOf(false) }
+    var wantAlly by rememberSaveable { mutableStateOf(true) }
     val roll = choice.roll
     val canBoost = roll != null && skillReady && c.oddsWithSkill != null
     val useSkill = canBoost && wantSkill
-    val odds = if (useSkill) c.oddsWithSkill else c.odds
-    val bonus = c.bonus + if (useSkill) SagaEngine.SKILL_BONUS else 0
+    val useAlly = roll != null && ally != null && wantAlly
+    val bonus = c.bonus + (if (useSkill) SagaEngine.SKILL_BONUS else 0) + if (useAlly) SagaEngine.ALLY_BONUS else 0
+    val odds = if (roll != null && useAlly) SagaEngine.odds(roll.target, bonus) else if (useSkill) c.oddsWithSkill else c.odds
     val facts = if (roll != null && odds != null) {
         "${virtueLabel(roll.virtue)} +$bonus. Target ${roll.target}, ${targetWord(roll.target)}. ${oddsText(odds)}"
     } else {
@@ -133,7 +141,7 @@ private fun ChoiceCard(c: ChoiceView, skillReady: Boolean, skill: String?, onPic
     SagaCard(
         tag
             .heightIn(min = 48.dp)
-            .clickable(role = Role.Button) { onPick(useSkill) }
+            .clickable(role = Role.Button) { onPick(useSkill, useAlly) }
             .semantics(mergeDescendants = true) { contentDescription = spoken },
         border = OptiRootTokens.Accent,
     ) {
@@ -146,21 +154,33 @@ private fun ChoiceCard(c: ChoiceView, skillReady: Boolean, skill: String?, onPic
         }
     }
     if (canBoost) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(value = wantSkill, role = Role.Switch) { wantSkill = it }
-                .testTag("saga_skill_${choice.id}"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Switch(checked = wantSkill, onCheckedChange = null)
-            SagaNote(
-                "${skill ?: "Class skill"}: +${SagaEngine.SKILL_BONUS} on this roll, once per chapter",
-                Modifier.weight(1f),
-            )
-        }
+        BoostRow(
+            "${skill ?: "Class skill"}: +${SagaEngine.SKILL_BONUS} on this roll, once per chapter",
+            wantSkill, "saga_skill_${choice.id}",
+        ) { wantSkill = it }
+    }
+    if (roll != null && ally != null) {
+        BoostRow(
+            "$ally stands with you: +${SagaEngine.ALLY_BONUS} on this roll, once per stage",
+            wantAlly, "saga_ally_${choice.id}",
+        ) { wantAlly = it }
+    }
+}
+
+/** A switch under a roll: the skill, or the task that stands with the hero. */
+@Composable
+private fun BoostRow(text: String, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Switch(checked = on, onCheckedChange = null)
+        SagaNote(text, Modifier.weight(1f))
     }
 }
 
@@ -188,6 +208,7 @@ private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, boo
                     "makes $total. Target ${result.target}."
             },
         )
+        result.ally?.let { SagaNote("$it stood with you: +${SagaEngine.ALLY_BONUS}") }
         SagaHeading(tier.label)
     }
     SagaBody(result.outcome.text)
