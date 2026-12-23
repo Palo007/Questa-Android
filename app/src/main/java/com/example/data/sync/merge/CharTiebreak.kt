@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
  *
  * The caller composes it as sync.js :2201-2321 does:
  * ```
- * when (oneSided(b, l, r)) { BASE -> b; LOCAL -> l; REMOTE -> r
+ * when (oneSided(b, l, r, ceil)) { BASE -> b; LOCAL -> l; REMOTE -> r
  *   BOTH_CHANGED -> { val acc = CharAccumulate.accumulate(b, l, r, localDeviceId, remoteDeviceId) // RAW (:2248)
  *                     val w = if (bothChanged(l, r, ld, rd, ceil) == REMOTE) r else l         // RESOLVED
  *                     if (acc != null) CharAccumulate.overlay(w, acc) else w } }
@@ -26,13 +26,14 @@ object CharTiebreak {
     /**
      * sync.js :2222-2240: the F5 stale-default guard (an UNTOUCHED default character always
      * yields to a real one), the changed-since-base test, and the one-sided recency guard.
-     * The one-sided guard reads RAW `updatedAt` ("Site 4 of 4 -- never clamp"): clamping would
-     * discard remote's only real edit.
+     * The one-sided guard reads remote's RAW `updatedAt` ("Site 4 of 4 -- never clamp"): clamping
+     * would discard remote's only real edit. The unchanged LOCAL side is clamped (CR-PWA-005, F21):
+     * its stamp from a clock that was ahead threw away every later gain of the other devices.
      *
      * @return [Side.BASE], [Side.LOCAL] or [Side.REMOTE]; [Side.BOTH_CHANGED] when both sides
      *   changed, in which case the caller must use [bothChanged] (and [CharAccumulate]).
      */
-    fun oneSided(base: JsonObject, local: JsonObject, remote: JsonObject): Side {
+    fun oneSided(base: JsonObject, local: JsonObject, remote: JsonObject, futureCeil: Long): Side {
         val lU = untouched(local)
         val rU = untouched(remote)
         if (lU && !rU) return Side.REMOTE
@@ -42,8 +43,8 @@ object CharTiebreak {
         if (!localChanged && !remoteChanged) return Side.BASE
         if (localChanged && !remoteChanged) return Side.LOCAL
         if (!localChanged && remoteChanged) {
-            // GUARD (recency): accept remote only if it is not OLDER than local. Raw operands.
-            return if (Js.num(remote["updatedAt"]) >= Js.num(local["updatedAt"])) Side.REMOTE else Side.LOCAL
+            // GUARD (recency): accept remote only if it is not OLDER than local.
+            return if (Js.num(remote["updatedAt"]) >= ClampPolicy.clampFutureD(local["updatedAt"], futureCeil)) Side.REMOTE else Side.LOCAL
         }
         return Side.BOTH_CHANGED
     }

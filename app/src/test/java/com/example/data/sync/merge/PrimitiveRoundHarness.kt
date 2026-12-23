@@ -53,10 +53,10 @@ internal class PrimitiveRoundHarness(private val ceil: Long = Long.MAX_VALUE / 2
     /** One sync round for [d]: download, merge, upload unless the result equals the remote. */
     fun sync(d: Device, uploadFails: Boolean = false) {
         val remote = server!!
-        val merged = merge(d.base, d.local, remote, d.id, writer)
+        val merged = merge(if (writer == d.id) remote else d.base, d.local, remote, d.id, writer)
         d.local = merged
-        if (Js.deepEqual(merged, remote)) { d.base = merged; return }
-        if (uploadFails) return // base stays pristine: the retry shape of _pushWithConflictRetry
+        d.base = remote // as SyncManager.mergeAndApply does, before the upload (CR-PWA-005)
+        if (Js.deepEqual(merged, remote) || uploadFails) return
         server = merged; writer = d.id; uploads++
         d.base = merged
     }

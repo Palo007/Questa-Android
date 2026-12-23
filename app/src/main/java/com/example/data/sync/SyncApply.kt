@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import com.example.data.RpgRepository
+import com.example.data.clock.HlcClock
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.SyncPrefsEntity
 import com.example.data.local.entities.TombstoneEntity
@@ -254,26 +255,35 @@ internal object RoundMath {
     private fun arr(o: JsonObject?, k: String): List<JsonObject> =
         ((o?.get(k)) as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
 
+    @Volatile private var skewReported = false
+
     /**
-     * `_maxOrderingTs` (sync.js:2405-2426), including the top-level `an.views/metrics`
-     * (2026-09-18 fix, SY-24).
+     * `ratchetHlc(_maxOrderingTs(state))`. F9 (CR-PWA-005): a row stamped beyond the tolerance is
+     * skipped. It used to make the clock refuse the whole call, and this device then never followed
+     * the clocks of the others again. Such a stamp is reported once per start: [ratchet] refuses it
+     * and logs `clockSkew`.
      */
-    fun maxOrderingTs(st: JsonObject?): Long {
+    fun ratchetFrom(st: JsonObject?, physicalNow: Long, ratchet: (Long) -> Unit) {
+        val limit = physicalNow + HlcClock.HLC_RATCHET_TOLERANCE_MS
+        if (!skewReported) maxOrderingTs(st).takeIf { it > limit }?.let { skewReported = true; ratchet(it) }
+        ratchet(maxOrderingTs(st, limit))
+    }
+
+    /** `_maxOrderingTs`: the newest stamp in [st] that is not above [limit]. */
+    fun maxOrderingTs(st: JsonObject?, limit: Long = Long.MAX_VALUE): Long {
         if (st == null) return 0L
         var mx = 0.0
-        fun see(v: Double) { if (v > mx) mx = v }
-        arr(st, "tasks").forEach { t ->
-            see(num(t["updatedAt"]))
-            arr(t, "checklist").forEach { c -> see(num(c["touchedAt"])) }
+        fun see(v: Double) { if (v > mx && (limit == Long.MAX_VALUE || v <= limit)) mx = v }
+        val an = (st["an"] as? JsonObject) ?: ((st["prefs"] as? JsonObject)?.get("an") as? JsonObject)
+        for (rows in listOf(arr(st, "tasks"), arr(st, "rewards"), arr(st, "tags"), arr(st, "devices"), arr(an, "views"), arr(an, "metrics"))) {
+            rows.forEach { x ->
+                see(num(x["updatedAt"]))
+                arr(x, "checklist").forEach { c -> see(num(c["touchedAt"])) }
+            }
         }
-        see(num((st["char"] as? JsonObject)?.get("updatedAt")))
-        arr(st, "devices").forEach { see(num(it["updatedAt"])) }
         arr(st, "deletions").forEach { see(num(it["at"])) }
-        arr(st, "tags").forEach { see(num(it["updatedAt"])) }
-        arr(st, "rewards").forEach { see(num(it["updatedAt"])) }
-        val pv = (st["an"] as? JsonObject) ?: ((st["prefs"] as? JsonObject)?.get("an") as? JsonObject)
-        arr(pv, "views").forEach { see(num(it["updatedAt"])) }
-        arr(pv, "metrics").forEach { see(num(it["updatedAt"])) }
+        see(num((st["char"] as? JsonObject)?.get("updatedAt")))
+        see(num((st["pause"] as? JsonObject)?.get("at")))
         // [DEFERRED_OPEN_QUESTION] Opti returns the raw Number `mx` (fractional or Infinity);
         // the Long HLC truncates / clamps it here (KT-51, Momus 13).
         return if (mx >= Long.MAX_VALUE.toDouble()) Long.MAX_VALUE else mx.toLong()

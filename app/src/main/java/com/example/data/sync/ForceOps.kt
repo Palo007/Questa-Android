@@ -37,7 +37,7 @@ class ForceOpsEngine(
     private val localSubset: suspend () -> JsonObject,
     /** Opti `cfg.enabled && cfg.refreshToken` (the same read as BootGate.configuredProvider). */
     private val isConfigured: suspend () -> Boolean,
-    /** `ratchetHlc(_maxOrderingTs(remote.state))`; a refusal is swallowed (sync.js:2665). */
+    /** The clock for [RoundMath.ratchetFrom]; a refusal is swallowed (sync.js:2665). */
     private val ratchet: (Long) -> Unit = {},
     /** `syncEventsPull({force:true})` (8.7 binds); failures are diagnostics only. */
     private val eventsForcePull: (suspend () -> Unit)? = null,
@@ -163,7 +163,7 @@ class ForceOpsEngine(
                 syncDataStore.saveSyncStatus(PULL_CORRUPT)
                 return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
             }
-            try { ratchet(RoundMath.maxOrderingTs(state)) } catch (e: Exception) { }
+            try { RoundMath.ratchetFrom(state, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
             internals.applyRemoteAsLocal(state) // local becomes remote's content, unconditionally
             val baseOk = try {
                 internals.writeBase(remote.rev, CanonicalJson.canonicalJsonString(state)); true

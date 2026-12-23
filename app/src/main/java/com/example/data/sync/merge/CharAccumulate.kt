@@ -9,9 +9,12 @@ import java.math.RoundingMode
  * WP-8.4 -- sync.js K3 + F1 char earnings accumulate (:1656-1834), ported exactly.
  *
  * The accumulating quantities are TOTAL xp (re-levelled afterwards), gold and mp. Both sides'
- * deltas are measured from the largest aggregate BOTH sides already folded in (`_accCommon`,
- * F1), and `char.abs[deviceId] = {ua, xp, gold, mp}` records what each result absorbed.
- * INVERTED POLARITY: every abs operand is a watermark and stays RAW (`_uaRaw`), sync.js :1721-1730.
+ * deltas are measured from the base.
+ *
+ * CR-PWA-005 (2026-12-23): `char.abs[deviceId] = {ua, xp, gold, mp}` is still WRITTEN for devices
+ * with an older version, but no longer read. Spending or un-ticking never lowered it, so an old
+ * high value was subtracted later and gold fell to 0. The round now keeps the base right instead
+ * (SyncManager.mergeAndApply).
  */
 object CharAccumulate {
 
@@ -29,35 +32,21 @@ object CharAccumulate {
         if (localDev == null || remoteDev == null || localDev == remoteDev) return null
 
         val bT = totals(base); val lT = totals(local); val rT = totals(remote)
-        val cB = accCommon(bT, local, remote, localDev, remoteDev)
-        val dXp = (lT.xp - cB.xp) + (rT.xp - cB.xp)
-        val dGold = (lT.gold - cB.gold) + (rT.gold - cB.gold)
-        val dMp = (lT.mp - cB.mp) + (rT.mp - cB.mp)
-        if (dXp == 0.0 && dGold == 0.0 && dMp == 0.0) return null
+        // F22: each side is tested, not the sum. +30 here and -30 there is a conflict too.
+        if (lT == bT && rT == bT) return null
 
-        var totXp = maxOf(0.0, cB.xp + dXp)
-        val gold = maxOf(0.0, cB.gold + dGold)
-        var mp = maxOf(0.0, cB.mp + dMp)
+        var totXp = maxOf(0.0, bT.xp + (lT.xp - bT.xp) + (rT.xp - bT.xp))
+        val gold = maxOf(0.0, bT.gold + (lT.gold - bT.gold) + (rT.gold - bT.gold))
+        var mp = maxOf(0.0, bT.mp + (lT.mp - bT.mp) + (rT.mp - bT.mp))
         // Earnings-only safety floor; gold is spendable and never floored (:1809-1816).
-        val lostGround = (lT.xp < cB.xp) || (rT.xp < cB.xp) || (lT.mp < cB.mp) || (rT.mp < cB.mp)
+        val lostGround = (lT.xp < bT.xp) || (rT.xp < bT.xp) || (lT.mp < bT.mp) || (rT.mp < bT.mp)
         if (!lostGround) { totXp = maxOf(totXp, lT.xp, rT.xp); mp = maxOf(mp, lT.mp, rT.mp) }
         val (lvl, xp) = fromTotalXp(totXp)
 
-        // abs: third-party entries carried by the strict total order _absBetter, then each
-        // participant writes its own totals verbatim (:1818-1831).
-        val abs = LinkedHashMap<String, Entry>()
-        for (src in listOf<JsonObject>(base, local, remote)) {
-            val a = src["abs"]
-            if (!Js.truthy(a) || !Js.isObjectLike(a)) continue
-            for (k in Js.keys(a)) {
-                val e = absEntry(src, k) ?: continue
-                if (absBetter(e, abs[k])) abs[k] = e
-            }
-        }
-        abs[localDev] = Entry(ClampPolicy.uaRawD(local), lT.xp, lT.gold, lT.mp)
-        abs[remoteDev] = Entry(ClampPolicy.uaRawD(remote), rT.xp, rT.gold, rT.mp)
+        // abs: each participant writes its own totals verbatim.
         val absJson = LinkedHashMap<String, JsonElement>()
-        for ((k, e) in abs) absJson[k] = e.toJson()
+        absJson[localDev] = absOf(local, lT)
+        absJson[remoteDev] = absOf(remote, rT)
         return AccResult(lvl = lvl, xp = xp, gold = toFixed2(gold), mp = mp, abs = Js.jsObject(absJson))
     }
 
@@ -78,10 +67,8 @@ object CharAccumulate {
     private const val XP_LVL_CAP = 9999
 
     internal data class Totals(val xp: Double, val gold: Double, val mp: Double)
-    internal data class Entry(val ua: Double, val xp: Double, val gold: Double, val mp: Double) {
-        fun toJson(): JsonObject = JsonObject(linkedMapOf(
-            "ua" to Js.jsonNum(ua), "xp" to Js.jsonNum(xp), "gold" to Js.jsonNum(gold), "mp" to Js.jsonNum(mp)))
-    }
+    private fun absOf(side: JsonObject, t: Totals): JsonObject = JsonObject(linkedMapOf(
+        "ua" to Js.jsonNum(ClampPolicy.uaRawD(side)), "xp" to Js.jsonNum(t.xp), "gold" to Js.jsonNum(t.gold), "mp" to Js.jsonNum(t.mp)))
 
     /** `_xpNeed` (:1667) == app.js `xpToLevel` (:2210): `Math.round(0.25 l^2 + 10 l + 139.75)`. */
     internal fun xpNeed(lvl: Int): Double = Math.floor(0.25 * lvl * lvl + 10.0 * lvl + 139.75 + 0.5)
@@ -115,50 +102,6 @@ object CharAccumulate {
 
     /** `_charTotals` (:1696-1698). */
     private fun totals(c: JsonObject) = Totals(totalXp(c), maxOf(0.0, Js.num(c["gold"])), maxOf(0.0, Js.num(c["mp"])))
-
-    /** `_absEntry` (:1706-1712). */
-    private fun absEntry(c: JsonObject, dev: String): Entry? {
-        val a = c["abs"]
-        if (!Js.truthy(a) || !Js.isObjectLike(a)) return null
-        val e = Js.get(a, dev)
-        if (!Js.truthy(e) || !Js.isObjectLike(e)) return null
-        return Entry(Js.num(Js.get(e, "ua")), maxOf(0.0, Js.num(Js.get(e, "xp"))),
-            maxOf(0.0, Js.num(Js.get(e, "gold"))), maxOf(0.0, Js.num(Js.get(e, "mp"))))
-    }
-
-    /** `_absBetter` (:1715-1720): lexicographic on (ua, xp, gold, mp). */
-    private fun absBetter(e: Entry, cur: Entry?): Boolean {
-        if (cur == null) return true
-        val a = doubleArrayOf(e.ua, e.xp, e.gold, e.mp); val c = doubleArrayOf(cur.ua, cur.xp, cur.gold, cur.mp)
-        for (i in 0 until 4) if (a[i] != c[i]) return a[i] > c[i]
-        return false
-    }
-
-    /** `_accCommon` (:1755-1780), the F1 common baseline. */
-    private fun accCommon(bT: Totals, l: JsonObject, r: JsonObject, localDev: String, remoteDev: String): Totals {
-        var xp = bT.xp; var gold = bT.gold; var mp = bT.mp
-        val lT = totals(l); val rT = totals(r)
-        fun sideEntry(doc: JsonObject, selfDev: String, own: Totals, k: String): Totals? {
-            val e = absEntry(doc, k)
-            if (k != selfDev) return e?.let { Totals(it.xp, it.gold, it.mp) }
-            if (e == null) return own
-            return Totals(maxOf(e.xp, own.xp), maxOf(e.gold, own.gold), maxOf(e.mp, own.mp))
-        }
-        val seen = LinkedHashSet<String>()
-        for (d in listOf(l, r)) {
-            val a = d["abs"]
-            if (Js.truthy(a) && Js.isObjectLike(a)) seen += Js.keys(a)
-        }
-        seen += localDev; seen += remoteDev
-        for (k in seen) {
-            val le = sideEntry(l, localDev, lT, k) ?: continue
-            val re = sideEntry(r, remoteDev, rT, k) ?: continue
-            xp = maxOf(xp, minOf(le.xp, re.xp))
-            gold = maxOf(gold, minOf(le.gold, re.gold))
-            mp = maxOf(mp, minOf(le.mp, re.mp))
-        }
-        return Totals(xp, gold, mp)
-    }
 
     /**
      * `+gold.toFixed(2)`: Number.prototype.toFixed rounds the EXACT binary value, taking the

@@ -194,8 +194,9 @@ class OptiSnapshotMerger : SnapshotMerger {
                 if (remoteHad) {
                     // GUARD 2 (K5): the cross-TZ cron echo keeps local wholesale.
                     if (localHad && isCronEchoResetRaw(l, r, ctx)) { result[key] = l!!; continue }
-                    // GUARD 1: RAW operands (inverted polarity).
-                    if (localHad && ClampPolicy.uaRawD(l) > ClampPolicy.uaRawD(r)) {
+                    // GUARD 1 (CR-PWA-005, F63): only the unchanged LOCAL side is clamped. Its stamp from
+                    // the future made this device undo every real edit of the others. `r` stays RAW.
+                    if (localHad && ClampPolicy.clampD(ClampPolicy.uaRawD(l), ctx.futureCeil) > ClampPolicy.uaRawD(r)) {
                         var w: JsonElement = l!!
                         val lc = Js.get(l, "checklist"); val rc = Js.get(r, "checklist")
                         if (lc is JsonArray || rc is JsonArray) {
@@ -622,7 +623,7 @@ class OptiSnapshotMerger : SnapshotMerger {
         val b = base["char"].orEmptyObj()
         val l = local["char"].orEmptyObj()
         val r = remote["char"].orEmptyObj()
-        when (CharTiebreak.oneSided(b, l, r)) {
+        when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil)) {
             Side.BASE -> return b
             Side.LOCAL -> return l
             Side.REMOTE -> return r

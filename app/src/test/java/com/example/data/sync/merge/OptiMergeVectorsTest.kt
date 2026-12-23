@@ -20,6 +20,9 @@ import java.time.ZoneId
  * so the cAbs watermarks and task-event device ids are real, in 4 time zones) is replayed
  * through [OptiSnapshotMerger]. The merged state AND the captured logEvent() payloads, in
  * order, must equal Opti's.
+ *
+ * CR-PWA-005 (2026-12-23) changed some merge rules on purpose. `fixtures/cr_pwa_005/sync_totals.json`
+ * holds the web app's new result for the few of these cases that differ, and new cases of its own.
  */
 class OptiMergeVectorsTest {
 
@@ -40,7 +43,19 @@ class OptiMergeVectorsTest {
             )
         }
 
-        fun all(): List<Vector> = coreDir().listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }.map(::load)
+        val cr005: JsonObject by lazy {
+            MergeTestSupport.parse(File(MergeTestSupport.repoRoot(), "fixtures/cr_pwa_005/sync_totals.json").readText(Charsets.UTF_8))
+        }
+
+        fun all(): List<Vector> = coreDir().listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }.map(::load).map { v ->
+            val new = cr005["changed"]!!.jsonObject[v.name]?.jsonObject ?: return@map v
+            v.copy(result = new["result"]!!.jsonObject, events = new["events"] as JsonArray)
+        }
+
+        private fun cr005Cases(): List<Vector> = (cr005["cases"] as JsonArray).map { it.jsonObject }.map { c ->
+            Vector(c["name"]!!.jsonPrimitive.content, ZoneId.of(c["tz"]!!.jsonPrimitive.content), c["now"]!!.jsonPrimitive.longOrNull!!,
+                c["input"]!!.jsonObject, c["result"]!!.jsonObject, c["events"] as JsonArray)
+        }
 
         fun ctxFor(v: Vector, throttle: ConflictThrottle = ConflictThrottle()): MergeContext {
             val i = v.input
@@ -74,6 +89,17 @@ class OptiMergeVectorsTest {
     fun `every G2_G3_core vector matches Opti -- merged state and conflict events`() {
         val vectors = all()
         assertTrue("expected the G2_G3_core set (4 TZs), got ${vectors.size}", vectors.size >= 400)
+        assertSame(vectors)
+    }
+
+    @Test
+    fun `CR-PWA-005 cases match the web app -- merged state and conflict events`() {
+        val vectors = cr005Cases()
+        assertTrue("got ${vectors.size}", vectors.size >= 49)
+        assertSame(vectors)
+    }
+
+    private fun assertSame(vectors: List<Vector>) {
         val bad = ArrayList<String>()
         for (v in vectors) {
             val (out, events) = try { run(v) } catch (e: Exception) { bad += "${v.name}: threw $e"; continue }
