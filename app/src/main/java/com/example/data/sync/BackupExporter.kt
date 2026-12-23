@@ -184,6 +184,7 @@ fun buildBackupFile(
  * Opti 7d5d4f3 `importData` refuses any backup whose events hold `src` (its detokenizer rejects
  * an unknown short key, app.js:7105-7110; `src` is not in `_EXPORT_FIELD_MAP`), so a phone tap
  * would make the whole file unusable to the PWA. No Opti or Kotlin reader uses `src`.
+ * `was` and `to` (a clock correction, `hlcReset`) have the same shape and the same effect.
  *
  * Applied in [buildBackupFile] BEFORE the hash pre-image, so the hash covers the stripped events.
  * Backup files only: sync `/events` (EventSyncEngine.buildEventPushJson), inbox handling and Room
@@ -191,7 +192,7 @@ fun buildBackupFile(
  * (EvtDedup.incomingSig), so a restored stripped event and the same uid pulled with `src` from
  * `/events` stay one row.
  */
-val BACKUP_STRIPPED_EVENT_FIELDS: Set<String> = setOf("src")
+val BACKUP_STRIPPED_EVENT_FIELDS: Set<String> = SerializationEngine.IMPORT_KNOWN_LONG_FIELDS
 
 internal fun stripBackupOnlyEventFields(e: JsonObject): JsonObject =
     if (BACKUP_STRIPPED_EVENT_FIELDS.none { it in e }) e else JsonObject(e.filterKeys { it !in BACKUP_STRIPPED_EVENT_FIELDS })

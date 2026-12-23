@@ -117,8 +117,11 @@ object SerializationEngine {
     /** The shape of every EXPORT_FIELD_MAP code (`/^[a-z]{1,3}$/`, app.js:7104). */
     private val SHORT_CODE_SHAPE = Regex("^[a-z]{1,3}$")
 
-    /** Code-shaped LONG field names the import accepts (review fix 2): the phone-tap `src`. */
-    val IMPORT_KNOWN_LONG_FIELDS = setOf("src")
+    /**
+     * Code-shaped LONG field names the import accepts (PWA `_EXPORT_KNOWN_LONG`): the phone-tap `src`,
+     * and `was` / `to` of a clock correction (`hlcReset`). Existing backups hold them.
+     */
+    val IMPORT_KNOWN_LONG_FIELDS = setOf("src", "was", "to")
 
     // Generates short field map codes recursively: a, b, ... z, ba, bb... matching nextCode() in JS
     fun generateCode(i: Int): String {
