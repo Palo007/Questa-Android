@@ -89,7 +89,8 @@ abstract class Wp89TestBase : RoundTestBase() {
         id: String = "dev-a",
         eventsForcePull: (suspend () -> Unit)? = null,
         eventsForcePush: (suspend () -> Unit)? = null,
-    ) = Wp89Device(context, id, eventsForcePull = eventsForcePull, eventsForcePush = eventsForcePush).also { wp89 += it }
+        merger: SnapshotMerger = FakeStableMerger(),
+    ) = Wp89Device(context, id, merger, eventsForcePull = eventsForcePull, eventsForcePush = eventsForcePush).also { wp89 += it }
 
     @After fun closeWp89() {
         wp89.forEach { it.close() }

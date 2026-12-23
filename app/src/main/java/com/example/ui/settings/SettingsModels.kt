@@ -188,10 +188,12 @@ object SettingsTexts {
         if (blocked > 0) EVENTS_PUSH_TEXT + " " + blocked + " month file" + (if (blocked == 1) " is" else "s are") + " blocked right now."
         else EVENTS_PUSH_TEXT
 
-    fun importConfirmText(mode: ImportMode, picked: Int): String {
+    /** [connected]: sync changes what Replace means (Opti `_ioSyncNote`). */
+    fun importConfirmText(mode: ImportMode, picked: Int, connected: Boolean): String {
         val label = "$picked" + if (picked == 1) " part" else " parts"
         return if (mode == ImportMode.MERGE) "Merge $label from this file into your current data? Nothing will be removed."
-        else "Replace $label with the copy in this file? Anything you did not tick stays as it is."
+        else "Replace $label with the copy in this file? Anything you did not tick stays as it is." +
+            if (connected) " Dropbox is connected: the backup wins on all your devices. Tasks made after the backup are kept." else ""
     }
 
     /** Opti `syncRelativeTime(ms)` (sync.js:3656). */

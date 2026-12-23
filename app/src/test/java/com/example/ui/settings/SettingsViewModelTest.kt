@@ -524,6 +524,11 @@ class SettingsViewModelTest {
         vm.togglePickerSection(Section.CHAR, true)
         vm.pickerGo()
         assertEquals("Replace 1 part with the copy in this file? Anything you did not tick stays as it is.", s.confirm!!.text)
+        vm.dismissConfirm()
+        backend.connected.value = true
+        vm.pickerGo()
+        assertEquals("Replace 1 part with the copy in this file? Anything you did not tick stays as it is." +
+            " Dropbox is connected: the backup wins on all your devices. Tasks made after the backup are kept.", s.confirm!!.text)
     }
 
     @Test
