@@ -67,7 +67,7 @@ internal object MergeTestSupport {
         val b = base?.objOrNull("char") ?: JsonObject(emptyMap())
         val l = local?.objOrNull("char") ?: JsonObject(emptyMap())
         val r = remote?.objOrNull("char") ?: JsonObject(emptyMap())
-        return when (val side = CharTiebreak.oneSided(b, l, r)) {
+        return when (val side = CharTiebreak.oneSided(b, l, r, ceil)) {
             Side.BASE -> CharOutcome(b, side, null)
             Side.LOCAL -> CharOutcome(l, side, null)
             Side.REMOTE -> CharOutcome(r, side, null)

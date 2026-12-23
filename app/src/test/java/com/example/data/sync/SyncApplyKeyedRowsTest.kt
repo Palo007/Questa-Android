@@ -50,7 +50,7 @@ class SyncApplyKeyedRowsTest : RoundTestBase() {
         val rev = seedRemote(JsonObject(local + ("charHistory" to JsonArray(listOf(row(remoteDate, 2, 15))))))
         d.seedBase(rev, CanonicalJson.canonicalJsonString(local))
 
-        assertEquals(SyncResult.Ok, d.manager.sync())
+        assertEquals("taken over; Dropbox already has the result", SyncResult.NothingToPush, d.manager.sync())
 
         val rows = d.repository.getAllCharHistorySync()
         assertEquals(listOf(remoteDate), rows.map { it.date })

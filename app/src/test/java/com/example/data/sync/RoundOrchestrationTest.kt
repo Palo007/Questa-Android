@@ -262,14 +262,12 @@ class BaseKillProcessTest : RoundTestBase() {
             // Next round: remote present, no base -> the gate stops it (0 merges, 0 uploads).
             assertEquals(SyncResult.NeedsFirstConnectChoice, manager.sync())
 
-            // With the pre-kill base still present instead, the stale rev is re-uploaded once, then idle.
+            // With the pre-kill base still present instead, the state in Dropbox is known as our own upload.
             val remote = kotlinx.serialization.json.Json.parseToJsonElement(fake.stateFile!!.content) as JsonObject
             first.seedBase("rev-before-kill", CanonicalJson.canonicalJsonString(state()))
-            assertEquals(SyncResult.Ok, manager.sync())
-            assertEquals(2, fake.stateUploadAttempts)
-            assertEquals(fake.stateFile!!.rev, first.base()!!.rev)
             assertEquals(SyncResult.NothingToPush, manager.sync())
-            assertEquals(2, fake.stateUploadAttempts)
+            assertEquals(1, fake.stateUploadAttempts)
+            assertEquals(fake.stateFile!!.rev, first.base()!!.rev)
             assertNotNull(remote)
         }
     }

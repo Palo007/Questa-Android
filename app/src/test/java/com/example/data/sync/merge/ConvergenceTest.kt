@@ -51,10 +51,10 @@ class ConvergenceTest {
                 localDev = d.id, remoteDev = writer, futureCeil = now + ClampPolicy.MAX_FUTURE_SKEW_MS,
                 nowPhysical = now, localToday = 20260924, zone = ZoneId.of("UTC"),
             )
-            val merged = merger.merge(d.base, d.local, remote, ctx) { }
+            val merged = merger.merge(if (writer == d.id) remote else d.base, d.local, remote, ctx) { }
             d.local = merged
-            if (Js.deepEqual(merged, remote)) { d.base = merged; return }
-            if (uploadFails) return
+            d.base = remote // as SyncManager.mergeAndApply does, before the upload (CR-PWA-005)
+            if (Js.deepEqual(merged, remote) || uploadFails) return
             server = merged; writer = d.id; uploads++
             d.base = merged
         }

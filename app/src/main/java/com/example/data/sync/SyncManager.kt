@@ -466,33 +466,53 @@ class SyncManager(
     /** `ratchetHlc(_maxOrderingTs(remote.state))` (sync.js:2429); 120 s tolerance, refusal = clockSkew. */
     private fun ratchet(remoteState: JsonObject?) {
         if (remoteState == null) return
-        hlc.ratchet(RoundMath.maxOrderingTs(remoteState))
+        RoundMath.ratchetFrom(remoteState, mergeClock()) { hlc.ratchet(it) }
     }
 
-    /** Snapshot, self-checked base, merge and apply in ONE Room transaction. */
-    private data class Merged(val local: JsonObject, val merged: JsonObject, val baseSnap: JsonObject?)
+    /** The merged state and whether Dropbox already has exactly this. */
+    private data class Merged(val local: JsonObject, val merged: JsonObject, val sameAsRemote: Boolean)
 
-    private suspend fun mergeAndApply(
-        baseSnap: JsonObject?,
-        remote: DownloadResult.Ok?,
-        remoteState: JsonObject?,
-        ctx: MergeContext,
-    ): Merged? {
+    private class BaseWriteFailed(cause: Exception) : Exception(cause)
+
+    /**
+     * Snapshot, merge, apply and the new base in ONE Room transaction: the shared step of the first
+     * pass and of the conflict retry.
+     *
+     * F1 (CR-PWA-005): /state.json is one chain of revisions, so the last remote that was merged in
+     * is the common ancestor of all that follows. It becomes the base together with the result, not
+     * only after the upload. With the old base a failed upload, a closed app or a conflict counted
+     * the gains of the other device again in the next round.
+     */
+    private suspend fun mergeAndApply(remote: DownloadResult.Ok?, remoteState: JsonObject?, ctx: MergeContext): Merged? {
         val events = mutableListOf<ConflictEvent>()
-        val out = repository.inTransaction {
-            // Phase B: localSavedAt is read BEFORE syncSubset() (sync.js:2437-2438).
-            val localSavedAt = syncDataStore.localSavedAt.first()
-            val local = localState.subset(baseSnap)
+        return repository.inTransaction {
+            val stored = readBase()
+            val checked = selfCheck(stored?.second, stored?.first, remote, remoteState)
+            val baseIsRemote = remote != null && checked != null && remote.rev == stored?.first
+            // The last upload came from here but its answer got lost: this state descends from it.
+            // Not without a stored base: on first contact this device does not.
+            val base = if (stored?.second != null && remoteState != null && remoteDevOf(remote) == ctx.localDev) remoteState else checked
+            // F63: no localSavedAt for the merge. Its guard is for a state that fell back to before the
+            // base; here both are in one database and fall back together. All the guard ever did was
+            // undo real edits of a task with a stamp from the future.
+            val local = localState.subset(base)
             val merged = if (remote != null && remoteState != null) {
-                merger.merge(baseSnap, local, remoteState, ctx.copy(localSavedAt = localSavedAt.takeIf { it != 0L }),
-                    ConflictSink { events.add(it) })
+                merger.merge(base, local, remoteState, ctx, ConflictSink { events.add(it) })
             } else local
             if (merged["tasks"] !is JsonArray) return@inTransaction null
             if (localState.applyDiff(local, merged)) repository.stampLocalSaved()
             events.forEach { repository.insertLog(it.toEventLogEntity(repository.physicalNow())) }
-            Merged(local, merged, baseSnap)
+            if (remote != null && remoteState != null && !baseIsRemote) {
+                try {
+                    writeBase(remote.rev, CanonicalJson.canonicalJsonString(remoteState))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw BaseWriteFailed(e) // nothing of this round is kept, the next one starts afresh
+                }
+            }
+            Merged(local, merged, remoteState != null && stable(merged) == stable(remoteState))
         }
-        return out
     }
 
     private suspend fun attempt(accessToken: String, throttle: ConflictThrottle): Attempt {
@@ -526,12 +546,13 @@ class SyncManager(
         ).also { it.accessToken = accessToken }
         runSteps(StepSlot.AFTER_RATCHET, round)
 
-        // 4. Snapshot, self-check, merge, apply (one transaction).
-        val baseSnap = selfCheck(base?.second, base?.first, remote, remoteState)
+        // 4. Snapshot, self-check, merge, apply, base (one transaction).
         val m = try {
-            mergeAndApply(baseSnap, remote, remoteState, round.ctx)
+            mergeAndApply(remote, remoteState, round.ctx)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: BaseWriteFailed) {
+            return Attempt.Done(RoundResult.Error(ErrorKind.BASE_WRITE, BASE_WRITE_FAILED_MESSAGE))
         } catch (e: Exception) {
             return Attempt.Done(RoundResult.Error(ErrorKind.MERGE_FAILED, "Merge operation failed: ${e.localizedMessage}"))
         } ?: return Attempt.Done(RoundResult.Error(ErrorKind.MERGE_FAILED, MERGE_INVALID_MESSAGE))
@@ -541,27 +562,22 @@ class SyncManager(
         // CR-KT-015: blobs go up BEFORE the state.json that names them (best effort).
         blobSync?.let { b -> bestEffort { b.uploadPending(accessToken) } }
 
-        // 5. Freeze ONE serialization (sync.js:2462-2465): the upload body and the base.
-        val mergedJson = CanonicalJson.canonicalJsonString(m.merged)
-        val mergedStr = stable(m.merged)
-        val nothingToPush = remote != null && baseSnap != null &&
-            mergedStr == stable(remoteState) && mergedStr == stable(baseSnap)
-
-        if (nothingToPush) {
-            val baseOk = writeBaseSafe(remote!!.rev, mergedJson)
-            syncDataStore.saveSyncStatus(if (baseOk) null else BASE_WRITE_FAILED_MESSAGE, wrapperClock())
-            runSteps(StepSlot.POST_UPLOAD, round) // remote already equals what we hold (syncInboxFinish)
-            if (!baseOk) return Attempt.Done(RoundResult.Error(ErrorKind.BASE_WRITE, BASE_WRITE_FAILED_MESSAGE))
-            runPostSteps(round)
-            return Attempt.Done(RoundResult.NothingToPush)
-        }
+        if (m.sameAsRemote) return nothingToPush(round)
 
         // 6. Upload with conflict retry (sync.js:2505-2556).
-        return pushWithConflictRetry(round, accessToken, mergedJson, m.merged, remote?.rev, localDeviceId, throttle)
+        return pushWithConflictRetry(round, accessToken, m.merged, remote?.rev, localDeviceId, throttle)
+    }
+
+    /** Dropbox already has exactly this state, and it is the base: note the time, no upload. */
+    private suspend fun nothingToPush(round: RoundContext): Attempt {
+        syncDataStore.saveSyncStatus(null, wrapperClock())
+        runSteps(StepSlot.POST_UPLOAD, round) // remote already equals what we hold (syncInboxFinish)
+        runPostSteps(round)
+        return Attempt.Done(RoundResult.NothingToPush)
     }
 
     private suspend fun writeBaseSafe(rev: String, json: String): Boolean = try {
-        bases.writeAtomic(DropboxConfig.appKey(), syncDataStore.getAccountId(), rev, json)
+        writeBase(rev, json)
         true
     } catch (e: CancellationException) {
         throw e
@@ -572,13 +588,11 @@ class SyncManager(
     private suspend fun pushWithConflictRetry(
         round: RoundContext,
         accessToken: String,
-        initialJson: String,
         initialMerged: JsonObject,
         initialRev: String?,
         localDeviceId: String,
         throttle: ConflictThrottle,
     ): Attempt {
-        var mergedJson = initialJson
         var merged = initialMerged
         var rev = initialRev
         var attempt = 0
@@ -586,7 +600,7 @@ class SyncManager(
             val body = CanonicalJson.canonicalJsonString(wrap(merged, localDeviceId, wrapperClock()))
             when (val up = DropboxService.uploadState(accessToken, body, rev)) {
                 is UploadOutcome.Ok -> {
-                    val baseOk = writeBaseSafe(up.rev, mergedJson)
+                    val baseOk = writeBaseSafe(up.rev, CanonicalJson.canonicalJsonString(merged))
                     syncDataStore.saveSyncStatus(if (baseOk) null else BASE_WRITE_FAILED_MESSAGE, wrapperClock())
                     round.uploaded = true
                     round.merged = merged
@@ -611,19 +625,20 @@ class SyncManager(
                     val freshState = fresh?.json?.get("state") as? JsonObject
                     // 2026-09-18 (round 2): ratchet BEFORE applying (sync.js:2526).
                     try { ratchet(freshState) } catch (e: Exception) { }
-                    val base2 = readBase()
-                    val baseSnap2 = selfCheck(base2?.second, base2?.first, fresh, freshState)
                     // Opti re-reads Date.now() in every merge() call: fresh physical now per retry.
                     val ctx2 = MergeContext.forRound(localDeviceId, remoteDevOf(fresh), mergeClock(), null, round.ctx.zone, throttle)
                     val m = try {
-                        mergeAndApply(baseSnap2, fresh, freshState, ctx2)
+                        mergeAndApply(fresh, freshState, ctx2)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: BaseWriteFailed) {
+                        return Attempt.Done(RoundResult.Error(ErrorKind.BASE_WRITE, BASE_WRITE_FAILED_MESSAGE))
                     } catch (e: Exception) {
                         return Attempt.Done(RoundResult.Error(ErrorKind.MERGE_FAILED, "Merge operation failed on conflict retry: ${e.localizedMessage}"))
                     } ?: return Attempt.Done(RoundResult.Error(ErrorKind.MERGE_FAILED, MERGE_INVALID_MESSAGE))
                     merged = m.merged
-                    mergedJson = CanonicalJson.canonicalJsonString(merged)
+                    round.merged = merged
+                    if (m.sameAsRemote) return nothingToPush(round)
                     rev = fresh?.rev
                     attempt += 1
                 }

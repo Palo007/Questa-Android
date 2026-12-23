@@ -1,5 +1,6 @@
 package com.example.data.sync.merge
 
+import com.example.data.sync.merge.MergeTestSupport.FUTURE_CEIL
 import com.example.data.sync.merge.MergeTestSupport.obj
 import com.example.data.sync.merge.MergeTestSupport.stable
 import kotlinx.serialization.json.JsonObject
@@ -66,18 +67,18 @@ class MergePrimitivesTest {
     @Test fun untouched_default_yields_to_a_real_character_either_side() {
         val fresh = obj("""{"lvl":1,"xp":0,"gold":0,"hp":50,"maxHp":50,"updatedAt":999}""")
         val real = obj("""{"lvl":3,"xp":5,"gold":1,"updatedAt":1}""")
-        assertEquals(Side.REMOTE, CharTiebreak.oneSided(base, fresh, real))
-        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, real, fresh))
+        assertEquals(Side.REMOTE, CharTiebreak.oneSided(base, fresh, real, FUTURE_CEIL))
+        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, real, fresh, FUTURE_CEIL))
     }
 
     @Test fun one_sided_guard_uses_raw_updatedAt() {
-        assertEquals(Side.BASE, CharTiebreak.oneSided(base, base, base))
+        assertEquals(Side.BASE, CharTiebreak.oneSided(base, base, base, FUTURE_CEIL))
         val newer = obj("""{"hp":30,"gold":10,"xp":0,"updatedAt":99999999}""")
-        assertEquals(Side.REMOTE, CharTiebreak.oneSided(base, base, newer)) // never clamped (site 4 of 4)
+        assertEquals(Side.REMOTE, CharTiebreak.oneSided(base, base, newer, FUTURE_CEIL)) // never clamped (site 4 of 4)
         val older = obj("""{"hp":30,"gold":10,"xp":0,"updatedAt":50}""")
-        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, base, older))
-        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, older, base))
-        assertEquals(Side.BOTH_CHANGED, CharTiebreak.oneSided(base, older, newer))
+        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, base, older, FUTURE_CEIL))
+        assertEquals(Side.LOCAL, CharTiebreak.oneSided(base, older, base, FUTURE_CEIL))
+        assertEquals(Side.BOTH_CHANGED, CharTiebreak.oneSided(base, older, newer, FUTURE_CEIL))
     }
 
     @Test fun k4_tiebreak_only_on_exact_clamped_tie() {
@@ -124,10 +125,10 @@ class MergePrimitivesTest {
         assertEquals(20.0, acc.xp, 0.0)
     }
 
-    @Test fun abs_map_enumerates_integer_keys_first_like_js() {
-        val l = obj("""{"xp":5,"gold":0,"abs":{"zz":{"ua":1,"xp":1},"10":{"ua":1},"2":{"ua":1}}}""")
+    @Test fun abs_map_holds_the_two_sides_integer_keys_first_like_js() {
+        val l = obj("""{"xp":5,"gold":0,"abs":{"zz":{"ua":1,"xp":1},"10":{"ua":1}}}""") // no longer carried on (CR-PWA-005)
         val acc = CharAccumulate.accumulate(base, l, obj("""{"xp":6,"gold":0}"""), "devA", "7")!!
-        assertEquals(listOf("2", "7", "10", "zz", "devA"), acc.abs.keys.toList())
+        assertEquals(listOf("7", "devA"), acc.abs.keys.toList())
     }
 
     // ---- CounterAccumulate (sync.js :1847-2023)

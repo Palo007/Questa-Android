@@ -1,0 +1,106 @@
+// node gen_sync_totals.js SYNC.js > sync_totals.json   (see README.md)
+// Runs the real merge() and _maxOrderingTs() of the web app. RANDOM=n sets the number of random cases.
+const fs = require('fs'), path = require('path'), vm = require('vm'), cp = require('child_process');
+const ZONES = ['UTC', 'America/Los_Angeles', 'Europe/Bratislava', 'Pacific/Auckland'];
+if(!process.env.GEN_ZONE){
+  const out = { changed: {}, cases: [], ordering: [] };
+  for(const z of ZONES){
+    const part = JSON.parse(cp.execFileSync(process.execPath, [__filename, process.argv[2]], { env: Object.assign({}, process.env, { TZ: z, GEN_ZONE: z }), maxBuffer: 1 << 29 }));
+    Object.assign(out.changed, part.changed); out.cases.push(...part.cases); out.ordering.push(...part.ordering);
+  }
+  const list = a => '[\n' + a.map(x => JSON.stringify(x)).join(',\n') + '\n]';
+  process.stdout.write('{\n"changed": {\n' + Object.keys(out.changed).sort().map(k => JSON.stringify(k) + ': ' + JSON.stringify(out.changed[k])).join(',\n') +
+    '\n},\n"cases": ' + list(out.cases) + ',\n"ordering": ' + list(out.ordering) + '\n}\n');
+  return;
+}
+const Z = process.env.GEN_ZONE, noop = () => {}, copy = x => JSON.parse(JSON.stringify(x));
+const src = new vm.Script(fs.readFileSync(process.argv[2], 'utf8').replace(/\/\* BEGIN_BOOT_GATE \*\/[\s\S]*?\/\* END_BOOT_GATE \*\//, '').replace(/\r?\nsyncInit\(\);\s*$/, '\n'));
+const stable = x => Array.isArray(x) ? '[' + x.map(stable) + ']' : x && typeof x === 'object' ? '{' + Object.keys(x).sort().map(k => JSON.stringify(k) + ':' + stable(x[k])) + '}' : JSON.stringify(x);
+function load(now, events, dev){
+  class FrozenDate extends Date { constructor(...a){ if(a.length) super(...a); else super(now); } static now(){ return now; } }
+  const s = { window: {}, navigator: { onLine: true }, document: { addEventListener: noop, getElementById: () => null },
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop }, setTimeout: () => 0, clearTimeout: noop, setInterval: () => 0,
+    console, toast: noop, render: noop, save: noop, uid: () => 'x', Date: FrozenDate, logEvent: e => events.push(copy(e)) };
+  s.globalThis = s; s.self = s; vm.createContext(s); src.runInContext(s); s.syncDeviceId = () => dev;
+  return s;
+}
+function run(now, i){
+  const events = [], s = load(now, events, i.localDeviceId);
+  const result = copy(s.merge(copy(i.base), copy(i.local), copy(i.remote), i.remoteSavedAt, i.localSavedAt, i.localDeviceId, i.remoteDeviceId));
+  return { result, events: copy(events) };
+}
+const changed = {}, cases = [], ordering = [];
+
+// 1. The cases of fixtures/opti/G2_G3_core whose result is different now.
+const core = path.join(__dirname, '../opti/G2_G3_core');
+for(const f of fs.readdirSync(core).filter(f => f.endsWith('.json')).sort()){
+  const v = JSON.parse(fs.readFileSync(path.join(core, f)));
+  if(v.tz !== Z) continue;
+  const r = run(v.now, v.input);
+  if(stable(r.result) !== stable(v.result) || stable(r.events) !== stable(v.events)) changed[f] = r;
+}
+
+if(Z === 'UTC'){
+  const now = Date.parse('2026-12-01T12:00:00Z'), old = now - 36e5, day = 20261201, ahead = now + 864e5;
+  const state = (ch, h) => ({
+    tasks: [Object.assign({ id: 'h1', type: 'habit', title: 'Walk', value: 1, cUp: 5, cDown: 1, cResetOn: day, updatedAt: old, createdAt: old }, h)],
+    rewards: [], tags: [], devices: [], an: { views: [], metrics: [] }, pause: { paused: false, pausedDays: [], at: 0 },
+    history: [], charHistory: [], monthlyBackups: [], lastCron: day, deletions: [],
+    char: Object.assign({ name: 'h', lvl: 3, xp: 20, hp: 40, maxHp: 50, mp: 5, gold: 100, updatedAt: old }, ch) });
+  const add = (name, base, local, remote, localSavedAt) => {
+    const input = { base, local, remote, remoteSavedAt: now - 1000, localSavedAt: localSavedAt || null, localDeviceId: 'devA', remoteDeviceId: 'devB' };
+    cases.push(Object.assign({ name, tz: Z, now, input }, run(now, input)));
+  };
+  const abs = { devA: { ua: old, xp: 900, gold: 900, mp: 50 }, devB: { ua: old, xp: 900, gold: 900, mp: 50 } };
+
+  // 2. One case for each corrected rule.
+  add('F1 old high abs values are not subtracted', state({ abs }), state({ abs, gold: 105, updatedAt: old + 10 }), state({ abs, gold: 107, updatedAt: old + 20 }));
+  const cAbs = { devA: { ua: old, cUp: 90, cDown: 9 }, devB: { ua: old, cUp: 90, cDown: 9 } };
+  add('F1 old high cAbs values are not subtracted', state({}, { cAbs }), state({}, { cAbs, cUp: 6, updatedAt: old + 10 }), state({}, { cAbs, cUp: 7, updatedAt: old + 20 }));
+  add('F22 +30 here and -30 there are both counted', state(), state({ gold: 130, updatedAt: old + 10 }), state({ gold: 70, updatedAt: old + 20 }));
+  add('F22 the same with xp', state(), state({ xp: 30, updatedAt: old + 10 }), state({ xp: 10, updatedAt: old + 20 }));
+  add('F21 unchanged character from the future takes the gain', state({ updatedAt: ahead }), state({ updatedAt: ahead }), state({ gold: 110, updatedAt: old + 20 }));
+  add('F21 unchanged character that is newer stays', state({ updatedAt: old + 50 }), state({ updatedAt: old + 50 }), state({ gold: 110, updatedAt: old + 20 }));
+  add('F63 unchanged task from the future takes the edit', state({}, { updatedAt: ahead }), state({}, { updatedAt: ahead }), state({}, { title: 'Run', updatedAt: old + 20 }));
+  add('F63 unchanged task that is newer stays', state({}, { updatedAt: old + 50 }), state({}, { updatedAt: old + 50 }), state({}, { title: 'Run', updatedAt: old + 20 }));
+  add('F35 no base: the higher counter, not the sum', null, state({}, { cUp: 50, updatedAt: old + 10 }), state({}, { cUp: 52, updatedAt: old + 20 }));
+
+  // 3. Random pairs of edits.
+  let r = 20261223; const rnd = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 4294967296; }, pick = n => Math.floor(rnd() * n);
+  const stamp = () => rnd() < .1 ? ahead + pick(1000) : old + pick(36e5);
+  const edit = (s, dev) => {
+    s = copy(s);
+    if(rnd() < .75){ const c = s.char, ua = stamp(), g = pick(60) - 25;
+      c.gold = Math.max(0, c.gold + g); c.xp = Math.max(0, c.xp + pick(40) - 10); if(rnd() < .3) c.lvl += pick(3) - 1; if(rnd() < .3) c.mp = pick(9); if(rnd() < .3) c.hp = pick(50);
+      if(rnd() < .4) c.abs = { devA: { ua, xp: pick(900), gold: pick(300), mp: pick(9) }, devB: { ua, xp: pick(900), gold: pick(300), mp: pick(9) } };
+      c.updatedAt = ua; }
+    for(const t of s.tasks) if(rnd() < .75){
+      if('cUp' in t){ t.cUp = Math.max(0, t.cUp + pick(7) - 2); if(rnd() < .3) t.cDown += pick(3); if(rnd() < .2){ t.cUp = pick(3); t.cDown = 0; t.cResetOn = day + pick(2); }
+        if(rnd() < .4) t.cAbs = { [dev]: { ua: t.updatedAt, cUp: pick(20), cDown: pick(5) }, devC: { ua: 5, cUp: pick(20), cDown: 0 } }; }
+      if(rnd() < .4) t.title = 'T' + pick(9);
+      if(t.checklist && rnd() < .5){ const c = t.checklist[pick(2)]; c.done = !c.done; c.touchedAt = stamp(); }
+      t.updatedAt = stamp();
+    }
+    if(rnd() < .15) s.deletions.push({ id: s.tasks.splice(pick(s.tasks.length), 1)[0].id, at: stamp() });
+    return s;
+  };
+  for(let k = 0, n = Number(process.env.RANDOM || 40); k < n; k++){
+    const start = state({ updatedAt: stamp() });
+    if(rnd() < .3) delete start.tasks[0].cResetOn;
+    start.tasks[0].updatedAt = stamp();
+    start.tasks.push({ id: 't1', type: 'todo', title: 'Plan', value: 0, updatedAt: stamp(), createdAt: old, checklist: [{ id: 'c1', text: 'a', done: false }, { id: 'c2', text: 'b', done: false }] });
+    add('random ' + k, rnd() < .1 ? null : start, edit(start, 'devA'), edit(start, 'devB'), rnd() < .2 ? old + pick(36e5) : null);
+  }
+
+  // 4. The newest stamp the clock follows: a row from the future is skipped, not the whole call (F9).
+  const order = (name, st) => {
+    const log = [], v = load(now, log, 'devA')._maxOrderingTs(copy(st));
+    ordering.push({ name, now, state: st, opti: String(v), clockSkew: log.map(e => e.remoteTs) });
+  };
+  order('nothing from the future', state());
+  order('a character from the future', state({ updatedAt: ahead }));
+  order('a task and a tag from the future', Object.assign(state({}, { updatedAt: ahead }), { tags: [{ id: 'g', updatedAt: ahead + 5 }, { id: 'k', updatedAt: old + 7 }] }));
+  order('exactly at the limit, and one above', state({ updatedAt: now + 120000 }, { updatedAt: now + 120001 }));
+  order('pause and views count', Object.assign(state(), { pause: { paused: true, pausedDays: [], at: old + 9 }, an: { views: [{ id: 'v', updatedAt: old + 8 }], metrics: [] } }));
+}
+process.stdout.write(JSON.stringify({ changed, cases, ordering }));

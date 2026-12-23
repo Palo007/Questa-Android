@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -64,5 +65,18 @@ class MaxOrderingTsParityTest {
                 mismatches.joinToString("\n"),
             mismatches.isEmpty()
         )
+    }
+
+    /** CR-PWA-005, F9: a row from the future is skipped; it no longer blocks the whole call. */
+    @Test
+    fun rowsFromTheFuture_areSkipped_likeTheWebApp() {
+        val rows = Json.parseToJsonElement(locateFixture("fixtures/cr_pwa_005/sync_totals.json").readText(Charsets.UTF_8))
+            .jsonObject.getValue("ordering").jsonArray.map { it.jsonObject }
+        assertTrue(rows.size >= 5)
+        for (o in rows) {
+            val limit = o.getValue("now").jsonPrimitive.content.toLong() + 120_000L
+            assertEquals(o.getValue("name").jsonPrimitive.content, o.getValue("opti").jsonPrimitive.content.toLong(),
+                RoundMath.maxOrderingTs(o.getValue("state") as JsonObject, limit))
+        }
     }
 }

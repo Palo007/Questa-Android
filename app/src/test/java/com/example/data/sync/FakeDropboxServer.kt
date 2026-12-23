@@ -112,6 +112,12 @@ class FakeDropboxServer {
      */
     var forceStateConflicts: Int = 0
 
+    /** Runs once, just before the next state upload is handled: another device is faster. */
+    var beforeStateUpload: (() -> Unit)? = null
+
+    /** The next state upload is stored, but its answer gets lost. */
+    var loseNextUploadAnswer: Boolean = false
+
     /** Total `/state.json` upload attempts observed (conflicted + successful) -- retry-count proof. */
     var stateUploadAttempts: Int = 0
 
@@ -205,6 +211,7 @@ class FakeDropboxServer {
 
         if (path == "/state.json") {
             stateUploadAttempts++
+            beforeStateUpload?.let { beforeStateUpload = null; it() }
             if (forceStateConflicts > 0) {
                 forceStateConflicts--
                 return conflictResponse(request)
@@ -220,6 +227,7 @@ class FakeDropboxServer {
             }
             val newRev = nextRev()
             stateFile = StoredFile(content, newRev)
+            if (loseNextUploadAnswer) { loseNextUploadAnswer = false; return plainResponse(request, 500, "Internal Server Error", "{}") }
             return plainResponse(request, 200, "OK", buildJsonObject { put("rev", JsonPrimitive(newRev)) }.toString())
         }
 
