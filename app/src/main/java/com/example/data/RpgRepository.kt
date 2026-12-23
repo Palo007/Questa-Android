@@ -153,6 +153,8 @@ class RpgRepository(
     val allTasks: Flow<List<TaskEntity>> = taskDao.getAllTasks()
     val allRewards: Flow<List<RewardEntity>> = rewardDao.getAllRewards()
     val allLogs: Flow<List<EventLogEntity>> = eventLogDao.getAllLogs()
+    /** Changes with the event log; for The Lantern Road. */
+    val logMark: Flow<String> = eventLogDao.observeLogMark()
     val allTags: Flow<List<TagEntity>> = tagDao.getAllTags()
     val allDevices: Flow<List<DeviceEntity>> = deviceDao.getAllDevices()
     val allCharHistory: Flow<List<CharHistoryEntity>> = charHistoryDao.getAllCharHistory()

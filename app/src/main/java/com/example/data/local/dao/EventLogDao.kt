@@ -12,6 +12,10 @@ interface EventLogDao {
     @Query("SELECT * FROM event_logs ORDER BY timestamp DESC")
     fun getAllLogs(): Flow<List<EventLogEntity>>
 
+    /** Changes whenever rows are added or removed, without loading the log. */
+    @Query("SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) FROM event_logs")
+    fun observeLogMark(): Flow<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: EventLogEntity)
 
