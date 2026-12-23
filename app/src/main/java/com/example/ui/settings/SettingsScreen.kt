@@ -155,7 +155,7 @@ internal fun localDateTime(ms: Long): String =
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: SettingsRoute = SettingsRoute.Root, onForceCron: () -> Unit = {}, onRepairHistory: () -> Unit = {}) {
+fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: SettingsRoute = SettingsRoute.Root, onForceCron: () -> Unit = {}, onRepairHistory: () -> Unit = {}, lantern: @Composable () -> Unit = {}) {
     val scroll = rememberScrollState()
     val syncBlock = remember { BringIntoViewRequester() }
     val backupBlock = remember { BringIntoViewRequester() }
@@ -236,6 +236,8 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
         if (state.clockAhead) {
             Text(SettingsTexts.CLOCK_AHEAD, fontSize = 12.sp, color = Red, modifier = Modifier.testTag("clock_ahead_row"))
         }
+        // The Lantern Road's switch, save file and art credits.
+        lantern()
         // Opti .resetRow: the small bordered "Reset everything" left, the version centred (absolute).
         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.CenterStart) {
             Text(
@@ -680,7 +682,7 @@ private fun CatButton(icon: String, label: String, tag: String, onClick: () -> U
 }
 
 @Composable
-private fun ColTitle(title: String, tip: String) {
+internal fun ColTitle(title: String, tip: String) {
     var showTip by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
@@ -704,7 +706,7 @@ private fun SettingRow(label: String, value: String, tag: String, onClick: () ->
 }
 
 @Composable
-private fun ToggleSetting(label: String, desc: String, value: Boolean, tag: String, onLabelClick: (() -> Unit)? = null, onChange: (Boolean) -> Unit) {
+internal fun ToggleSetting(label: String, desc: String, value: Boolean, tag: String, onLabelClick: (() -> Unit)? = null, onChange: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val labelMod = if (onLabelClick != null) Modifier.clickable(onClick = onLabelClick).testTag(tag + "_label") else Modifier

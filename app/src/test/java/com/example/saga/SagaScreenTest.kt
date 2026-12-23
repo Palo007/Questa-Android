@@ -1,0 +1,111 @@
+package com.example.saga
+
+import android.app.Application
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import com.example.saga.ui.SagaActions
+import com.example.saga.ui.SagaScreen
+import com.example.ui.freshMainDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class SagaScreenTest {
+    @get:Rule
+    val rule = run { freshMainDispatcher(); createComposeRule() }
+
+    private val rollChoice = Choice(
+        id = "look", text = "Look closer", roll = Roll("wit", 9),
+        triumph = Outcome("You see it."), cost = Outcome("You see most of it."), setback = Outcome("The wick smokes."),
+    )
+    private val lockedChoice = Choice(
+        id = "sing", text = "Sing to it", requires = Condition(cls = "bard"), lockedHint = "a singer",
+        result = Outcome("It hums."),
+    )
+    private val scene = Scene(id = "s1", title = "The Last Lit Lamp", text = "A lamp burns.", choices = listOf(rollChoice, lockedChoice))
+    private val book = SagaBook(title = "The Lantern Road", scenes = listOf(scene))
+    private val odds = Odds(28, 42, 30)
+
+    private fun view(result: SceneResult? = null) = SagaView(
+        ready = true,
+        scene = OpenScene(
+            scene = scene,
+            choices = listOf(
+                ChoiceView(rollChoice, locked = false, bonus = 0, odds = odds),
+                ChoiceView(lockedChoice, locked = true),
+            ),
+            result = result,
+        ),
+    )
+
+    private fun show(view: SagaView, fontScale: Float = 1f, actions: SagaActions = SagaActions()) {
+        rule.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
+                SagaScreen(view, book, actions, onClose = {})
+            }
+        }
+        rule.onNodeWithTag("saga_next").performScrollTo().performClick()
+    }
+
+    @Test fun `odds are written out and a locked choice is shown but disabled`() {
+        show(view())
+        rule.onNodeWithText("Triumph 28%, at a cost 42%, setback 30%").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("saga_choice_sing").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        rule.onNodeWithText("Locked: a singer").assertIsDisplayed()
+    }
+
+    @Test fun `tapping a choice calls the action`() {
+        val picks = mutableListOf<Pair<String, Boolean>>()
+        show(view(), actions = SagaActions(choose = { id, skill, _ -> picks += id to skill }))
+        rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("look" to false), picks)
+    }
+
+    @Test fun `typed text is still there after leaving the page`() {
+        val asking = scene.copy(inputs = listOf(NameInput("name", "Name it", "Later")))
+        val v = view().let { it.copy(scene = it.scene!!.copy(scene = asking)) }
+        var sent = emptyMap<String, String>()
+        show(v, actions = SagaActions(choose = { _, _, words -> sent = words }))
+        rule.onNodeWithTag("saga_input_name").performScrollTo().performTextInput("Mist")
+        rule.onNodeWithTag("saga_back").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_next").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(mapOf("name" to "Mist"), sent)
+    }
+
+    @Test fun `a result shows the sum and Continue`() {
+        var finished = 0
+        val result = SceneResult(
+            choiceId = "look", choiceText = "Look closer", outcome = Outcome("You see most of it."),
+            tier = Tier.COST, die1 = 3, die2 = 4, bonus = 0, target = 9,
+        )
+        show(view(result), actions = SagaActions(finishScene = { finished++ }))
+        rule.onNodeWithText("3 + 4 + 0 = 7, target 9", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("saga_continue").performScrollTo().assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(1, finished)
+    }
+
+    @Test fun `large text still scrolls to the last button`() {
+        val result = SceneResult("look", "Look closer", Outcome("A long line of story. ".repeat(20)))
+        show(view(result), fontScale = 2f)
+        rule.onNodeWithTag("saga_continue").performScrollTo().assertIsDisplayed()
+    }
+}

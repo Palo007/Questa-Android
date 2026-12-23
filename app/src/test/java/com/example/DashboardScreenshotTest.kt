@@ -34,6 +34,8 @@ class DashboardScreenshotTest {
     @Test
     fun captureDashboardAndSheet() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        // The picture is of the dashboard itself; the game's ember badge would arrive at any moment.
+        com.example.saga.SagaPrefs.forApp(context).setEnabled(false)
         val db = AppDatabase.getDatabase(context)
         val syncDataStore = SyncDataStore(context)
         val repository = RpgRepository(

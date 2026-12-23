@@ -59,7 +59,7 @@ import java.io.File
  * [onRepairHistory] (CR-KT-022): the "Restore completion history" button, the manual re-run of
  * the one-shot event-log backfill.
  */
-fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Unit, onForceCron: () -> Unit = {}, onRepairHistory: () -> Unit = {}) {
+fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Unit, onForceCron: () -> Unit = {}, onRepairHistory: () -> Unit = {}, lantern: @Composable () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -172,7 +172,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             // decorFitsSystemWindows = false lets safeDrawing see the real bars (same fix as DiagnosticsScreen):
             // with the default, Android 15+ drew the window under the nav bar and hid the version.
             Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(bottom = navBottom).padding(12.dp)) {
-                SettingsScreen(state, vm, route, onForceCron, onRepairHistory)
+                SettingsScreen(state, vm, route, onForceCron, onRepairHistory, lantern)
             }
         }
     } else {

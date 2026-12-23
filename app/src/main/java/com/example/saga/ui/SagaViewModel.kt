@@ -1,0 +1,196 @@
+package com.example.saga.ui
+
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.QuestaApplication
+import com.example.data.local.entities.TagEntity
+import com.example.saga.SagaBook
+import com.example.saga.SagaContent
+import com.example.saga.SagaPrefs
+import com.example.saga.SagaRepository
+import com.example.saga.SagaView
+import com.example.saga.data.LanternDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * State and actions of The Lantern Road. While the switch is off nothing is loaded, the game
+ * database is not created and nothing is written. A failure in the game is logged, never thrown.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
+    private val prefs = SagaPrefs.forApp(app)
+    private val loaded = MutableStateFlow<SagaRepository?>(null)
+    private val loading = Mutex()
+    private val _isOpen = MutableStateFlow(false)
+    private val _book = MutableStateFlow<SagaBook?>(null)
+
+    val enabled: StateFlow<Boolean> = prefs.enabled
+
+    /** Typed but unsent lines, so Back never loses them. */
+    val drafts = mutableMapOf<String, String>()
+    val isOpen: StateFlow<Boolean> = _isOpen.asStateFlow()
+
+    /** Null until the story files are read. */
+    val book: StateFlow<SagaBook?> = _book.asStateFlow()
+
+    val view: StateFlow<SagaView> = whenEnabled(SagaView()) { it.view }
+
+    val emberCount: StateFlow<Int> = whenEnabled(0) { it.emberCount }
+
+    /** The user's tags, for linking them to virtues. */
+    val tags: StateFlow<List<TagEntity>> = app.repository.allTags
+        .catch { Log.w(TAG, "tags failed", it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), emptyList())
+
+    init {
+        viewModelScope.launch {
+            enabled.collectLatest { on ->
+                if (!on) {
+                    _isOpen.value = false
+                    return@collectLatest
+                }
+                guard("watching the log") {
+                    val repo = repository()
+                    // New log rows may earn embers. The mark is one small row, not the whole log.
+                    app.repository.logMark.collect {
+                        guard("counting embers") { withContext(Dispatchers.Default) { repo.collectEmbers() } }
+                        delay(SETTLE_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    fun open() {
+        if (!enabled.value) return
+        _isOpen.value = true
+        act("counting embers") { it.collectEmbers() }
+    }
+
+    fun close() {
+        _isOpen.value = false
+    }
+
+    fun setEnabled(on: Boolean) {
+        prefs.setEnabled(on)
+        if (!on) close()
+    }
+
+    /** Call whenever the character changes, so a fall to 0 HP is noticed. */
+    fun onCharacter(needsDeathAcknowledge: Boolean) =
+        act("noting the hero") { it.noteDeathFlag(needsDeathAcknowledge) }
+
+    fun openNext() = act("opening a scene") { it.openNext() }
+
+    fun choose(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) =
+        act("choosing") { it.choose(choiceId, useSkill, inputs) }
+
+    fun finishScene() = act("finishing a scene") { it.finishScene() }
+
+    fun chooseClass(classId: String) = act("choosing a class") { it.chooseClass(classId) }
+
+    fun linkTag(tagId: String, virtueId: String?) = act("linking a tag") { it.linkTag(tagId, virtueId) }
+
+    fun exportTo(uri: Uri, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            var ok = false
+            if (enabled.value) guard("saving the file") {
+                val text = repository().exportSave()
+                withContext(Dispatchers.IO) {
+                    // "wt": an existing longer file must not keep its tail.
+                    val out = app.contentResolver.openOutputStream(uri, "wt") ?: error("no output stream")
+                    out.use { it.write(text.toByteArray()) }
+                }
+                ok = true
+            }
+            onDone(ok)
+        }
+    }
+
+    fun importFrom(uri: Uri, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            var ok = false
+            if (enabled.value) guard("loading the file") {
+                val text = withContext(Dispatchers.IO) {
+                    val input = app.contentResolver.openInputStream(uri) ?: error("no input stream")
+                    input.use { it.bufferedReader().readText() }
+                }
+                ok = repository().importSave(text)
+            }
+            onDone(ok)
+        }
+    }
+
+    private suspend fun repository(): SagaRepository = loading.withLock {
+        loaded.value ?: withContext(Dispatchers.IO) {
+            val book = loadBook()
+            SagaRepository(LanternDatabase.getDatabase(app), app.repository, book)
+        }.also {
+            _book.value = it.book
+            loaded.value = it
+        }
+    }
+
+    private fun loadBook(): SagaBook {
+        val names = app.assets.list(SagaContent.DIR).orEmpty().filter { it.endsWith(".json") }.sorted()
+        check(names.isNotEmpty()) { "no story files in ${SagaContent.DIR}" }
+        return SagaContent.load(
+            names.map { name -> app.assets.open("${SagaContent.DIR}/$name").use { it.bufferedReader().readText() } },
+        )
+    }
+
+    private fun <T> whenEnabled(off: T, read: (SagaRepository) -> Flow<T>): StateFlow<T> =
+        prefs.enabled
+            .flatMapLatest { on -> if (on) loaded.filterNotNull().flatMapLatest(read) else flowOf(off) }
+            .catch { Log.w(TAG, "reading the game failed", it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), off)
+
+    private fun act(what: String, block: suspend (SagaRepository) -> Unit) {
+        if (!enabled.value) return
+        viewModelScope.launch { guard(what) { block(repository()) } }
+    }
+
+    private suspend fun guard(what: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w(TAG, "$what failed", e)
+        }
+    }
+
+    companion object {
+        private const val TAG = "LanternRoad"
+        private const val SETTLE_MS = 500L
+        private const val STOP_MS = 5_000L
+
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer { SagaViewModel(this[APPLICATION_KEY] as QuestaApplication) }
+        }
+    }
+}

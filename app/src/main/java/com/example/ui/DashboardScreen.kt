@@ -67,6 +67,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import com.example.saga.ui.SagaHost
+import com.example.saga.ui.SagaSettingsBlock
+import com.example.saga.ui.SagaViewModel
+import com.example.saga.ui.rememberSagaFiles
 import com.example.data.local.entities.QuickLogMode
 import com.example.launcher.QuickLogShortcutEditor
 import com.example.ui.gestures.SheetBackHandler
@@ -158,6 +162,7 @@ fun DashboardScreen(
     // WP-8.14: Settings and Analytics have their own ViewModels (factories on the app object).
     settingsViewModel: SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = SettingsViewModel.Factory),
     analyticsViewModel: AnalyticsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = AnalyticsViewModel.Factory),
+    sagaViewModel: SagaViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = SagaViewModel.Factory),
 ) {
     val characterState by viewModel.character.collectAsState()
     val tasksState by viewModel.allTasks.collectAsState()
@@ -235,6 +240,9 @@ fun DashboardScreen(
     ReportModal(ModalKeys.BULK_TAGS, showBulkTagSheet, viewModel::setModalOpen)
     ReportModal(ModalKeys.BULK_DIFF, showBulkDiffSheet, viewModel::setModalOpen)
     ReportModal(ModalKeys.BULK_DELETE, showBulkDeleteDialog, viewModel::setModalOpen)
+    val sagaOpen by sagaViewModel.isOpen.collectAsStateWithLifecycle()
+    ReportModal(ModalKeys.SAGA, sagaOpen, viewModel::setModalOpen)
+    val sagaFiles = rememberSagaFiles(sagaViewModel)
 
     // PX-96: system Back closes an open sheet before it can leave the app (Opti's scrim tap,
     // app.js:8522: closeSheet(); closeRepSheet()). The sheets are their own windows and close on
@@ -348,8 +356,15 @@ fun DashboardScreen(
                     AppWidthColumn(androidx.compose.ui.unit.Dp.Infinity) {
                         // Opti <header> (renderStats); only the gear opens Settings. The ↻ runs the
                         // guarded manual sync (Settings "Sync now", incl. the Pull/Push choice); G-39.
+                        val lanternOn by sagaViewModel.enabled.collectAsStateWithLifecycle()
+                        val embers by sagaViewModel.emberCount.collectAsStateWithLifecycle()
+                        LaunchedEffect(character.needsDeathAcknowledge, lanternOn) {
+                            sagaViewModel.onCharacter(character.needsDeathAcknowledge)
+                        }
                         OptiHeader(
                             character = character,
+                            onAvatarClick = if (lanternOn) sagaViewModel::open else null,
+                            embers = embers,
                             onGear = { viewModel.openSettings(SettingsRoute.Root) },
                             onRefresh = { settingsViewModel.syncNow() },
                             paused = settingsUi.paused,
@@ -1130,7 +1145,8 @@ fun DashboardScreen(
             // WP-8.14: Settings (Opti openSettings) replaces the old character customizer dialog;
             // the first-connect dialog can also open here while Settings is closed.
             val settingsRoute by viewModel.settingsRoute.collectAsStateWithLifecycle()
-            SettingsHost(settingsViewModel, settingsRoute, onClose = { viewModel.closeSettings() }, onForceCron = { viewModel.forceCron() }, onRepairHistory = { viewModel.repairCompletionHistory() })
+            SettingsHost(settingsViewModel, settingsRoute, onClose = { viewModel.closeSettings() }, onForceCron = { viewModel.forceCron() }, onRepairHistory = { viewModel.repairCompletionHistory() }, lantern = { SagaSettingsBlock(sagaViewModel, sagaFiles) })
+            SagaHost(sagaViewModel)
 
             // CUSTOM REWARD CREATOR DIALOG
             if (showRewardCreator) {

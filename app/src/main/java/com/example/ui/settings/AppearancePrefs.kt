@@ -16,6 +16,12 @@ import kotlinx.coroutines.flow.map
 val NOTES_OPTIONS: List<Pair<String, Int>> = listOf("Off" to 0, "1 line" to 1, "2 lines" to 2, "3 lines" to 3, "5 lines" to 5)
 
 object AppearanceTexts {
+    const val LANTERN_LABEL = "The Lantern Road"
+    const val LANTERN_DESC = "The story game behind your avatar. Turning it off hides it and keeps your progress."
+    const val LANTERN_TIP = "Finished tasks light embers, and embers open new scenes. " +
+        "The game never changes your tasks, gold or HP. Its save file is separate from the Questa backup."
+    const val LANTERN_CREDITS = "Art: the fox, the moth and the small lantern drawn as SVG by Claude; " +
+        "the river, the road, the ferrywoman and the large lantern generated with Google Gemini."
     const val NOTES_LABEL = "Note lines"
     const val NOTES_DESC = "Lines of a task's notes shown in the list preview."
     const val NOTES_TITLE = "Note lines on cards"
