@@ -89,3 +89,9 @@ NOTES
 3. The application icon and other bundled images in app/src/main/res were
    created for this project and are covered by the LICENSE above. No third
    party icon packs or stock artwork are bundled.
+
+4. Art for The Lantern Road (app/src/main/res/drawable-nodpi/art_*.webp):
+   art_fox_companion, art_nemesis_later and art_item_first_mile_lantern were
+   drawn as SVG by Claude (Anthropic). art_item_first_mile_lantern_large,
+   art_scene_rope_river, art_portrait_keykeeper and art_scene_waking_road were
+   generated with Google Gemini from prompts written by Claude.
