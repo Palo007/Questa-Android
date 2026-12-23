@@ -570,7 +570,7 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
                 }
                 Text("How should it be applied?", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
                 ModeRow(p.mode == ImportMode.REPLACE, "Replace", "Each ticked part is swapped for the copy in the file. Unticked parts stay exactly as they are now.", "mode_replace") { actions.setImportMode(ImportMode.REPLACE) }
-                ModeRow(p.mode == ImportMode.MERGE, "Merge", "Nothing is removed. Items are matched by id and the newer one wins; anything that exists only on this device is kept.", "mode_merge") { actions.setImportMode(ImportMode.MERGE) }
+                ModeRow(p.mode == ImportMode.MERGE, "Merge", "Nothing is removed. Items are matched by id and the newer one wins; anything that exists only on this device is kept. Character and Settings of this device are kept.", "mode_merge") { actions.setImportMode(ImportMode.MERGE) }
             }
             OptiFlexRow(Modifier.fillMaxWidth().testTag("pick_buttons"), gap = 6.dp) {
                 OptiButton("All", Kind.GHOST, Modifier.testTag("pick_all")) { actions.setPickerAll(true) }

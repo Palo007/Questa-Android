@@ -518,7 +518,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val picked = pk.picked
         if (picked.isEmpty()) return
         if (pk.import) {
-            show(SettingsConfirm(ConfirmOp.IMPORT, "Import", SettingsTexts.importConfirmText(pk.mode, picked.size)))
+            show(SettingsConfirm(ConfirmOp.IMPORT, "Import", SettingsTexts.importConfirmText(pk.mode, picked.size, _state.value.connected)))
             return
         }
         _state.update { it.copy(picker = null) }

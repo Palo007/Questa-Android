@@ -21,6 +21,7 @@ class FakeBackupRemote : BackupRemote {
     val deletes = mutableListOf<String>()
     var listThrows = false
     var uploadThrows: String? = null
+    var failOnly: String? = null // only paths with this text fail
 
     override suspend fun list(folder: String): List<String> {
         if (listThrows) throw BackupRemoteException("list failed")
@@ -28,7 +29,7 @@ class FakeBackupRemote : BackupRemote {
     }
 
     override suspend fun upload(path: String, text: String) {
-        uploadThrows?.let { throw BackupRemoteException(it) }
+        uploadThrows?.let { if (failOnly?.let { f -> f in path } != false) throw BackupRemoteException(it) }
         uploads += path
         files[path.removePrefix(BackupTierEngine.FOLDER)] = text
     }
@@ -103,6 +104,7 @@ class TieredBackupEngineTest {
     private val t0 = 1782907200000L // 2026-07-01T12:00:00Z
     private var now = t0
     private var builds = 0
+    private var buildError: String? = null
     private var lastExport = 0L
     private var backupError: String? = null
     private val logs = mutableListOf<Pair<String, String>>()
@@ -110,7 +112,7 @@ class TieredBackupEngineTest {
 
     private val engine = TieredBackupEngine(
         prefs = prefs,
-        buildBackupText = { builds++; "{\"backup\":true}" },
+        buildBackupText = { builds++; buildError?.let { throw IllegalStateException(it) }; "{\"backup\":true}" },
         deviceId = { "dev-00123456" },
         saveLastExportTs = { lastExport = it },
         lastBackupError = { backupError },
@@ -225,9 +227,70 @@ class TieredBackupEngineTest {
         assertEquals(2, remote.uploads.size)
     }
 
+    private val minute = 60_000L
+
+    /** F11: the self-heal of the bookkeeping must not count as a backup. */
+    @Test fun aFailedFirstUpload_isTriedAgain_notAWeekOrAMonthLater() = runBlocking {
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(weekly = true, monthly = true))
+        remote.uploadThrows = "no network"
+        engine.maybeAutoExport(remote)
+        assertEquals(0L, prefs.tierStates().getValue(BkTier.WEEKLY).lastTs)
+        remote.uploadThrows = null
+        now = t0 + 16 * minute
+        engine.maybeAutoExport(remote)
+        assertEquals(listOf("weekly", "monthly"), remote.uploads.map { it.substringAfterLast('/').substringBefore('-') })
+    }
+
+    /** F14: a clock that once was a month ahead stopped the backups for a month. */
+    @Test fun aLastBackupInTheFuture_isIgnored_exceptForASmallCorrection() = runBlocking {
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(fourHour = true, daily = true))
+        prefs.saveTierStates(mapOf(BkTier.FOUR_HOUR to TierState(1, t0 + 5 * minute, 1), BkTier.DAILY to TierState(1, t0 + 30 * 1440 * minute, 1)))
+        engine.maybeAutoExport(remote)
+        assertEquals(1, remote.uploads.size)
+        assertTrue(remote.uploads.single().contains("/daily-"))
+    }
+
+    /** F93: an error while the file is built was swallowed. */
+    @Test fun aFailedBuild_isReported() = runBlocking {
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(daily = true))
+        buildError = "the history could not be read"
+        engine.maybeAutoExport(remote)
+        assertEquals("backup failed: the history could not be read", backupError)
+        assertTrue(remote.uploads.isEmpty())
+        buildError = null
+        now = t0 + 16 * minute
+        engine.maybeAutoExport(remote)
+        assertEquals(1, remote.uploads.size)
+        assertNull(backupError)
+    }
+
+    /** F93: every sync round built the whole file again while a tier kept failing. */
+    @Test fun afterAFailure_theNextAttemptWaits15Minutes() = runBlocking {
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(daily = true))
+        remote.uploadThrows = "507"
+        repeat(5) { engine.maybeAutoExport(remote); now += minute }
+        assertEquals(1, builds)
+        now = t0 + 15 * minute
+        engine.maybeAutoExport(remote)
+        assertEquals(2, builds)
+        now = t0 // the clock was set back: do not wait for the old time
+        engine.maybeAutoExport(remote)
+        assertEquals(3, builds)
+    }
+
+    /** F93: the success of one tier hid the error of another one. */
+    @Test fun oneTiersSuccess_doesNotHideAnothersError() = runBlocking {
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(fourHour = true, daily = true))
+        remote.uploadThrows = "507"; remote.failOnly = "/4hour-"
+        engine.maybeAutoExport(remote)
+        assertEquals(1, remote.uploads.size)
+        assertEquals("fourHour backup failed: 507", backupError)
+    }
+
     @Test fun success_stampsLastExport_logs_andClearsTheBackupError() = runBlocking {
         backupError = "daily backup failed: x"
-        engine.fire(BkTier.DAILY, "text", remote)
+        prefs.setAutoBackupEnabled(AutoBackupEnabled(daily = true))
+        engine.maybeAutoExport(remote)
         assertEquals(t0, lastExport)
         assertNull(backupError)
         assertEquals("Auto Backup (daily)", logs.single().first)

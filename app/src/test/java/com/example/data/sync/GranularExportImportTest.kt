@@ -124,15 +124,51 @@ class GranularExportImportTest {
         assertEquals(CanonicalJson.canonicalJsonString(local), CanonicalJson.canonicalJsonString(none))
     }
 
-    @Test fun prefsReplace_takesLastCron_mergeKeepsLocal() {
+    /** The day marker belongs to the dailies: taking it here ran today's day change a second time. */
+    @Test fun prefsImport_neverTakesLastCron() {
         val file = obj("prefs" to obj("width" to 600, "haptics" to false), "lastCron" to 20260701)
         val r = ExportSections.applySectionsToState(local, file, setOf(Section.PREFS), ImportMode.REPLACE)
         assertEquals(obj("width" to 600, "haptics" to false), r["prefs"])
-        assertEquals(JsonPrimitive(20260701), r["lastCron"])
+        assertEquals(null, r["lastCron"])
         val m = ExportSections.applySectionsToState(local, file, setOf(Section.PREFS), ImportMode.MERGE)
         assertEquals(JsonPrimitive(480), m["prefs"]!!.jsonObject["width"])
         assertEquals(JsonPrimitive(false), m["prefs"]!!.jsonObject["haptics"])
         assertEquals(null, m["lastCron"])
+    }
+
+    @Test fun dailiesImport_untickedWhenDoneOnAnEarlierDay() {
+        val utc = java.time.ZoneOffset.UTC
+        fun done(id: String, day: Int) = obj("id" to id, "type" to "daily", "title" to id, "done" to true,
+            "doneAt" to java.time.LocalDate.of(2026, 7, day).atTime(12, 0).toInstant(utc).toEpochMilli(),
+            "checklist" to listOf(obj("id" to "c", "done" to true)))
+        val here = JsonObject(local + ("lastCron" to JsonPrimitive(20260702)))
+        val file = obj("tasks" to listOf(done("yesterday", 1), done("today", 2)), "lastCron" to 20260701)
+        for (mode in ImportMode.entries) {
+            val out = ExportSections.applySectionsToState(here, file, setOf(Section.DAILIES), mode, utc)
+            val t = out["tasks"]!!.jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
+            assertEquals(JsonPrimitive(false), t.getValue("yesterday")["done"])
+            assertEquals(JsonPrimitive(false), t.getValue("yesterday")["checklist"]!!.jsonArray.single().jsonObject["done"])
+            assertEquals(JsonPrimitive(true), t.getValue("today")["done"])
+            assertEquals(JsonPrimitive(20260702), out["lastCron"])
+        }
+    }
+
+    @Test fun merge_fillsAnUntouchedCharacter_andTheSavedViews() {
+        val v = { id: String, name: String, ua: Int -> obj("id" to id, "name" to name, "updatedAt" to ua) }
+        val file = obj("char" to obj("name" to "Mira", "lvl" to 12, "gold" to 500),
+            "prefs" to obj("width" to 720, "an" to obj("views" to listOf(v("v1", "new", 9), v("v2", "file", 1)), "metrics" to listOf(v("m1", "file", 1)))))
+        val fresh = obj("char" to obj("name" to "Adventurer", "lvl" to 1, "xp" to 0, "gold" to 0, "hp" to 50, "maxHp" to 50),
+            "prefs" to obj("width" to 480, "an" to obj("views" to listOf(v("v1", "old", 5)), "metrics" to listOf<Any>())))
+        val out = ExportSections.applySectionsToState(fresh, file, setOf(Section.CHAR, Section.PREFS), ImportMode.MERGE)
+        assertEquals(file["char"], out["char"])
+        val an = out["prefs"]!!.jsonObject["an"]!!.jsonObject
+        assertEquals(listOf("new", "file"), an["views"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+        assertEquals(listOf("m1"), ids(an, "metrics"))
+        assertEquals("other settings of this device stay", JsonPrimitive(480), out["prefs"]!!.jsonObject["width"])
+        for (played in listOf(obj("name" to "Me", "lvl" to 3), obj("name" to "Me", "lvl" to 1, "xp" to 1), obj("name" to "Me", "gold" to 0.5), obj("name" to "Me", "maxHp" to 55))) {
+            val kept = ExportSections.applySectionsToState(obj("char" to played), file, setOf(Section.CHAR), ImportMode.MERGE)
+            assertEquals("a character that was played is kept", JsonPrimitive("Me"), kept["char"]!!.jsonObject["name"])
+        }
     }
 }
 
@@ -266,7 +302,7 @@ class SectionImportRoomTest : Wp89TestBase() {
         assertTrue(r.full)
         assertEquals(listOf("x1"), d.repository.getAllTasksSync().map { it.id })
         assertTrue(d.repository.getAllRewardsSync().isEmpty())
-        assertTrue("a full replace takes the file's deletions", d.repository.getAllTombstonesSync().isEmpty())
+        assertEquals("the deletion marks of this device stay", listOf("gone"), d.repository.getAllTombstonesSync().map { it.id })
     }
 
     @Test fun events_areUnionAdded_andIdempotent() = runBlocking {

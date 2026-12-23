@@ -56,8 +56,8 @@ class DropboxBackupRemote(private val accessToken: String) : BackupRemote {
  * WP-8.9 (PX-63) -- Opti's tiered Dropbox backups: `syncMaybeAutoExport` + `_bkFire`
  * (sync.js:2859-3006). It rides the round's BACKUPS step (only after a round with no lastError).
  * One backup text is built per call and every due tier uploads it to its next slot; the slot
- * rotation then trims the tier. A tier failure writes `lastBackupError` (its own key, never the
- * round's lastError); a later success of any tier clears it.
+ * rotation then trims the tier. A failure writes `lastBackupError` (its own key, never the
+ * round's lastError); a run in which every due tier succeeds clears it.
  *
  * E4: Opti's local Tier-1 snapshots (`takeSnapshot`, GFS) are excluded and not ported.
  */
@@ -73,11 +73,21 @@ class TieredBackupEngine(
     private val logExport: suspend (title: String, notes: String) -> Unit,
     private val clock: () -> Long = { PhysicalClock.nowMs() }, // clock-ok:backup-local-stamp
     private val tz: () -> TimeZone = { TimeZone.getDefault() },
+    private val pause: Pause = Pause(),
 ) {
     companion object {
         /** Opti `EXPORT_BACKUP_PATH` (manual "Save to Dropbox", sync.js:2704). */
         const val EXPORT_BACKUP_PATH = "/export-backup.json"
+
+        /** A failure pauses the next attempt, or every sync round would build the whole file again. */
+        const val RETRY_MS = 15 * 60_000L
+
+        /** A lastTs further ahead than this was written by a wrong clock and is ignored. */
+        const val CLOCK_SLACK_MS = 10 * 60_000L
     }
+
+    /** When the last attempt failed. */
+    class Pause { @Volatile var failedAt: Long? = null }
 
     private val inFlight = HashSet<BkTier>()
 
@@ -86,17 +96,24 @@ class TieredBackupEngine(
         try {
             val enabled = prefs.autoBackupEnabled()
             val now = clock()
+            pause.failedAt?.let { if (now >= it && now - it < RETRY_MS) return }
             val bk = prefs.tierStates()
             val due = BkTier.ORDER.filter { t ->
-                enabled.isOn(t) && now >= BackupTierEngine.nextBoundary(t, bk.getValue(t).lastTs, tz())
+                val lastTs = bk.getValue(t).lastTs.let { if (it > now + CLOCK_SLACK_MS) 0L else it }
+                enabled.isOn(t) && now >= BackupTierEngine.nextBoundary(t, lastTs, tz())
             }
             if (due.isEmpty()) return
             val text = buildBackupText() ?: return
-            for (t in due) fire(t, text, remote)
+            val results = due.map { fire(it, text, remote) }
+            if (false in results) pause.failedAt = now
+            // only here, so that one tier's success cannot hide another tier's error
+            if (results.all { it == true } && lastBackupError() != null) saveLastBackupError(null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // best-effort only, never throw into the round (sync.js:3003)
+            // never throw into the round, but say why there is no backup
+            pause.failedAt = clock()
+            try { saveLastBackupError("backup failed: " + (e.message ?: e.toString())) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
         }
     }
 
@@ -109,9 +126,9 @@ class TieredBackupEngine(
         emptyList()
     }
 
-    /** `_bkFire(tierKey, blob)`: upload + slot rotation (sync.js:2859-2968). */
-    suspend fun fire(t: BkTier, text: String, remote: BackupRemote) {
-        synchronized(inFlight) { if (!inFlight.add(t)) return }
+    /** `_bkFire(tierKey, blob)`: upload + slot rotation. True = uploaded, false = failed, null = already running. */
+    suspend fun fire(t: BkTier, text: String, remote: BackupRemote): Boolean? {
+        synchronized(inFlight) { if (!inFlight.add(t)) return null }
         try {
             val dev6 = BackupTierEngine.deviceShort(deviceId())
             val now = clock()
@@ -121,7 +138,8 @@ class TieredBackupEngine(
             if (st.bkVersion < 1) {
                 st = try {
                     val existing = listSafe(remote)
-                    val healed = TierState(bkVersion = 1, lastTs = now, idx = BackupTierEngine.healedIndex(existing, t, dev6))
+                    // lastTs stays untouched: only a successful upload may mark the tier done
+                    val healed = st.copy(bkVersion = 1, idx = BackupTierEngine.healedIndex(existing, t, dev6))
                     states[t] = healed
                     prefs.saveTierStates(states)
                     healed
@@ -143,12 +161,13 @@ class TieredBackupEngine(
             states[t] = st.copy(idx = (slot + 1) % t.count, lastTs = now)
             prefs.saveTierStates(states)
             saveLastExportTs(clock())
-            if (lastBackupError() != null) saveLastBackupError(null) // this tier is healthy again
             logExport("Auto Backup (" + t.prefix + ")", "Uploaded $path to Dropbox")
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             saveLastBackupError(t.key + " backup failed: " + (e.message ?: e.toString()))
+            return false
         } finally {
             synchronized(inFlight) { inFlight.remove(t) }
         }

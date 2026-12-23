@@ -37,6 +37,11 @@ class AppSyncWiring(
     syncDataStore: SyncDataStore,
     eventToast: (String) -> Unit = { android.util.Log.w("Questa.events", it) },
 ) {
+    private companion object {
+        /** One for the process: every [SyncWorker] run builds its own wiring. */
+        val BACKUP_PAUSE = TieredBackupEngine.Pause()
+    }
+
     private val prefs = context.applicationContext.syncDataStore
 
     val backupPrefs = BackupPrefs(prefs)
@@ -61,6 +66,7 @@ class AppSyncWiring(
                 )
             )
         },
+        pause = BACKUP_PAUSE,
     )
 
     val steps: List<SyncRoundStep> = listOf(eventsStep, AutoBackupStep(tieredBackup)) +

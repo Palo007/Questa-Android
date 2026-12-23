@@ -1,0 +1,94 @@
+package com.example.data.sync
+
+import com.example.data.sync.merge.Js
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * Makes an import hold. Port of the PWA's `_ioStampImported` (app.js, 01b86f6).
+ *
+ * Restored records keep their old stamps, so the next sync would take the newer (unwanted) copies
+ * from Dropbox and undo the import. What came from the file is therefore stamped as edited now.
+ * Records that are missing in the file are kept: sync would bring them back anyway, except those
+ * that were never uploaded.
+ *
+ * Without Dropbox only records that were deleted here are stamped. Everything else keeps the stamp
+ * of the file, or an old backup would beat newer data when Dropbox is connected later.
+ */
+internal object ImportStamper {
+
+    private val TASK_SECTIONS = mapOf("habit" to Section.HABITS, "daily" to Section.DAILIES, "todo" to Section.TODOS)
+
+    /** [live] is the state before the import, [next] the one after it; both as [ExportSections.subsetOf] gives them. */
+    fun stamp(live: JsonObject, next: JsonObject, keys: Collection<Section>, mode: ImportMode, connected: Boolean, now: () -> Long): JsonObject {
+        val wins = connected && mode == ImportMode.REPLACE // the backup has to win on the other devices too
+        val out = LinkedHashMap<String, JsonElement>(next)
+
+        // One deletion mark per id, the newest. A full Replace would drop the ones of this device.
+        val gone = LinkedHashMap<String, Double>()
+        for (d in rows(live["deletions"]) + rows(next["deletions"])) {
+            val id = idOf(d) ?: continue
+            gone[id] = maxOf(gone[id] ?: 0.0, Js.num(d["at"]))
+        }
+        out["deletions"] = JsonArray(gone.map { (id, at) ->
+            buildJsonObject { put("id", JsonPrimitive(id)); put("at", JsonPrimitive(at.toLong())) }
+        })
+        fun deleted(r: JsonObject) = gone[idOf(r)]?.let { it >= Js.num(r["updatedAt"]) } == true
+
+        /** [norm]: both sides go through the same parse and build, so only real differences count. */
+        fun list(was: JsonElement?, new: JsonElement?, newestFirst: Boolean = false, picked: (JsonObject) -> Boolean = { true }, norm: (JsonObject) -> JsonObject): JsonArray {
+            val mine = rows(was).filter(picked).map(::dated)
+            val old = mine.associateBy { idOf(it) }
+            val all = (new as? JsonArray).orEmpty().map { if (it is JsonObject && picked(it)) dated(it) else it }
+            val stamped = all.map { e ->
+                if (e !is JsonObject || !picked(e)) return@map e
+                val changed = wins && old[idOf(e)].let { it == null || !StableJson.deepEqual(norm(it), norm(e)) }
+                if (changed || deleted(e)) JsonObject(e + ("updatedAt" to JsonPrimitive(now()))) else e
+            }
+            if (!wins) return JsonArray(stamped)
+            val have = rows(JsonArray(all)).map { idOf(it) }.toSet()
+            val missing = mine.filter { idOf(it) !in have && !deleted(it) }
+            return JsonArray(if (newestFirst) missing + stamped else stamped + missing)
+        }
+
+        // New tasks stand at the top of the list, so the kept ones go back there.
+        out["tasks"] = list(live["tasks"], next["tasks"], newestFirst = true,
+            picked = { TASK_SECTIONS[(it["type"] as? JsonPrimitive)?.contentOrNull] in keys },
+            norm = { SerializationEngine.buildTaskJson(SerializationEngine.parseTaskEntity(it)) })
+        if (Section.REWARDS in keys) out["rewards"] = list(live["rewards"], next["rewards"]) {
+            SerializationEngine.buildRewardJson(SerializationEngine.parseRewardEntity(it))
+        }
+        if (Section.TAGS in keys) out["tags"] = list(live["tags"], next["tags"]) {
+            SerializationEngine.buildTagJson(SerializationEngine.parseTagEntity(it))
+        }
+        if (Section.PREFS in keys) {
+            val was = live["an"] as? JsonObject
+            val an = LinkedHashMap<String, JsonElement>(next["an"] as? JsonObject ?: JsonObject(emptyMap()))
+            an["views"] = list(was?.get("views"), an["views"]) { SerializationEngine.buildViewJson(SerializationEngine.parseViewEntity(it)) }
+            an["metrics"] = list(was?.get("metrics"), an["metrics"]) { it }
+            out["an"] = JsonObject(an)
+            val pause = next["pause"] as? JsonObject
+            val wasPaused = Js.truthy((live["pause"] as? JsonObject)?.get("paused"))
+            if (wins && pause != null && Js.truthy(pause["paused"]) != wasPaused) { // merged by its own stamp
+                out["pause"] = JsonObject(pause + ("at" to JsonPrimitive(now())))
+            }
+        }
+        if (wins && Section.CHAR in keys) (next["char"] as? JsonObject)?.let {
+            out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now())))
+        }
+        return JsonObject(out)
+    }
+
+    private fun rows(e: JsonElement?): List<JsonObject> = (e as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
+
+    /** Very old records have no updatedAt; the PWA's migrate() takes createdAt. */
+    private fun dated(r: JsonObject): JsonObject =
+        if (Js.truthy(r["updatedAt"]) || !Js.truthy(r["createdAt"])) r else JsonObject(r + ("updatedAt" to r.getValue("createdAt")))
+
+    private fun idOf(r: JsonObject): String? = (r["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+}

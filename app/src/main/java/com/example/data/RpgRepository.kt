@@ -119,6 +119,9 @@ class RpgRepository(
         syncDataStore.saveLocalSavedAt(hlcClock.now())
     }
 
+    /** An import is written like a merge, but it is an edit of the user: a sync has to follow. */
+    suspend fun noteImported() = markLocalSaved()
+
     private object SyncApplyingElement : AbstractCoroutineContextElement(SyncApplyingKey)
     private object SyncApplyingKey : CoroutineContext.Key<SyncApplyingElement>
     // Stage 3 / T3.4 (spec §7 D8): the stale-local guard (SerializationEngine.mergeCollection's

@@ -7,6 +7,8 @@ import com.example.data.sync.backup.AutoBackupEnabled
 import com.example.data.sync.backup.BackupPrefs
 import com.example.data.sync.backup.UiPrefsOverlay
 import com.example.data.sync.events.EvtDedup
+import com.example.data.sync.merge.Js
+import com.example.data.sync.merge.OptiSnapshotMerger
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
+import java.time.ZoneId
 
 /** Opti import modes (`applyImportSections(data, keys, mode)`, app.js:7997). */
 enum class ImportMode { REPLACE, MERGE }
@@ -137,6 +140,23 @@ object ExportSections {
         return JsonObject(out)
     }
 
+    /**
+     * `_ioTakesChar(local, mode)`: Merge keeps the character of this device, unless it is the
+     * untouched one of a new installation (level 1, no XP, no gold, 50 HP).
+     */
+    private fun takesChar(local: JsonElement?, mode: ImportMode): Boolean {
+        fun n(k: String) = Js.num(Js.get(local, k))
+        return mode == ImportMode.REPLACE || (n("lvl") <= 1 && n("xp") == 0.0 && n("gold") == 0.0 && n("maxHp") <= 50)
+    }
+
+    /** Settings of this device win; saved Analytics views and metrics are matched by id. */
+    private fun mergePrefs(local: JsonElement?, incoming: JsonElement?): JsonObject {
+        val an = Js.get(local, "an") as? JsonObject
+        val inAn = Js.get(incoming, "an") as? JsonObject
+        val lists = listOf("views", "metrics").associateWith { mergeById(arr(an, it), arr(inAn, it)) }
+        return JsonObject(mergeObj(local, incoming) + ("an" to JsonObject(mergeObj(an, inAn) + lists)))
+    }
+
     /** `_ioMergeLog(local, incoming)`: concat, de-duplicated by JSON identity. */
     fun mergeLog(local: JsonArray?, incoming: JsonArray?): JsonArray {
         val out = (local ?: JsonArray(emptyList())).toMutableList()
@@ -152,8 +172,11 @@ object ExportSections {
     }
 
     /** `_ioApplyTaskType(tgt, data, ty, mode)`: the new block sits where that type's first task was. */
-    private fun applyTaskType(tgt: LinkedHashMap<String, JsonElement>, data: JsonObject, ty: String, mode: ImportMode) {
-        val inc = tasksOfType(arr(data, "tasks"), ty)
+    private fun applyTaskType(tgt: LinkedHashMap<String, JsonElement>, data: JsonObject, ty: String, mode: ImportMode, zone: ZoneId) {
+        var inc = tasksOfType(arr(data, "tasks"), ty)
+        // The day marker (lastCron) stays the one of this device, so a tick from an earlier day in
+        // the file must not count as done today.
+        if (ty == "daily") inc = OptiSnapshotMerger().normalizeDailyResets(JsonArray(inc), Js.num(tgt["lastCron"]).toInt(), zone)
         val cur = tgt["tasks"] as? JsonArray ?: JsonArray(emptyList())
         val next = if (mode == ImportMode.MERGE) mergeById(JsonArray(tasksOfType(cur, ty)), JsonArray(inc)).toList() else inc
         val out = mutableListOf<JsonElement>()
@@ -174,23 +197,21 @@ object ExportSections {
      * `applySectionsToState(tgt, data, keys, mode)` (app.js:7402-7411): returns a new `S` with the
      * picked sections of [data] applied; everything else of [tgt] is kept as is.
      */
-    fun applySectionsToState(tgt: JsonObject, data: JsonObject, keys: Collection<Section>, mode: ImportMode): JsonObject {
+    fun applySectionsToState(tgt: JsonObject, data: JsonObject, keys: Collection<Section>, mode: ImportMode, zone: ZoneId = ZoneId.systemDefault()): JsonObject {
         val s = LinkedHashMap<String, JsonElement>(tgt)
         val merge = mode == ImportMode.MERGE
         for (sec in Section.entries) {
             if (sec !in keys || !has(sec, data)) continue
             when (sec) {
-                Section.CHAR -> s["char"] = if (merge) mergeObj(s["char"], data["char"]) else data.getValue("char")
-                Section.HABITS -> applyTaskType(s, data, "habit", mode)
-                Section.DAILIES -> applyTaskType(s, data, "daily", mode)
-                Section.TODOS -> applyTaskType(s, data, "todo", mode)
+                Section.CHAR -> s["char"] = if (takesChar(s["char"], mode)) data.getValue("char") else mergeObj(s["char"], data["char"])
+                Section.HABITS -> applyTaskType(s, data, "habit", mode, zone)
+                Section.DAILIES -> applyTaskType(s, data, "daily", mode, zone)
+                Section.TODOS -> applyTaskType(s, data, "todo", mode, zone)
                 Section.REWARDS -> s["rewards"] = if (merge) mergeById(arr(s, "rewards"), arr(data, "rewards")) else (arr(data, "rewards") ?: JsonArray(emptyList()))
                 Section.TAGS -> s["tags"] = if (merge) mergeById(arr(s, "tags"), arr(data, "tags")) else (arr(data, "tags") ?: JsonArray(emptyList()))
-                Section.PREFS -> {
-                    s["prefs"] = if (merge) mergeObj(s["prefs"], data["prefs"]) else ((data["prefs"] as? JsonObject) ?: JsonObject(emptyMap()))
-                    val lc = data["lastCron"]
-                    if (!merge && lc != null && lc !is JsonNull) s["lastCron"] = lc
-                }
+                // lastCron is in the file too, but it belongs to the dailies: taking it here would run
+                // today's day change a second time.
+                Section.PREFS -> s["prefs"] = if (merge) mergePrefs(s["prefs"], data["prefs"]) else ((data["prefs"] as? JsonObject) ?: JsonObject(emptyMap()))
                 Section.HISTORY -> for (k in listOf("history", "charHistory", "monthlyBackups")) {
                     val d = arr(data, k) ?: continue
                     s[k] = if (merge) mergeLog(arr(s, k), d) else d
@@ -301,7 +322,7 @@ class LiveBackupSource(
  * diff ([LocalState.applyDiff]) in ONE Room transaction, so rows of sections that were not picked
  * are never written. Events are union-added only; neither mode removes one.
  *
- * Hand-offs: the caller runs `startDay()` afterwards (Opti does, 8.10) and schedules a sync.
+ * Hand-off: the caller runs `startDay()` afterwards (Opti does, 8.10).
  * [DEFERRED_OPEN_QUESTION] Opti re-parents imported events to this device
  * (`reparentEventsForImport`, `imported: true`); the Kotlin import keeps each event's own
  * uid/dev as the pre-Stage-8 import did (event-log parity is WP-8.7's).
@@ -371,9 +392,9 @@ class SectionImporter(
                 // The historic whole-file import: `S = migrate(data)` (the clobber guard is moot here).
                 JsonObject(data.filterKeys { it != "events" && it != "_backup" })
             } else {
-                ExportSections.applySectionsToState(liveS(local), data, keys, mode)
+                ExportSections.applySectionsToState(liveS(local), data, keys, mode, com.example.data.boot.BootGate.zoneProvider())
             }
-            val next = ExportSections.subsetOf(tgt)
+            val next = ImportStamper.stamp(local, ExportSections.subsetOf(tgt), keys, mode, syncDataStore.isDropboxEnabled.first()) { repository.hlcClock.now() }
             val applied = localState.applyDiff(local, next)
             val prefsTouched = full && replacing || (Section.PREFS in keys && ExportSections.has(Section.PREFS, data))
             if (prefsTouched) writePrefsOverlay(tgt, if (full && replacing) tgt else null)
@@ -384,6 +405,7 @@ class SectionImporter(
             if (applied || prefsTouched) repository.stampLocalSaved()
             applied || prefsTouched
         }
+        if (changed) repository.noteImported()
         val embedded = Section.EVENTS in keys && data["events"] is JsonArray
         // Opti counts ALL embedded events before dedup (app.js:8556); reparenting changes no kind/taskType.
         val summary = if (embedded) ImportSummary.of(data["events"] as JsonArray) else ImportSummary.EMPTY
