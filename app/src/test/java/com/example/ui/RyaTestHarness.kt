@@ -95,7 +95,7 @@ abstract class RyaTestBase {
         val f = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MainViewModel(repo, dev.manager, dev.syncDataStore, lifecycle) as T
+                MainViewModel(repo, dev.syncDataStore, lifecycle) as T
         }
         return ViewModelProvider(store, f)[MainViewModel::class.java]
     }

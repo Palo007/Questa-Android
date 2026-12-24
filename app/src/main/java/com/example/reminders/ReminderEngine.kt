@@ -79,6 +79,11 @@ internal data class LocalNow(
 object ReminderEngine {
 
     private val ALL_DAYS: List<Boolean> = List(7) { true }
+    private val WALL: TimeZone = TimeZone.getTimeZone("UTC")
+    private const val DAY_MS = 86_400_000L
+    private val SLOT_TIME = Regex("^[0-9]{2}:[0-9]{2}$")
+    private val DAY_NAMES = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    private val MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
     /** app.js:2069 `normalizeTaskReminders`: a missing/non-array `reminders` reads as []. */
     fun normalize(t: TaskEntity): List<ReminderSpec> = t.reminders ?: emptyList()
@@ -91,14 +96,17 @@ object ReminderEngine {
      * A missing time renders as JS would render `undefined`.
      */
     fun fireKey(r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): String =
-        "${LocalNow.of(nowMs, tz).dateCompact}-${r.time ?: "undefined"}"
+        slotKey(r, LocalNow.of(nowMs, tz))
 
     /** app.js:2082 `reminderAppliesToday`. */
-    fun appliesToday(t: TaskEntity, r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): Boolean {
+    fun appliesToday(t: TaskEntity, r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): Boolean =
+        appliesOn(t, r, LocalNow.of(nowMs, tz)) && r.lastFiredKey != fireKey(r, nowMs, tz)
+
+    /** [appliesToday] for any local day, without the "already fired" part. */
+    private fun appliesOn(t: TaskEntity, r: ReminderSpec, now: LocalNow): Boolean {
         if (!r.enabled) return false
         if (t.type == "todo" && t.done) return false
         if (r.time.isNullOrEmpty()) return false
-        val now = LocalNow.of(nowMs, tz)
         if (r.kind == "once") {
             if (r.date != now.dateDash) return false
         } else {
@@ -111,8 +119,46 @@ object ReminderEngine {
                 if (days != null && days.getOrNull(now.dow) != true) return false
             }
         }
-        return r.lastFiredKey != fireKey(r, nowMs, tz)
+        return true
     }
+
+    /**
+     * The local clock reading of [nowMs] as a number (the instant at which UTC shows the same date and
+     * time). Earlier slots are compared on this scale, so a slot that a clock or timezone change jumped
+     * over lies between two checks, too.
+     */
+    internal fun wallMs(nowMs: Long, tz: TimeZone): Long = nowMs + tz.getOffset(nowMs)
+
+    internal fun localAt(wallMs: Long): LocalNow = LocalNow.of(wallMs, WALL)
+
+    /**
+     * The newest slot of an earlier day that passed after the last check ([fromWall], null = none yet),
+     * at most 7 days back (app.js `findMissedReminderSlots`; today's slots are [isDue]/[isMissed]).
+     * Only the newest one, so days with the phone off give one notification per reminder. Null when
+     * that slot fired already, was before the task existed, or belongs to a daily that is done.
+     */
+    internal fun missedEarlierSlot(t: TaskEntity, r: ReminderSpec, fromWall: Long?, nowMs: Long, tz: TimeZone): Long? {
+        val time = r.time ?: return null
+        if (!SLOT_TIME.matches(time)) return null
+        val (h, m) = parseTime(time) ?: return null
+        val nowWall = wallMs(nowMs, tz)
+        if (fromWall == null || fromWall >= nowWall) return null
+        if (r.lastFiredKey == fireKey(r, nowMs, tz)) return null
+        val from = maxOf(fromWall, wallMs(t.createdAt, tz))
+        val midnight = nowWall - Math.floorMod(nowWall, DAY_MS)
+        for (back in 1..7) {
+            val slot = midnight - back * DAY_MS + (h * 60L + m) * 60_000L
+            if (slot <= from) return null
+            val at = localAt(slot)
+            if (!appliesOn(t, r, at)) continue
+            if (r.lastFiredKey == slotKey(r, at)) return null
+            if (t.type == "daily" && (t.done || t.doneDay?.toString() == at.dateCompact)) return null
+            return slot
+        }
+        return null
+    }
+
+    internal fun slotKey(r: ReminderSpec, at: LocalNow): String = "${at.dateCompact}-${r.time ?: "undefined"}"
 
     /** app.js:2105 `isReminderDue`: applies today and `r.time` is exactly the current minute. */
     fun isDue(t: TaskEntity, r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): Boolean {
@@ -137,6 +183,15 @@ object ReminderEngine {
         }
         if (missed) body = "Missed at ${r.time ?: "undefined"} - $body"
         return ReminderPayload(title = title, body = body, tag = "questa-${t.id}")
+    }
+
+    /** The payload for a slot of an earlier day (app.js day label: "yesterday", else "Wed 23 Sep"). */
+    internal fun earlierPayload(t: TaskEntity, r: ReminderSpec, slotWall: Long, nowWall: Long): ReminderPayload {
+        val at = localAt(slotWall)
+        val daysBack = Math.floorDiv(nowWall, DAY_MS) - Math.floorDiv(slotWall, DAY_MS)
+        val day = if (daysBack == 1L) "yesterday" else "on ${DAY_NAMES[at.dow]} ${at.day} ${MONTH_NAMES[at.month - 1]}"
+        val p = payload(t, r, missed = false)
+        return p.copy(body = "Missed $day at ${r.time} - ${p.body}")
     }
 
     /** sync.js:681 `_inboxNormalizeDays`. */

@@ -1,5 +1,6 @@
 package com.example.reminders
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -43,8 +44,9 @@ class ReminderReceiver : BroadcastReceiver() {
 }
 
 /**
- * WP-8.11 (PX-74): exported, reacts only to boot, wall-clock change, timezone change and
- * package replaced (Bubblewrap `ReminderBootReceiver`); re-arms from the database, no network.
+ * WP-8.11 (PX-74): exported, reacts only to boot, wall-clock change, timezone change, package
+ * replaced (Bubblewrap `ReminderBootReceiver`) and the exact-alarm permission. No network: shows what
+ * passed while the phone was off or was jumped over, then re-arms from the database.
  */
 class ReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -58,13 +60,15 @@ class ReminderBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED, // "android.intent.action.TIME_SET"
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_MY_PACKAGE_REPLACED
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            // Android 12: "Alarms & reminders" was allowed; Android drops the alarms when it is taken away.
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         )
 
-        /** Returns true when a re-arm ran. */
+        /** Returns true when the check and the re-arm ran. */
         suspend fun handle(action: String?, runtime: ReminderRuntime, nowMs: Long = runtime.clock.nowMs()): Boolean {
             if (action !in ACTIONS) return false
-            runtime.rearmAll(nowMs)
+            runtime.onAlarm(nowMs)
             return true
         }
     }

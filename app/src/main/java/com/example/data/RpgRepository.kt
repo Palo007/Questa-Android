@@ -457,8 +457,10 @@ class RpgRepository(
     /** WP-8.10 (PX-65): the live pause flags (Opti `S.prefs.paused / pausedDays`). */
     suspend fun pauseState(): PauseState = PauseState.of(readSyncPrefs())
 
-    suspend fun completeTask(taskId: String, todayDow: Int = -1): Boolean = userEdit {
+    /** [read] gets the task as it was before, read in the same transaction (also when nothing is written). */
+    suspend fun completeTask(taskId: String, todayDow: Int = -1, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
 
         val (updatedChar, updatedTask) = RpgEngine.completeTask(
@@ -643,8 +645,10 @@ class RpgRepository(
         RepsReplayReport(replayed, tasks)
     }
 
-    suspend fun scoreHabitUp(taskId: String): Boolean = userEdit {
+    /** [read]: as in [completeTask]. */
+    suspend fun scoreHabitUp(taskId: String, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -666,8 +670,9 @@ class RpgRepository(
         true
     }
 
-    suspend fun scoreHabitDown(taskId: String): Boolean = userEdit {
+    suspend fun scoreHabitDown(taskId: String, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -691,11 +696,21 @@ class RpgRepository(
         true
     }
 
-    suspend fun buyReward(rewardId: String): Boolean = userEdit {
-        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return@userEdit false
+    /** What to tell the user, the texts of the web app; null = the reward is gone. */
+    suspend fun buyReward(rewardId: String): String? {
+        var said: String? = null
+        userEdit { buyRewardIn(rewardId) { said = it } }
+        return said
+    }
+
+    private suspend fun buyRewardIn(rewardId: String, say: (String) -> Unit): Boolean {
+        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return false
         val char = getCharacterSync()
 
-        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: return@userEdit false
+        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: run {
+            say(if (reward.cost.isFinite() && reward.cost >= 0) "Not enough gold" else "That reward has an invalid cost")
+            return false
+        }
         insertCharacter(newerThanMark(updatedChar))
         
         insertLog(EventLogEntity(
@@ -704,14 +719,24 @@ class RpgRepository(
             taskTitle = reward.title,
             cost = reward.cost
         ))
-        true
+        say("Bought: " + reward.title)
+        return true
     }
 
-    /** PX-70: Opti `buyShopItem` (app.js:6472-6480); the event carries `effect: item.desc`. */
-    suspend fun buyPotion(type: String): Boolean = userEdit {
-        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return@userEdit false
+    /** PX-70: Opti `buyShopItem` (app.js:6472-6480); the event carries `effect: item.desc`. Returns what to tell the user. */
+    suspend fun buyPotion(type: String): String? {
+        var said: String? = null
+        userEdit { buyPotionIn(type) { said = it } }
+        return said
+    }
+
+    private suspend fun buyPotionIn(type: String, say: (String) -> Unit): Boolean {
+        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return false
         val char = getCharacterSync()
-        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: return@userEdit false
+        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: run {
+            say(if (char.hp >= char.maxHp) "Already at full HP" else "Not enough gold")
+            return false
+        }
         insertCharacter(newerThanMark(updatedChar))
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
@@ -722,7 +747,8 @@ class RpgRepository(
                 put("effect", kotlinx.serialization.json.JsonPrimitive(item.desc))
             }.toString()
         ))
-        true
+        say(if (type == "potion") "+15 HP" else "HP fully restored")
+        return true
     }
 
     /**
@@ -735,7 +761,7 @@ class RpgRepository(
      * taskTitle, changes}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
      * row: RE-PWA-017), none when nothing changed. [base] = the task when the editor opened (Opti
      * `_base`); null = the stored row. A row deleted while the editor was open is not written and
-     * gets no event (Opti `idx<0`: "That task no longer exists").
+     * gets no event (Opti `idx<0`: "That task no longer exists"): false.
      */
     suspend fun saveTaskEdit(
         base: TaskEntity?,
@@ -743,34 +769,32 @@ class RpgRepository(
         attachmentDelta: com.example.data.attachments.AttachmentDelta = com.example.data.attachments.AttachmentDelta.NONE,
         editedCUp: Int? = null,
         editedCDown: Int? = null,
-    ) {
-        val orig = base ?: taskDao.getTaskByIdSync(edited.id) ?: return
+    ): Boolean = userEdit {
+        val live = taskDao.getTaskByIdSync(edited.id) ?: return@userEdit false
+        val orig = base ?: live
         // Subtasks the user changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
         val sheet = TaskWriteBack.stampTouched(orig, edited) { hlcClock.now() }
         val habit = orig.type == "habit"
         val upDelta = if (habit) editedCUp?.let { it - orig.cUp } ?: 0 else 0
         val downDelta = if (habit) editedCDown?.let { it - orig.cDown } ?: 0 else 0
-        val saved = inTransaction {
-            val live = taskDao.getTaskByIdSync(edited.id) ?: return@inTransaction null
-            // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
-            val t = TaskWriteBack.apply(orig, sheet, live).copy(
-                cUp = maxOf(0, live.cUp + upDelta),
-                cDown = maxOf(0, live.cDown + downDelta),
-            )
-            taskDao.updateTask(t)
-            t
-        } ?: return
-        markLocalSaved()
+        // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
+        val saved = TaskWriteBack.apply(orig, sheet, live).copy(
+            cUp = maxOf(0, live.cUp + upDelta),
+            cDown = maxOf(0, live.cDown + downDelta),
+        )
+        taskDao.updateTask(saved)
         val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = upDelta != 0 || downDelta != 0)
-        val payload = com.example.data.activity.TaskEditEvent.payload(changes) ?: return
-        insertLog(EventLogEntity(
-            timestamp = physicalNow(),
-            kind = "edit",
-            taskType = saved.type,
-            taskId = saved.id,
-            taskTitle = saved.title,
-            payloadJson = payload
-        ))
+        com.example.data.activity.TaskEditEvent.payload(changes)?.let { payload ->
+            insertLog(EventLogEntity(
+                timestamp = physicalNow(),
+                kind = "edit",
+                taskType = saved.type,
+                taskId = saved.id,
+                taskTitle = saved.title,
+                payloadJson = payload
+            ))
+        }
+        true
     }
 
     /** CR-KT-016: Opti saveTask new task, `logEvent({kind:'create', taskType, taskId, taskTitle})`. */
@@ -810,7 +834,7 @@ class RpgRepository(
     fun observeTask(id: String): Flow<TaskEntity?> = taskDao.getTaskById(id)
     suspend fun deleteTaskRowOnly(id: String) = taskDao.deleteTaskByIdInternal(id)
     suspend fun deleteRewardRowOnly(id: String) = rewardDao.deleteRewardByIdInternal(id)
-    /** Sync only: the position alone, no stamp and no new sync. */
+    /** The position alone, without a stamp. Inside [userEdit] or a merge, which mark the save. */
     suspend fun setTaskOrderIndex(id: String, at: Long) = taskDao.updateOrderIndex(id, at)
     suspend fun setRewardOrderIndex(id: String, at: Long) = rewardDao.updateOrderIndex(id, at)
     suspend fun setTagOrderIndex(id: String, at: Long) = tagDao.updateOrderIndex(id, at)

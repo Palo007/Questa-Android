@@ -95,6 +95,12 @@ class TagFilterTest {
     }
 
     @Test
+    fun idOfADeletedTag_getsNoChip() {
+        val ids = listOf("mabc1def2gh3k", "3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+        assertEquals(listOf("Old", "TOP", "ghost"), tagFilterLabels(ids + "ghost", tags))
+    }
+
+    @Test
     fun emptyTokens_areDroppedAndResultIsSorted() {
         assertEquals(listOf("Old", "TOP"), tagFilterLabels(listOf("", "TOP", ""), tags))
     }

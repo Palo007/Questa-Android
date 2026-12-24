@@ -149,6 +149,12 @@ class RedirectOnceTest {
         assertEquals(next, takeRedirectOnce(Intent(Intent.ACTION_VIEW, Uri.parse(next)), handled))
     }
 
+    @Test fun `a redirect that Recents delivers again is skipped`() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(redirect)).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        assertNull(takeRedirectOnce(intent, null))
+        assertNull(intent.data)
+    }
+
     @Test fun `no data, no redirect`() {
         assertNull(takeRedirectOnce(Intent(), null))
         assertNull(takeRedirectOnce(null, null))
@@ -195,6 +201,23 @@ class ManifestCustomTabTest {
         .newDocumentBuilder().parse(listOf(File("src/main/AndroidManifest.xml"), File("app/src/main/AndroidManifest.xml")).first { it.isFile })
     private val ns = "http://schemas.android.com/apk/res/android"
 
+    @Test fun `dark mode, font size and language do not recreate MainActivity`() {
+        val acts = doc.getElementsByTagName("activity")
+        val main = (0 until acts.length).map { acts.item(it) as org.w3c.dom.Element }
+            .single { it.getAttributeNS(ns, "name") == ".MainActivity" }
+        val kept = main.getAttributeNS(ns, "configChanges").split("|")
+        assertTrue(kept.containsAll(listOf("orientation", "screenSize", "uiMode", "fontScale", "density", "locale", "layoutDirection")))
+    }
+
+    @Test fun `the boot receiver is registered for every action it handles`() {
+        val receivers = doc.getElementsByTagName("receiver")
+        val boot = (0 until receivers.length).map { receivers.item(it) as org.w3c.dom.Element }
+            .single { it.getAttributeNS(ns, "name") == ".reminders.ReminderBootReceiver" }
+        val actions = boot.getElementsByTagName("action")
+        val names = (0 until actions.length).map { (actions.item(it) as org.w3c.dom.Element).getAttributeNS(ns, "name") }
+        assertTrue(names.containsAll(com.example.reminders.ReminderBootReceiver.ACTIONS))
+    }
+
     @Test fun `MainActivity is singleTask`() {
         val acts = doc.getElementsByTagName("activity")
         val main = (0 until acts.length).map { acts.item(it) as org.w3c.dom.Element }
@@ -213,6 +236,16 @@ class ManifestCustomTabTest {
 
 /** WP-8.22-D item 3: reminder coroutines in applicationScope log and stop instead of crashing. */
 class ReminderObserverCrashTest {
+    @Test fun `a DB failure that passes does not end the observing`() = runTest {
+        var reads = 0
+        val dao = mockk<TaskDao>()
+        every { dao.observeTasksWithReminders() } returns flow { if (reads++ < 2) throw IOException("busy") else emit(emptyList()) }
+        val scheduler = mockk<ReminderScheduler>(relaxed = true)
+        ReminderObserver(dao, scheduler).start(this).join()
+        assertEquals(3, reads)
+        verify(exactly = 1) { scheduler.rearm(any(), any()) }
+    }
+
     @Test fun `a DB failure stops the observer without an uncaught exception`() = runTest {
         val dao = mockk<TaskDao>()
         every { dao.observeTasksWithReminders() } returns flow { throw IOException("db open failed") }
@@ -225,7 +258,7 @@ class ReminderObserverCrashTest {
 
     @Test fun `a failed missed-reminder check does not crash`() = runTest {
         val checker = mockk<ReminderChecker>()
-        coEvery { checker.checkMissed(any()) } throws IOException("db open failed")
+        coEvery { checker.checkReminders(any(), any()) } throws IOException("db open failed")
         val obs = ReminderForegroundObserver(checker, this, clock = { 0L })
         obs.onStart(mockk(relaxed = true))
         obs.lastJob!!.join()

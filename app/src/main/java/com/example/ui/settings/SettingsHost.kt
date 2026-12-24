@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,11 +73,10 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         uri?.let { vm.setAvatarImage(it) }
     }
     // WP-8.15 (PX-91): the Test vibration buzz is the Dashboard's. WP-8.I (W7): 8.16's DeviceBuzz,
-    // Opti `buzz(50)` (VIBRATE one-shot; view haptic fallback). Returns true like navigator.vibrate.
-    val view = LocalView.current
-    DisposableEffect(vm, view) {
+    // Opti `buzz(50)` (VIBRATE one-shot). Returns true like navigator.vibrate.
+    DisposableEffect(vm) {
         vm.bindHaptics(
-            { DeviceBuzz(context, view) { true }.buzz(50); true },
+            { DeviceBuzz(context) { true }.buzz(50); true },
             systemHapticsOff = !systemHapticFeedbackEnabled(context),
         )
         onDispose { vm.bindHaptics(null) }

@@ -6,7 +6,6 @@ import com.example.QuestaApplication
 import com.example.data.clock.StartupBarrier
 import com.example.data.local.AppDatabase
 import com.example.data.sync.auth.AuthState
-import com.example.reminders.ReminderRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -24,8 +23,8 @@ import kotlinx.coroutines.launch
  *
  * Order: [StartupBarrier.await] (R15), publish the menu (a fresh install gets "Connect Dropbox"),
  * start the Room observer that republishes on every habit or auth change (PX-80: replaces
- * Bubblewrap's 6 h `ShortcutRefreshWorker`, O4), re-arm the reminders, then enqueue a sync when
- * linked and taps are waiting (Bubblewrap: `if (InboxStore.count() > 0) InboxUploadWorker.enqueue`).
+ * Bubblewrap's 6 h `ShortcutRefreshWorker`, O4), then enqueue a sync when linked
+ * and taps are waiting (Bubblewrap: `if (InboxStore.count() > 0) InboxUploadWorker.enqueue`).
  */
 object QuickLogBootstrap {
 
@@ -33,7 +32,6 @@ object QuickLogBootstrap {
         val habits: Flow<List<QuickLogHabit>>,
         val auth: Flow<AuthState>,
         val publish: suspend (AuthState, List<QuickLogHabit>?) -> Unit,
-        val rearm: suspend () -> Unit,
         val hasPendingTaps: suspend () -> Boolean,
         val enqueueSync: () -> Unit,
         val awaitBarrier: suspend () -> Unit = { StartupBarrier.await() },
@@ -43,10 +41,9 @@ object QuickLogBootstrap {
         val qa = app as QuestaApplication
         val dao = AppDatabase.getDatabase(app).taskDao()
         return Deps(
-            habits = dao.getAllTasks().map { QuickLogMeta.habits(it) },
+            habits = dao.observeShortcutHabits().map { QuickLogMeta.habits(it) }.distinctUntilChanged(),
             auth = qa.syncDataStore.authState,
             publish = { auth, habits -> ShortcutPublisher.publish(app, auth, habits) },
-            rearm = { ReminderRuntime.provider(app).rearmAll() },
             hasPendingTaps = { qa.syncDataStore.pendingTapsRaw().let { !it.isNullOrEmpty() && it != "[]" } },
             enqueueSync = { QuickLog.enqueueSync(app) },
         )
@@ -66,7 +63,6 @@ object QuickLogBootstrap {
             last = now
             d.publish(now.first, now.second)
         }
-        step("rearm") { d.rearm() }
         step("sync") { if (d.auth.first() == AuthState.LINKED && d.hasPendingTaps()) d.enqueueSync() }
         // The observer's first value is the state just published: skipped, not republished.
         step("observer") {

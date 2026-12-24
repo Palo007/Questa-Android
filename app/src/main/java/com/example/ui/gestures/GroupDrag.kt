@@ -1,13 +1,12 @@
 package com.example.ui.gestures
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Stable
@@ -15,8 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -28,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.OptiDims
-import kotlin.math.roundToInt
 import org.burnoutcrew.reorderable.ReorderableState
 
 /**
@@ -97,38 +93,30 @@ internal class GroupDrag {
 /**
  * Ends a lifted group the library never started: [ReorderStarter] only sends a `StartDrag`, and
  * when the library drops it (or the finger is already up) no `onDragEnd` follows. If no row is
- * dragging a frame after the lift, the session is cancelled so the riders unfold.
+ * dragging a frame after the lift, the session is cancelled so the riders unfold. The same when the
+ * list leaves the screen during a drag. Either way the swipe between the tabs works again.
  */
 @Composable
 internal fun GroupDragWatch(group: GroupDrag, state: ReorderableState<*>) {
+    val drag = LocalDragActivity.current
     val lifted = group.dragged
+    DisposableEffect(group, drag) {
+        onDispose { if (group.dragged != null) { group.cancel(); drag.dropped() } }
+    }
     LaunchedEffect(lifted) {
         if (lifted == null) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        if (state.draggingItemKey == null && group.dragged == lifted) group.cancel()
+        if (state.draggingItemKey == null && group.dragged == lifted) { group.cancel(); drag.dropped() }
     }
 }
-
-private const val COLLAPSE_MS = 150
 
 /**
- * A rider's slot: it folds to zero height (and draws nothing) while it rides with the lifted
- * card, and unfolds at the drop. The card stays composed, so its own state survives the drag.
- * With no group lifted ([active] false) a row that is not collapsed takes the plain path: no
- * animation state per row. (So a rider snaps open at the drop instead of unfolding.)
+ * A rider's slot: it takes no height (and draws nothing) while it rides with the lifted card. The
+ * card stays composed, so its own state survives the drag.
  */
-internal fun Modifier.groupCollapse(collapsed: Boolean, active: Boolean): Modifier =
-    if (!collapsed && !active) this else this.groupCollapseAnimated(collapsed)
-
-private fun Modifier.groupCollapseAnimated(collapsed: Boolean): Modifier = composed {
-    val f by animateFloatAsState(if (collapsed) 0f else 1f, tween(COLLAPSE_MS), label = "groupCollapse")
-    if (f >= 1f) Modifier else Modifier.clipToBounds().layout { m, c ->
-        val p = m.measure(c)
-        val h = (p.height * f).roundToInt()
-        layout(p.width, h) { if (h > 0) p.place(0, 0) }
-    }
-}
+internal fun Modifier.groupCollapse(collapsed: Boolean): Modifier =
+    if (!collapsed) this else this.layout { m, c -> layout(m.measure(c).width, 0) {} }
 
 /**
  * The card gap (`margin-bottom:6px`, OptiDims.CARD_GAP) as padding above every shown card but the

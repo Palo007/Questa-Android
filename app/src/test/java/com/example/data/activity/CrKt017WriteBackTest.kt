@@ -12,7 +12,6 @@ import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
 import com.example.ui.EditorTitleRules
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +60,7 @@ class CrKt017WriteBackTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             store, database = db
         )
-        viewModel = MainViewModel(repository, SyncManager(context, repository, store), store, processLifecycle = null)
+        viewModel = MainViewModel(repository, store, processLifecycle = null)
     }
 
     @After

@@ -1,5 +1,6 @@
 package com.example.reminders
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,18 +9,18 @@ import org.junit.Test
 class PrefNotificationGateTest {
 
     @Test
-    fun `pref off blocks even with the permission (Opti default false)`() {
+    fun `pref off blocks even with the permission (Opti default false)`() = runBlocking {
         assertFalse(PrefNotificationGate({ false }, { true }).canNotify())
     }
 
     @Test
-    fun `pref on still needs the permission`() {
+    fun `pref on still needs the permission`() = runBlocking {
         assertFalse(PrefNotificationGate({ true }, { false }).canNotify())
         assertTrue(PrefNotificationGate({ true }, { true }).canNotify())
     }
 
     @Test
-    fun `a pref read error counts as off`() {
+    fun `a pref read error counts as off`() = runBlocking {
         assertFalse(PrefNotificationGate({ throw IllegalStateException("io") }, { true }).canNotify())
     }
 }

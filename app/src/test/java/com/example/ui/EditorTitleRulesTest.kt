@@ -44,7 +44,7 @@ class EditorTitleRulesTest {
         val cases = mapOf(
             "12abc" to 12.0, "abc" to 0.0, "" to 0.0, "-5" to 0.0, " 7.5" to 7.5,
             " \t3" to 3.0, "1e2x" to 100.0, "1e" to 1.0, "1." to 1.0, ".5" to 0.5,
-            "." to 0.0, "+4" to 4.0, "0x10" to 0.0, "1,5" to 1.0, "--1" to 0.0, "-0" to 0.0,
+            "." to 0.0, "+4" to 4.0, "0x10" to 0.0, "1,5" to 1.5, "2,50" to 2.5, ",5" to 0.5, "--1" to 0.0, "-0" to 0.0,
             "Infinity" to Double.POSITIVE_INFINITY, "-Infinity" to 0.0, "1e400" to Double.POSITIVE_INFINITY,
             // review 45 finding 4
             "+Infinity" to Double.POSITIVE_INFINITY, "Infinityx" to Double.POSITIVE_INFINITY,

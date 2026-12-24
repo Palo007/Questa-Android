@@ -2,9 +2,10 @@ package com.example.reminders
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** PX-73: AlarmManager tiers per SDK (§4.5: SDK 24/30/31/34, one call per item), stale cancel. */
+/** PX-73: AlarmManager tiers per SDK (minSdk 26), one alarm for the earliest slot. */
 class ReminderSchedulerTest {
 
     private val items = listOf(
@@ -19,10 +20,9 @@ class ReminderSchedulerTest {
     }
 
     private fun onlyMethod(api: FakeAlarmApi, method: String) {
-        assertEquals(listOf(method to "a#0", method to "b#0"), api.calls)
+        assertEquals(listOf(method to ReminderScheduler.ALARM_KEY), api.calls)
     }
 
-    @Test fun `sdk 24 uses setExactAndAllowWhileIdle`() = onlyMethod(run(24, exact = false), "setExactAndAllowWhileIdle")
     @Test fun `sdk 30 uses setExactAndAllowWhileIdle`() = onlyMethod(run(30, exact = false), "setExactAndAllowWhileIdle")
     @Test fun `sdk 31 without exact permission uses setAndAllowWhileIdle`() = onlyMethod(run(31, exact = false), "setAndAllowWhileIdle")
     @Test fun `sdk 31 with exact permission uses setExactAndAllowWhileIdle`() = onlyMethod(run(31, exact = true), "setExactAndAllowWhileIdle")
@@ -37,14 +37,29 @@ class ReminderSchedulerTest {
     }
 
     @Test
-    fun `fire times are the next local slots`() {
-        val api = run(34, exact = true)
-        assertEquals(utcMs(2026, 9, 24, 13, 0), api.armed["a#0"])
-        assertEquals(utcMs(2026, 9, 24, 14, 0), api.armed["b#0"])
+    fun `one alarm at the earliest next slot, also for more items than Android allows alarms`() {
+        assertEquals(mapOf(ReminderScheduler.ALARM_KEY to utcMs(2026, 9, 24, 13, 0)), run(34, exact = true).armed)
+        val api = FakeAlarmApi()
+        val s = ReminderScheduler(api, MemoryArmedKeyStore(), sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC })
+        s.rearm(List(600) { items[0].copy(key = "t$it#0", time = if (it == 599) "12:30" else "13:00") })
+        assertEquals(mapOf(ReminderScheduler.ALARM_KEY to utcMs(2026, 9, 24, 12, 30)), api.armed)
+        assertEquals(600, s.armedCount())
     }
 
     @Test
-    fun `stale keys and slotless items are cancelled and not counted`() {
+    fun `the alarm is overdue from its time until the next re-arm`() {
+        val s = ReminderScheduler(FakeAlarmApi(), MemoryArmedKeyStore(), sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC })
+        assertFalse(s.isOverdue(FIXED_NOW_MS))
+        s.rearm(items)
+        val at = utcMs(2026, 9, 24, 13, 0)
+        assertFalse(s.isOverdue(at - 1))
+        assertTrue(s.isOverdue(at))
+        s.rearm(items, nowMs = at)
+        assertFalse(s.isOverdue(at))
+    }
+
+    @Test
+    fun `without a next slot the alarm is cancelled and nothing is counted`() {
         val api = FakeAlarmApi()
         val store = MemoryArmedKeyStore()
         val s = ReminderScheduler(api, store, sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC })
@@ -53,9 +68,9 @@ class ReminderSchedulerTest {
         api.calls.clear()
         val pastOnce = items[1].copy(time = "11:00")
         s.rearm(listOf(pastOnce))
-        assertEquals(listOf("cancel" to "a#0", "cancel" to "b#0"), api.calls)
+        assertEquals(listOf("cancel" to ReminderScheduler.ALARM_KEY), api.calls)
         assertEquals(0, s.armedCount())
-        assertFalse(api.armed.containsKey("b#0"))
+        assertTrue(api.armed.isEmpty())
     }
 
     /** WP-8.22-B: "Last checked" (Bubblewrap SettingsActivity.kt:146) = the last full re-derive. */
@@ -79,6 +94,6 @@ class ReminderSchedulerTest {
         s.rearm(items.take(1))
         zone = java.util.TimeZone.getTimeZone("Europe/Bratislava") // UTC+2 in September: 14:00 local now
         s.rearm(items.take(1))
-        assertEquals("13:00 Bratislava tomorrow = 11:00Z", utcMs(2026, 9, 25, 11, 0), api.armed["a#0"])
+        assertEquals("13:00 Bratislava tomorrow = 11:00Z", utcMs(2026, 9, 25, 11, 0), api.armed[ReminderScheduler.ALARM_KEY])
     }
 }

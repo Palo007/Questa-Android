@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Build
-import androidx.core.app.NotificationManagerCompat
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import com.example.BuildConfig
@@ -90,7 +89,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return "default"
-        return if (NotificationManagerCompat.from(ctx).areNotificationsEnabled()) "granted" else "denied"
+        return if (com.example.reminders.AndroidNotificationGate(ctx, com.example.reminders.NotificationChannels.REMINDERS).allowed()) "granted" else "denied"
     }
 
     override fun exactAlarmsAllowed(): Boolean? {

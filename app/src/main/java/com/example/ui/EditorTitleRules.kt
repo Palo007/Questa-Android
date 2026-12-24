@@ -18,9 +18,9 @@ object EditorTitleRules {
     /** saveReward, app.js:6431: `rTitle.value.trim()||'Reward'` (new and edit alike). */
     fun reward(raw: String): String = Js.jsTrim(raw).ifEmpty { "Reward" }
 
-    /** saveReward, app.js:6432: `Math.max(0, parseFloat(rCost.value)||0)`; `||0` also maps NaN and -0 to 0. */
+    /** saveReward, app.js:6432: `Math.max(0, parseFloat(rCost.value)||0)`; `||0` also maps NaN and -0 to 0. The phone's keyboard may offer a comma only. */
     fun rewardCost(raw: String): Double {
-        val v = Js.parseFloat(raw)
+        val v = Js.parseFloat(raw.replace(',', '.'))
         return if (v.isNaN() || v == 0.0) 0.0 else maxOf(0.0, v)
     }
 

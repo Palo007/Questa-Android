@@ -2,6 +2,7 @@ package com.example.reminders
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
@@ -53,8 +54,32 @@ class ReminderNotificationTest {
     @Test
     fun `gate is closed without POST_NOTIFICATIONS on API 33+`() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        assertFalse(AndroidNotificationGate(app).canNotify())
+        assertFalse(AndroidNotificationGate(app).allowed())
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        assertTrue(AndroidNotificationGate(app).canNotify())
+        assertTrue(AndroidNotificationGate(app).allowed())
+    }
+
+    @Test
+    fun `the reminder gate is closed when its channel is switched off, other gates are not`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val gate = AndroidNotificationGate(app, NotificationChannels.REMINDERS)
+        assertTrue("channel not created yet", gate.allowed())
+        nm.createNotificationChannel(NotificationChannel(NotificationChannels.REMINDERS, "Reminders", NotificationManager.IMPORTANCE_NONE))
+        assertFalse(gate.allowed())
+        assertTrue(AndroidNotificationGate(app).allowed())
+    }
+
+    @Test
+    fun `cancelStale removes only reminders of tasks that are gone`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifier = AndroidReminderNotifier(app)
+        for (tag in listOf("questa-live-0800", "questa-live-2100", "questa-live", "questa-gone-0800", "questa-gone", "questa-test")) {
+            notifier.post(ReminderPayload("T", "B", tag))
+        }
+        notifier.cancelStale(setOf("live"))
+        assertEquals(
+            setOf("questa-live-0800", "questa-live-2100", "questa-live", "questa-test"),
+            nm.activeNotifications.map { it.tag }.toSet()
+        )
     }
 }

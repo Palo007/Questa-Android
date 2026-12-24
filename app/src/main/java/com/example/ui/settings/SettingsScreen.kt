@@ -63,6 +63,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -297,12 +298,13 @@ fun AppKeyDialog(current: String, redirectUri: String, onSave: (String) -> Unit,
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(16.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(16.dp)).padding(20.dp)
-                .testTag("app_key_dialog"),
+                .verticalScroll(rememberScrollState()).testTag("app_key_dialog"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Dropbox app key", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             BasicTextField(
                 value = text, onValueChange = { text = it }, singleLine = true,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = OptiRootTokens.Ink),
                 modifier = Modifier.fillMaxWidth().background(OptiRootTokens.Panel, RoundedCornerShape(8.dp))
                     .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(8.dp)).padding(10.dp)
@@ -441,7 +443,7 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(14.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(14.dp)).padding(16.dp)
-                .testTag("category_$key"),
+                .verticalScroll(rememberScrollState()).testTag("category_$key"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
@@ -610,7 +612,7 @@ fun FirstConnectDialog(p: FirstConnectPreview, onChoice: (FirstConnectChoice) ->
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(16.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(16.dp)).padding(20.dp)
-                .testTag("first_connect_dialog"),
+                .verticalScroll(rememberScrollState()).testTag("first_connect_dialog"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(SettingsTexts.FC_TITLE, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.example.R
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.syncDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /**
@@ -40,7 +41,7 @@ fun interface ReminderNotifier {
  * notifications cannot be shown.
  */
 fun interface NotificationGate {
-    fun canNotify(): Boolean
+    suspend fun canNotify(): Boolean
 }
 
 /**
@@ -49,43 +50,44 @@ fun interface NotificationGate {
  * counts as off.
  */
 class PrefNotificationGate(
-    private val enabled: () -> Boolean,
+    private val enabled: suspend () -> Boolean,
     private val os: NotificationGate,
 ) : NotificationGate {
-    override fun canNotify(): Boolean {
-        val on = try { enabled() } catch (e: Exception) { false }
+    override suspend fun canNotify(): Boolean {
+        val on = try { enabled() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
         return on && os.canNotify()
     }
 
     companion object {
-        /** The app's pref, read from the DataStore (the checker runs off the main thread). */
+        /** The app's pref from the DataStore, and the "Reminders" channel not switched off in Android. */
         fun forApp(ctx: Context): PrefNotificationGate {
             val app = ctx.applicationContext
             return PrefNotificationGate(
-                enabled = {
-                    kotlinx.coroutines.runBlocking {
-                        app.syncDataStore.data.first()[SyncKeys.NOTIFICATIONS_ENABLED] ?: false
-                    }
-                },
-                os = AndroidNotificationGate(app),
+                enabled = { app.syncDataStore.data.first()[SyncKeys.NOTIFICATIONS_ENABLED] ?: false },
+                os = AndroidNotificationGate(app, NotificationChannels.REMINDERS),
             )
         }
     }
 }
 
-class AndroidNotificationGate(private val ctx: Context) : NotificationGate {
-    override fun canNotify(): Boolean {
+/** The permission, notifications of the app, and with [channel] that channel are all on. */
+class AndroidNotificationGate(private val ctx: Context, private val channel: String? = null) : NotificationGate {
+    override suspend fun canNotify(): Boolean = allowed()
+
+    fun allowed(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
-        return NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) return false
+        return channel == null || nm.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 }
 
 /**
  * Builds the notification like Bubblewrap (content intent = launch activity, FLAG_IMMUTABLE,
- * auto-cancel, PRIORITY_DEFAULT) and posts it under Opti's tag `questa-<taskId>`, so a newer
- * reminder of the same task replaces the older one, as a web Notification with the same tag does.
+ * auto-cancel, PRIORITY_DEFAULT) and posts it under the payload's tag: the same tag replaces the older
+ * one, as a web Notification with the same tag does.
  */
 class AndroidReminderNotifier(private val ctx: Context) : ReminderNotifier {
     override fun post(payload: ReminderPayload) {
@@ -112,7 +114,24 @@ class AndroidReminderNotifier(private val ctx: Context) : ReminderNotifier {
         }
     }
 
+    /**
+     * Removes reminder notifications of tasks that are not in [liveTaskIds] (deleted, a done to-do, no
+     * reminder any more). Tags: `questa-<taskId>-<HHMM>`, from older versions `questa-<taskId>`.
+     */
+    fun cancelStale(liveTaskIds: Set<String>) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        for (n in nm.activeNotifications) {
+            val tag = n.tag ?: continue
+            if (n.notification.channelId != NotificationChannels.REMINDERS || !tag.startsWith(TAG_PREFIX) || tag == TEST_TAG) continue
+            val id = tag.removePrefix(TAG_PREFIX)
+            if (id !in liveTaskIds && id.substringBeforeLast('-') !in liveTaskIds) nm.cancel(tag, n.id)
+        }
+    }
+
     companion object {
+        private const val TAG_PREFIX = "questa-"
+        /** The test notification of the Settings screen. */
+        private const val TEST_TAG = "questa-test"
         const val NOTIFICATION_ID = 0
     }
 }

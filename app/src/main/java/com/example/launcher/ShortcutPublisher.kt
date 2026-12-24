@@ -113,6 +113,10 @@ object ShortcutPublisher {
     }
 
     private suspend fun publishLocked(app: Context, auth: AuthState, all: List<QuickLogHabit>?, sigStore: SigStore) {
+        // First: whether the menu itself changes says nothing about the pinned items.
+        if (auth == AuthState.LINKED && all != null) {
+            try { updatePinned(app, all) } catch (e: Exception) { android.util.Log.w("QuestaQuickLog", "pinned shortcuts failed", e) }
+        }
         val specs = desired(auth, all)
         val desiredIds = specs.map { it.id }.toSet()
         val ours = ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }.filter { it.startsWith(PREFIX) }
@@ -123,17 +127,21 @@ object ShortcutPublisher {
         val stale = ours - desiredIds
         if (stale.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(app, stale)
         if (specs.isNotEmpty() && !ShortcutManagerCompat.addDynamicShortcuts(app, specs.map { build(app, it) })) return
-
-        // A habit pinned to the home screen but deleted in Questa: grey it out instead of letting it
-        // log to an id that would be rejected.
-        if (auth == AuthState.LINKED && all != null) {
-            val known = all.flatMap { listOf(habitShortcutId(it.id, 1), habitShortcutId(it.id, -1)) }.toSet()
-            val gone = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED)
-                .map { it.id }
-                .filter { it.startsWith(PREFIX + "h-") && it !in known }
-            if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(app, gone, ORPHAN_MESSAGE)
-        }
         sigStore.set(sig)
+    }
+
+    /**
+     * A habit pinned to the home screen but deleted in Questa: grey it out instead of letting it log to
+     * an id that would be rejected. A habit that came back (undo, restore) works again.
+     */
+    private fun updatePinned(app: Context, all: List<QuickLogHabit>) {
+        val known = all.flatMap { listOf(habitShortcutId(it.id, 1), habitShortcutId(it.id, -1)) }.toSet()
+        val pinned = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.id.startsWith(PREFIX + "h-") }
+        val gone = pinned.filter { it.isEnabled && it.id !in known }.map { it.id }
+        if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(app, gone, ORPHAN_MESSAGE)
+        val back = pinned.filter { !it.isEnabled && it.id in known }
+        if (back.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(app, back)
     }
 
     private fun icon(ctx: Context) = IconCompat.createWithResource(ctx, R.drawable.ql_shortcut)

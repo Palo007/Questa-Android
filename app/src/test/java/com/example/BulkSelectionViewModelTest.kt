@@ -10,7 +10,6 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.BaseStoreMigration
 import com.example.data.sync.RoomBaseStore
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -64,8 +63,7 @@ class BulkSelectionViewModelTest {
             syncDataStore,
             database = db
         )
-        val syncManager = SyncManager(context, repository, syncDataStore)
-        viewModel = MainViewModel(repository, syncManager, syncDataStore, processLifecycle = null)
+        viewModel = MainViewModel(repository, syncDataStore, processLifecycle = null)
     }
 
     @After

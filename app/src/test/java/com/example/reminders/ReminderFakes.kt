@@ -31,7 +31,6 @@ internal class FakeAlarmApi(var exactAllowed: Boolean = true, var throwOnExact: 
     }
 
     override fun setAndAllowWhileIdle(key: String, triggerAtMs: Long) = rec("setAndAllowWhileIdle", key, triggerAtMs)
-    override fun setExact(key: String, triggerAtMs: Long) = rec("setExact", key, triggerAtMs)
     override fun set(key: String, triggerAtMs: Long) = rec("set", key, triggerAtMs)
     override fun cancel(key: String) {
         calls.add("cancel" to key)
@@ -48,6 +47,17 @@ internal class MemoryArmedKeyStore : ArmedKeyStore {
     var checkedAt = 0L
     override fun markChecked(atMs: Long) { checkedAt = atMs }
     override fun lastCheckedAt(): Long = checkedAt
+    private var alarmAt = 0L
+    override fun alarmAt(): Long = alarmAt
+    override fun writeAlarmAt(atMs: Long) { alarmAt = atMs }
+}
+
+internal class FakeReminderMemory(var last: Long? = null) : ReminderMemory {
+    var notes: Set<String> = emptySet()
+    override fun lastCheck(): Long? = last
+    override fun fired(): Set<String> = notes
+    override fun addFired(note: String) { notes = notes + note }
+    override fun checked(wallMs: Long, keep: Set<String>) { last = wallMs; notes = keep }
 }
 
 internal class RecordingNotifier : ReminderNotifier {
