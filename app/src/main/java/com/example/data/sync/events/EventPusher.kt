@@ -60,6 +60,8 @@ class EventPusher(
         val uploaded = mutableListOf<String>()
         for (mk in months) {
             val (from, to) = EventSyncEngine.evtMonthRange(mk)
+            // Too old: no device reads that file any more. Not begun: a wrong clock; it goes up when it begins, not in every round.
+            if (EventSyncEngine.evtMonthOlderThan(mk, clock(), ageLimitMs) || from > clock() + EvtUploadPolicy.MAX_FUTURE_SKEW_MS) continue
             var recs = store.inRange(from, to).filter { EvtUploadPolicy.ownMonthRecord(it, myDev) }
             if (recs.isEmpty()) continue
             val fname = "$myDev-$mk.json"
@@ -91,20 +93,25 @@ class EventPusher(
                 }
                 PushDecision.Upload -> Unit
             }
+            recs.forEach { if (it.timestamp > maxTs) maxTs = it.timestamp }
+            // F115: the file in Dropbox has exactly these events.
+            if (!opts.force && EvtPushGuard.sameAsUploaded(fileCounts[fname], recs)) { pushBlocked.remove(fname); continue }
             val body = CanonicalJson.canonicalJsonString(JsonArray(recs.map { EventSyncEngine.buildEventPushJson(it) }))
             remote.uploadText(EventsDir.file(fname), body)
             fileCounts[fname] = EvtPushGuard.fileCountEntry(recs)
             pushBlocked.remove(fname)
             uploaded.add(fname)
-            recs.forEach { if (it.timestamp > maxTs) maxTs = it.timestamp }
         }
         val now = clock()
         val finalMaxTs = EvtUploadPolicy.watermark(maxTs, now)
         val bounded: Map<String, JsonElement> = EvtPushGuard.boundFileCounts(fileCounts, now, ageLimitMs)
-        val newTs = if (anyBlocked) since else finalMaxTs
+        var newTs = if (anyBlocked) since else finalMaxTs
+        // F101: a late tap lowered the mark during the upload: it stays low, so that tap goes up next.
+        val current = w.get()
+        if (current != stored) newTs = minOf(newTs, current)
         // Opti writes the value outright; through the EventWatermark API that is a raise, or a lower
         // when a poisoned (future) watermark is clamped back to now.
-        if (newTs > stored) w.advanceTo(newTs) else if (newTs < stored) w.lowerTo(newTs)
+        if (newTs > current) w.advanceTo(newTs) else if (newTs < current) w.lowerTo(newTs)
         val t = clock()
         val fullPushAt = if (opts.forceFullPush || c.fullPushAt == 0L || fullPushDue) t else c.fullPushAt
         cfg.savePush(fullPushAt, bounded, pushBlocked)

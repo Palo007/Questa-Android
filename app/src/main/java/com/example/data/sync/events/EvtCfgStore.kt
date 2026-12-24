@@ -41,7 +41,7 @@ interface EvtCfgStore {
     suspend fun saveFullPushAt(ts: Long)
 
     /** The pull's final `syncCfgSave` (sync.js:3607-3612). One edit. */
-    suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long)
+    suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long, fileCounts: Map<String, JsonElement>)
 
     /** Reads and removes PENDING_PURGE_DEV in one edit (Opti: getItem, then removeItem). */
     suspend fun takePendingPurgeDev(): String?
@@ -110,12 +110,13 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
         save { it[SyncKeys.EVT_FULL_PUSH_AT] = ts }
     }
 
-    override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long) {
+    override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long, fileCounts: Map<String, JsonElement>) {
         save { p ->
             p[SyncDataStore.EVT_FILE_REVS] = write(fileRevs)
             p[SyncKeys.EVT_BAD_REVS] = write(badRevs)
             p[SyncDataStore.EVT_LAST_PULL_AT] = lastPullAt
             p[SyncKeys.EVT_FULL_SCAN_AT] = fullScanAt
+            p[SyncKeys.EVT_FILE_COUNTS] = write(fileCounts)
         }
     }
 
