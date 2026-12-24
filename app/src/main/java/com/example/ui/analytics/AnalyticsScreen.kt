@@ -272,9 +272,13 @@ private fun EmptyChart(aspect: Float, text: String) {
 
 private fun f(s: String) = s.toFloat()
 
+/** A bar's own color (its tag), else the chart's. */
+internal fun barColor(colors: List<String?>, i: Int, default: Color): Color = colors.getOrNull(i)?.let { cssColor(it) } ?: default
+
 /** Opti `svgBars` (viewBox 300 x 90, `xMidYMax meet`, 0.5 baseline, top-rounded bars, tap = pin tip). */
 @Composable
-fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accent, locale: Locale = Locale.getDefault()) {
+fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accent, locale: Locale = Locale.getDefault(),
+              unit: String = "reps", barColors: List<String?> = emptyList()) {
     if (values.isEmpty()) { EmptyChart(300f / 90f, "No data"); return }
     val geom = remember(values) { AnalyticsCalc.barsGeom(values) }
     val tip = LocalTip.current
@@ -300,13 +304,13 @@ fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accen
                     quadraticBezierTo(xw * s, y * s, xw * s, yr * s); lineTo(xw * s, base * s); close()
                 }
                 val a = if (sel == null || sel == i) 1f else 0.35f
-                drawPath(p, color, alpha = a)
+                drawPath(p, barColor(barColors, i, color), alpha = a)
                 if (sel == i) drawPath(p, Color.White, style = Stroke(width = 1.5.dp.toPx()))
             }
         }
         sel?.let { i ->
             val g = geom[i]; val s = boxW / 300f
-            HoverTip(AnalyticsCalc.barTip(labels[i], values[i], locale), Offset(((g.slotX + g.slotW / 2) * s).toFloat(), 0f))
+            HoverTip(AnalyticsCalc.barTip(labels[i], values[i], locale, unit), Offset(((g.slotX + g.slotW / 2) * s).toFloat(), 0f))
         }
     }
 }
@@ -553,14 +557,14 @@ fun ViewBodyContent(body: ViewBody, locale: Locale = Locale.getDefault()) {
         is ViewBody.Cards -> AnCards(body.cards)
         is ViewBody.Note -> AnNote(body.text)
         is ViewBody.TagSummary -> {
-            FullCard { BarsChart(body.bars.map { it.label }, body.bars.map { it.v }, T.Accent, locale) }
+            FullCard { BarsChart(body.bars.map { it.label }, body.bars.map { it.v }, T.Accent, locale, unit = "") }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 body.rows.forEach { r -> AnListRow(r.color, r.name, "${r.count} items · ${r.comp} done · ${r.created} new") }
             }
         }
         is ViewBody.ListRows -> AnList(body.rows, locale)
         is ViewBody.Bars -> {
-            FullCard { BarsChart(body.rows.map { it.label }, body.rows.map { it.v }, T.Accent, locale) }
+            FullCard { BarsChart(body.rows.map { it.label }, body.rows.map { it.v }, T.Accent, locale, body.unit, body.rows.map { it.color }) }
             LegendChips(AnalyticsCalc.rowLegend(body.rows))
         }
         is ViewBody.Line -> FullCard { SparkChart(body.chart) }
@@ -876,7 +880,7 @@ private fun Lifecycle(d: AnData, from: Long, to: Long, zone: ZoneId) {
     if (recentC.isEmpty()) AnNote("No dated items yet.") else recentC.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.c, zone)) }
     AnSection("Recently updated")
     if (recentU.isEmpty()) AnNote("No edits recorded yet (updates are tracked from now on).") else recentU.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.u, zone)) }
-    AnNote("“Updated” = you opened an item and saved an edit. The new/upd counts respect the date range above; the recent lists are all-time.")
+    AnNote("“Updated” = you last used or edited the item then (a tap or a tick counts too). The new/upd counts respect the date range above; the recent lists are all-time.")
 }
 
 // ---- collapsible `<details class="anDetails">` -----------------------------------------------------------------------

@@ -9,7 +9,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
+import com.example.data.LocalDay
 import com.example.data.RpgRepository
+import com.example.data.clock.DayStamp
 import com.example.data.local.entities.CustomViewEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.RewardEntity
@@ -87,6 +89,8 @@ data class AnEvent(
     val repCounted: Boolean,
     val scored: Boolean,
     val completed: Boolean?,
+    /** False only when the source says the daily was not due that day (imported history). */
+    val isDue: Boolean? = null,
 )
 
 data class AnMetricHabit(val id: String, val reps: Double?)
@@ -180,7 +184,8 @@ sealed class ViewBody {
     data class Note(val text: String) : ViewBody()
     data class TagSummary(val bars: List<LabelVal>, val rows: List<TagSummaryRow>) : ViewBody()
     data class ListRows(val rows: List<AnRow>) : ViewBody()
-    data class Bars(val rows: List<AnRow>) : ViewBody()
+    /** [unit] "reps" or "": what a bar counts, for its tip. */
+    data class Bars(val rows: List<AnRow>, val unit: String = "") : ViewBody()
     data class Line(val chart: SeriesChart) : ViewBody()
     data class Heatmap(val cells: List<HeatCell>) : ViewBody()
 }
@@ -197,6 +202,8 @@ data class AnData(
     val events: List<AnEvent> = emptyList(),
     /** False only for the placeholder before the inputs first emit; range clamping waits for it. */
     val loaded: Boolean = false,
+    /** The paused days cron keeps (the last 7): they do not end a streak. */
+    val pausedDays: List<DayStamp> = emptyList(),
 )
 
 /** Opti `anMatcher` result (app.js:3478-3519). */
@@ -291,7 +298,7 @@ object AnalyticsCalc {
                 }
                 val repCounted = p.repCounted ?: if (extraHasKey(p.extraJson, "repCounted")) false else su > 0
                 val scored = p.scored ?: (su > 0 || p.completed == true)
-                out += AnEvent(t.id, t.title, t.type, rpt, p.date, p.value, su, p.scoredDown ?: 0, reps, repCounted, scored, p.completed)
+                out += AnEvent(t.id, t.title, t.type, rpt, p.date, p.value, su, p.scoredDown ?: 0, reps, repCounted, scored, p.completed, p.isDue)
             }
         }
         return out
@@ -346,10 +353,10 @@ object AnalyticsCalc {
         return mn to max(mx, now)
     }
 
-    /** Opti `anWindow(noFloor)`. `fromOff` 0 reads as 90 there (`p.fromOff||90`); kept. */
+    /** Opti `anWindow(noFloor)`. `fromOff` 0 is a choice (the left handle at today); only null means 90. */
     fun window(p: AnPrefs, mn: Long, now: Long, noFloor: Boolean = false): Pair<Long, Long> {
         var to = now - (p.toOff ?: 0) * DAY
-        var from = now - (p.fromOff?.takeIf { it != 0 } ?: 90) * DAY
+        var from = now - (p.fromOff ?: 90) * DAY
         if (p.snap == "all") {
             if (noFloor) { from = 0; to = now } else { from = mn; to = now }
         }
@@ -416,10 +423,10 @@ object AnalyticsCalc {
         return b.keys.sorted().map { DayVal(it, b.getValue(it)) }
     }
 
-    /** Opti `anActivitySeries`. */
+    /** Opti `anActivitySeries`: days with a tap or with reps from the rep sheet. */
     fun activitySeries(events: List<AnEvent>, m: AnMetric?, from: Long, to: Long, zone: ZoneId): List<Long> {
         val mm = matcher(m)
-        return events.filter { mm.match(it) && it.date >= from && it.date <= to && it.scored }
+        return events.filter { mm.match(it) && it.date >= from && it.date <= to && (it.scored || mm.reps(it) > 0) }
             .map { localDayKey(it.date, zone) }.distinct().sorted()
     }
 
@@ -439,6 +446,7 @@ object AnalyticsCalc {
         val day = HashMap<Long, IntArray>()
         events.forEach { e ->
             if (e.type != "daily" || e.completed == null) return@forEach
+            if (e.isDue == false && !e.completed) return@forEach // not due that day: not missed
             if (e.date < from || e.date > to) return@forEach
             val a = day.getOrPut(localDayKey(e.date, zone)) { IntArray(2) }
             a[1]++; if (e.completed) a[0]++
@@ -452,6 +460,7 @@ object AnalyticsCalc {
         events.forEach { e ->
             if (e.date < from || e.date > to) return@forEach
             var w = e.scoredUp.toDouble(); if (e.completed == true) w += 1
+            if (w == 0.0 && e.reps > 0) w = 1.0 // reps from the rep sheet have no taps
             if (w > 0) { val d = localDayKey(e.date, zone); day[d] = (day[d] ?: 0.0) + w }
         }
         return day
@@ -588,8 +597,7 @@ object AnalyticsCalc {
                 val ids = items.associateBy { it.id }
                 d.events.forEach { e ->
                     val it0 = ids[e.taskId] ?: return@forEach
-                    val r = e.reps
-                    val value = if (r != 0.0 && !r.isNaN()) r else e.scoredUp.toDouble()
+                    val value = if (e.reps.isNaN()) e.scoredUp.toDouble() else e.reps
                     if (value != 0.0) out += SrcEvent(e.date, value, it0, e.title)
                 }
             }
@@ -597,17 +605,22 @@ object AnalyticsCalc {
                 val m = viewMetric(v, d.metrics, p)
                 if (m != null) {
                     val mm = matcher(m)
+                    val byId = d.tasks.associateBy { it.id }
                     d.events.forEach { e ->
                         if (!mm.match(e)) return@forEach
                         val r = mm.reps(e)
-                        val value = if (r != 0.0 && !r.isNaN()) r else e.scoredUp.toDouble()
-                        if (value != 0.0) out += SrcEvent(e.date, value, null, e.title)
+                        val value = if (r.isNaN()) e.scoredUp.toDouble() else r
+                        if (value != 0.0) out += SrcEvent(e.date, value, byId[e.taskId], e.title)
                     }
                 }
             }
         }
         return out
     }
+
+    /** Web `liveTags`, both spellings as one id: without ids of deleted tags (a normal result of a merge). */
+    private fun liveTagIds(raw: List<String>, tags: List<TagEntity>, idByName: Map<String, String>): List<String> =
+        raw.map { canonicalTagId(it, idByName) }.distinct().filter { id -> tags.any { it.id == id } }
 
     /** Opti `anTagRows`. */
     fun tagRows(b: LinkedHashMap<String, Double>, tags: List<TagEntity>): List<AnRow> =
@@ -634,10 +647,10 @@ object AnalyticsCalc {
                 val b = LinkedHashMap<String, Double>()
                 val idByName = tagIdIndex(tags)
                 ev.forEach { e ->
-                    val ids = e.item?.tags ?: emptyList()
+                    // a task storing both spellings of one tag still counts once
+                    val ids = liveTagIds(e.item?.tags ?: emptyList(), tags, idByName)
                     if (ids.isEmpty()) b["__none"] = (b["__none"] ?: 0.0) + e.v
-                    // distinct(): a task storing both spellings of one tag still counts once
-                    else ids.map { canonicalTagId(it, idByName) }.distinct().forEach { b[it] = (b[it] ?: 0.0) + e.v }
+                    else ids.forEach { b[it] = (b[it] ?: 0.0) + e.v }
                 }
                 return AnBucket.Cat(tagRows(b, tags))
             }
@@ -664,8 +677,9 @@ object AnalyticsCalc {
         val b = LinkedHashMap<String, Double>()
         val idByName = tagIdIndex(d.tags)
         vals.forEach { (t, w) ->
-            if (t.tags.isEmpty()) b["__none"] = (b["__none"] ?: 0.0) + w
-            else t.tags.map { canonicalTagId(it, idByName) }.distinct().forEach { b[it] = (b[it] ?: 0.0) + w }
+            val ids = liveTagIds(t.tags, d.tags, idByName)
+            if (ids.isEmpty()) b["__none"] = (b["__none"] ?: 0.0) + w
+            else ids.forEach { b[it] = (b[it] ?: 0.0) + w }
         }
         return tagRows(b, d.tags)
     }
@@ -676,6 +690,10 @@ object AnalyticsCalc {
         val items = viewItems(v, d.tasks, d.tags)
         val mFrom = firstDay(from, to, zone)
         val mTo = localDayKey(to, zone)
+        // today is not over yet and a paused day costs nothing: neither ends a streak (as cron)
+        val todayKey = localDayKey(now, zone)
+        val paused = d.pausedDays.toSet()
+        fun isPaused(x: Long) = paused.isNotEmpty() && LocalDay.dayStamp(x, zone) in paused
         val dayMap = LinkedHashMap<Long, Double>()
         run { var x = mFrom; while (x <= mTo) { dayMap[x] = 0.0; x = nextLocalDay(x, zone) } }
         items.forEach { t ->
@@ -689,12 +707,12 @@ object AnalyticsCalc {
             var x = if (v.source == "streaks" || cMs >= mFrom) firstDay(cMs, to, zone) else mFrom
             while (x <= mTo) {
                 val dueToday = t.type == "daily" && (t.repeat == null || t.repeat.getOrNull(jsDay(x, zone)) == true)
-                if (dueToday) { if (comp!!.contains(x)) cur++ else cur = 0 }
+                if (dueToday) { if (comp!!.contains(x)) cur++ else if (x != todayKey && !isPaused(x)) cur = 0 }
                 if (x >= mFrom) {
                     when (v.source) {
                         "streaks" -> dayMap[x] = dayMap.getValue(x) + cur
-                        "incomplete" -> if (t.type == "todo") { if (doneKey == null || doneKey > x) dayMap[x] = dayMap.getValue(x) + 1 }
-                            else if (t.type == "daily") { if (dueToday && !comp!!.contains(x)) dayMap[x] = dayMap.getValue(x) + 1 }
+                        "incomplete" -> if (t.type == "todo") { if (!t.done || (doneKey != null && doneKey > x)) dayMap[x] = dayMap.getValue(x) + 1 }
+                            else if (t.type == "daily") { if (dueToday && !comp!!.contains(x) && !isPaused(x)) dayMap[x] = dayMap.getValue(x) + 1 }
                         "tagcount" -> dayMap[x] = dayMap.getValue(x) + 1
                     }
                 }
@@ -726,17 +744,18 @@ object AnalyticsCalc {
         } else {
             bucket = bucket(sourceEvents(v, d, p), v.group, from, to, d.tags, zone)
         }
+        val unit = if (v.source == "reps" || v.source == "metric") "reps" else ""
         if (bucket is AnBucket.Cat) {
             if (chart == "line" || chart == "heatmap") chart = "bar"
             if (chart == "list") return ViewBody.ListRows(bucket.rows)
-            return ViewBody.Bars(if (v.group == "week" || v.group == "month") fillRows(bucket.rows, from, to, v.group, zone) else bucket.rows)
+            return ViewBody.Bars(if (v.group == "week" || v.group == "month") fillRows(bucket.rows, from, to, v.group, zone) else bucket.rows, unit)
         }
         val b = bucket as AnBucket.Day
         val filled = fillDays(b.series, from, to, zone)
         return when (chart) {
             "heatmap" -> ViewBody.Heatmap(heatmapCells(from, to, b.dayMap, max(1.0, b.dayMap.values.maxOrNull() ?: 0.0), zone))
             "list" -> ViewBody.ListRows(b.series.map { AnRow(fmtDate(it.d, zone), it.v) }.asReversed())
-            "bar" -> ViewBody.Bars(filled.map { AnRow(fmtDate(it.d, zone), it.v) })
+            "bar" -> ViewBody.Bars(filled.map { AnRow(fmtDate(it.d, zone), it.v) }, unit)
             else -> ViewBody.Line(SeriesChart(filled, false, "var(--accent)", 80, filled.map { "📅 " + fmtDate(it.d, zone) + "\n" + loc(it.v, locale) }))
         }
     }
@@ -834,7 +853,8 @@ object AnalyticsCalc {
         }
     }
 
-    fun barTip(label: String, v: Double, locale: Locale = Locale.getDefault()) = "📊 $label\n🔁 ${loc(v, locale)} reps"
+    fun barTip(label: String, v: Double, locale: Locale = Locale.getDefault(), unit: String = "reps") =
+        "📊 $label\n" + (if (unit == "reps") "🔁 " else "") + loc(v, locale) + (if (unit.isEmpty()) "" else " $unit")
 
     data class SparkGeom(val w: Double, val h: Double, val pts: List<Pair<Double, Double>>)
 
@@ -1068,7 +1088,9 @@ class AnalyticsViewModel(
     val data: StateFlow<AnData> = combine(baseInputs, storedViews.filterNotNull(), metricsJson, metricsLoaded, _prefs.map { it.viewsTouched }.distinctUntilChanged()) { inp, rows, mj, loaded, touched ->
         val views = if (rows.isEmpty() && !touched) seedViews else rows.map(::toView)
         val metrics = if (mj == null && loaded) seedMetrics else AnalyticsCalc.parseMetrics(mj)
-        AnData(inp.tasks, inp.rewards, inp.tags, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
+        // The paused days have no Flow: read again whenever tasks, views or metrics change.
+        AnData(inp.tasks, inp.rewards, inp.tags, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true,
+            pausedDays = repository.readSyncPrefs()?.pausedDays ?: emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnData())
 
     init {
