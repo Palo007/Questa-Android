@@ -102,14 +102,17 @@ class ResetEngineTest : Wp89TestBase() {
         d.db.syncBaseDao().writeAtomic(DropboxConfigRule.TEST_APP_KEY, FakeDropboxServer.SCRATCH_ACCOUNT_ID, "rev-1", "{}")
         var purged: String? = null
         var disconnected = 0
+        var tasksAtClear = -1
         val steps = DefaultResetSteps(
             database = d.db, repository = d.repository, syncDataStore = d.syncDataStore, prefs = d.prefsStore,
             backupPrefs = d.backupPrefs, linked = { true },
             disconnectFn = { disconnected++; d.tokens.clear(); d.syncDataStore.clearForDisconnect() }, // no revoke call (no network)
             purge = { purged = it },
+            clearAnalyticsPrefs = { tasksAtClear = runBlocking { d.repository.getAllTasksSync().size } },
         )
         ResetEngine(steps).resetEverything()
 
+        assertEquals("the settings of the statistics are cleared, after the tables", 0, tasksAtClear)
         assertEquals("dev-reset", purged)
         assertEquals(1, disconnected)
         assertNull("tokens cleared", d.tokens.read())
