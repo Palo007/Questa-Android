@@ -257,17 +257,72 @@ class PostBootRolloverTest : RyaTestBase() {
         assertEquals(listOf("Credited 1 daily from yesterday"), toasts.settled())
     }
 
-    @Test fun j_confirmAfterMidnight_commitClock_optiResult() = runBlocking {
+    @Test fun j_confirmAfterMidnight_asksAgain_thenCounts() = runBlocking {
         val vm = newVm(); val toasts = collectToasts(vm)
         openSheet(vm, "d1")
         vm.toggleRyaTick("d1")
         now = at(26, 10) // no ON_START in between
         vm.confirmRya(vm.rya.value!!).join()
+        assertEquals(0, lateCredits()) // F54: the tick was for D-1, the question is about D now
+        assertTrue(vm.rya.value!!.ticked.isEmpty())
+        assertEquals(20260926, vm.rya.value!!.day)
+        vm.toggleRyaTick("d1")
+        vm.confirmRya(vm.rya.value!!).join()
         assertEquals(1, lateCredits())
-        assertEquals(at(25, 12), task("d1")!!.history.last().date) // yesterday relative to D+1 = D [DEFERRED_OPEN_QUESTION]
+        assertEquals(at(25, 12), task("d1")!!.history.last().date)
         assertEquals(1, cronRuns())
         assertEquals("20260926", char().lastCron)
         assertEquals(listOf("Credited 1 daily from yesterday"), toasts.settled())
+    }
+
+    @Test fun l_forcePullOfAnOlderDay_asks() = runBlocking {
+        seedChar(lastCron = "20260925"); seedDaily("d1")
+        val vm = newVm()
+        BootGate.bootStartDay(configured = false, barrierDone = true)
+        awaitRolled()
+        assertNull(vm.rya.value)
+        repo.insertCharacter(char().copy(lastCron = "20260924")) // the pulled state had not closed the day
+        BootGate.onFirstRoundSettled(SyncResult.Ok)
+        awaitRolled()
+        assertEquals(listOf("d1"), vm.rya.value!!.items.map { it.id })
+        vm.confirmRya(vm.rya.value!!).join()
+        assertEquals("20260925", char().lastCron)
+    }
+
+    @Test fun m_roundWhileOpen_dropsWhatIsAnswered_keepsTheTicks() = runBlocking {
+        val vm = newVm()
+        openSheet(vm, "d1", "d2")
+        vm.toggleRyaTick("d1")
+        repo.updateTask(task("d2")!!.copy(done = true, doneDay = 20260924)) // ticked on the other device
+        BootGate.onFirstRoundSettled(SyncResult.Ok); awaitRolled()
+        assertEquals(listOf("d1"), vm.rya.value!!.items.map { it.id })
+        assertEquals(setOf("d1"), vm.rya.value!!.ticked)
+    }
+
+    @Test fun n_dayClosedElsewhere_closesTheUntouchedQuestion_keepsATickedOne() = runBlocking {
+        val vm = newVm()
+        openSheet(vm, "d1")
+        vm.toggleRyaTick("d1")
+        repo.insertCharacter(char().copy(lastCron = "20260925"))
+        BootGate.onFirstRoundSettled(SyncResult.Ok); awaitRolled()
+        assertNotNull(vm.rya.value)
+        vm.toggleRyaTick("d1") // nothing ticked any more
+        BootGate.onFirstRoundSettled(SyncResult.Ok); awaitRolled()
+        assertNull(vm.rya.value)
+        assertEquals(0, cronRuns())
+    }
+
+    @Test fun o_firstTapAfterMidnight_startsTheDay_andDoesNotCount() = runBlocking {
+        seedChar(); seedDaily("d1", done = true)
+        val vm = newVm(); val toasts = collectToasts(vm)
+        BootGate.bootStartDay(configured = false, barrierDone = true)
+        awaitRolled(); awaitDayMutex()
+        now = at(26, 0, 5)
+        vm.completeTask("d1")
+        awaitRolled()
+        assertEquals(listOf(NEW_DAY_TOAST), toasts.settled())
+        assertEquals(listOf("d1"), vm.rya.value!!.items.map { it.id })
+        assertFalse(task("d1")!!.done)
     }
 
     @Test fun k_decisionEqualsStartDay_100Randomised() = runBlocking {
@@ -331,9 +386,25 @@ class RyaConfirmActionTest : RyaTestBase() {
         repo.insertCharacter(char().copy(lastCron = "20260925"))
         vm.confirmRya(vm.rya.value!!).join()
         assertEquals(1, task("d1")!!.streak)
-        assertTrue(task("d1")!!.done) // cron did not run, so it stays done
+        assertFalse(task("d1")!!.done) // F54: the day is closed, so the credit is for yesterday only
+        assertEquals(20260924, task("d1")!!.doneDay)
         assertTrue(char().xp > 0)
         assertEquals(0, cronRuns())
+    }
+
+    @Test fun r3b_answeredOnTheOtherDevice_nothingTwice() = runBlocking {
+        val vm = newVm(); val toasts = collectToasts(vm)
+        openSheet(vm, "d1")
+        vm.toggleRyaTick("d1")
+        // The round brings the credit and the closed day of the other device.
+        repo.updateTask(task("d1")!!.copy(done = false, doneDay = 20260924, doneAt = at(24, 12), streak = 11))
+        repo.insertCharacter(char().copy(lastCron = "20260925", xp = 12))
+        vm.confirmRya(vm.rya.value!!).join()
+        assertEquals(11, task("d1")!!.streak)
+        assertEquals(12, char().xp)
+        assertEquals(0, lateCredits())
+        assertTrue(toasts.settled().isEmpty())
+        assertNull(vm.rya.value)
     }
 
     @Test fun r4_tombstonedWhileOpen_skippedNoThrow() = runBlocking {

@@ -60,6 +60,25 @@ class HapticsAndSubtaskVmTest : RyaTestBase() {
         scope.cancel()
     }
 
+    /** Web scoreHabit: a log habit shows 'logged', not the XP or HP it does not give or take. */
+    @Test fun a_log_habit_says_logged_and_shows_no_reward() = runBlocking {
+        seedChar(lastCron = "20260925")
+        repo.insertTask(TaskEntity(id = "hl", type = "habit", title = "Log", difficulty = "log", updatedAt = 1L, createdAt = com.example.data.clock.PhysicalClock.nowMs()))
+        val vm = newVm()
+        val messages = CopyOnWriteArrayList<String>()
+        val bursts = CopyOnWriteArrayList<MainViewModel.RewardBurst>()
+        vm.floatingFeedbacks.onEach { messages += it.message }.launchIn(scope)
+        vm.rewardBursts.onEach { bursts += it }.launchIn(scope)
+        ready(vm)
+
+        vm.scoreHabitUp("hl"); waitFor { messages.size >= 1 }
+        vm.scoreHabitDown("hl"); waitFor { messages.size >= 2 }
+        delay(200)
+        assertEquals(listOf("logged", "logged"), messages.toList())
+        assertTrue("no reward animation", bursts.isEmpty())
+        scope.cancel()
+    }
+
     @Test fun toggleSubtask_stamps_hlc_logs_and_buzzes_only_when_done() = runBlocking {
         seedChar(lastCron = "20260925")
         repo.insertTask(TaskEntity(id = "d1", type = "daily", title = "D", updatedAt = 1L,

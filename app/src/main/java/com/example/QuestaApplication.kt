@@ -47,6 +47,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
@@ -220,6 +221,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         // Step 3 (W4, WP-8.10 B10 body): ryaOpener if bound, else the real startDay. The shared
         // repository instance, so MainViewModel's opener is visible here (r14, T-10c).
         BootGate.bindStartDay(repository.startDayBinding())
+        BootGate.bindDayCheck(repository.startDayBinding())
         // Step 4: before step 5, so onBarrierDone can never fire before pending is set.
         BootGate.bootStartDay(configured, StartupBarrier.done.value)
         // Step 5 (WP-8.21): markDone opens the barrier only on success; then B5. On failure the
@@ -340,9 +342,14 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         // Step 6: registered before step 7's own ON_START observer (dispatch order).
         try {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                private var minutes: Job? = null
                 override fun onStart(owner: LifecycleOwner) {
                     BootGate.onForeground(BootGate.clock())
+                    // F3: the app may stay open over midnight.
+                    minutes?.cancel()
+                    minutes = applicationScope.launch { while (true) { delay(60_000); BootGate.checkDay() } }
                 }
+                override fun onStop(owner: LifecycleOwner) { minutes?.cancel() }
             })
         } catch (e: Exception) {
             // Best effort (Robolectric), as the scheduler wiring below.

@@ -40,7 +40,13 @@ data class FloatingFeedback(val taskId: String, val message: String, val isPosit
 data class RyaItem(val id: String, val title: String)
 
 /** §5.0 B11: the frozen RYA sheet; process-scoped, never persisted (a reload loses the ticks). */
-data class RyaSheetState(val items: List<RyaItem>, val ticked: Set<String>, val armDay: DayStamp)
+data class RyaSheetState(
+    val items: List<RyaItem>,
+    val ticked: Set<String>,
+    val armDay: DayStamp,
+    /** The calendar day the question was asked: "yesterday" is the day before it. */
+    val day: DayStamp = armDay,
+)
 
 /** §5.0 B12 step 6 (T-4): Opti's toast, app.js:2768 ("daily" / "dailys"). */
 fun ryaToastText(credited: Int): String =
@@ -48,6 +54,9 @@ fun ryaToastText(credited: Int): String =
 
 /** §5.0 B13: Opti's gated-input toast (app.js:2464, :3078, :5828). */
 const val SYNCING_TOAST = "Syncing…"
+
+/** The web app's toast for the first tap after midnight. */
+const val NEW_DAY_TOAST = "New day, loading today's board"
 
 /** Review 35: the MainViewModel that holds BootGate's sheetOpen bind (identity guard). */
 internal object SheetBind { @Volatile var holder: Any? = null }
@@ -375,9 +384,15 @@ class MainViewModel(
     val buzzes: SharedFlow<Long> = _buzzes.asSharedFlow()
 
     /** B13: the first statement of every gated card action (Opti app.js:2464, :3078, :5828). */
-    private fun gated(): Boolean {
-        if (!BootGate.blocksInput()) return false
-        _toasts.tryEmit(SYNCING_TOAST)
+    private fun gated(taskId: String): Boolean {
+        if (BootGate.blocksInput()) {
+            _toasts.tryEmit(SYNCING_TOAST)
+            return true
+        }
+        // F3: the first tap after midnight on yesterday's board starts the new day and does not
+        // count for it. A to-do has no day.
+        if (allTasks.value.find { it.id == taskId }?.type == "todo" || !BootGate.tapStartsNewDay()) return false
+        _toasts.tryEmit(NEW_DAY_TOAST)
         return true
     }
 
@@ -391,16 +406,24 @@ class MainViewModel(
 
     /**
      * B11: the ONE opener body; the caller holds [BootGate.dayMutex]. A sheet for the current arm
-     * stays frozen; else `startDay` (the one read) decides, and a non-empty list opens the sheet.
-     * An older-arm sheet with an empty current list is left for caller 2(a) to close (r14, T-10f).
+     * stays, with its ticks, and follows what a round changed; else `startDay` (the one read)
+     * decides: a non-empty list opens the sheet, an empty one closes an old sheet.
      */
     private suspend fun openRyaLocked(nowMs: Long) {
         val armDay = BootGate.loadDayStamp.value
-        if (_rya.value?.armDay == armDay) return
-        val missed = repository.startDay(nowMs)
-        if (missed.isNotEmpty()) {
-            _rya.value = RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay)
+        val cur = _rya.value
+        if (cur != null && cur.armDay == armDay && cur.day == dayStampOf(nowMs)) {
+            val left = repository.stillAsked(cur.items.map { it.id }, cur.ticked.isNotEmpty(), nowMs)
+            val ids = left.map { it.id }
+            if (ids == cur.items.map { it.id }) return
+            if (left.isNotEmpty()) {
+                _rya.update { it?.copy(items = left.map { t -> RyaItem(t.id, t.title) }, ticked = it.ticked.intersect(ids.toSet())) }
+                return
+            }
         }
+        val missed = repository.startDay(nowMs)
+        _rya.value = if (missed.isEmpty()) null
+            else RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay, dayStampOf(nowMs))
     }
 
     /**
@@ -429,6 +452,7 @@ class MainViewModel(
      * B12: port of `commitYesterCheck` (app.js:2730-2769), under [BootGate.dayMutex] and
      * NonCancellable. A no-op unless [tapped] is the showing sheet (r14, T-8). One commit-time
      * clock; credits (each its own committed transaction) → runCron once → close → toast.
+     * F54: when midnight passed while the sheet was open, "yesterday" is another day now: ask again.
      */
     fun confirmRya(tapped: RyaSheetState): Job = viewModelScope.launch {
         BootGate.dayMutex.withLock {
@@ -436,6 +460,11 @@ class MainViewModel(
                 val s = _rya.value
                 if (s == null || s !== tapped) return@withContext
                 val nowMs = BootGate.clock()
+                if (dayStampOf(nowMs) != s.day) {
+                    _rya.value = null
+                    openRyaLocked(nowMs)
+                    return@withContext
+                }
                 var credited = 0
                 for (item in s.items) {
                     if (item.id !in s.ticked) continue
@@ -667,7 +696,7 @@ class MainViewModel(
         taskId: String,
         applyDueTodayGate: Boolean = false
     ) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val todayDow = if (applyDueTodayGate) {
@@ -694,7 +723,7 @@ class MainViewModel(
     }
 
     fun uncompleteTask(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             repository.uncompleteTask(taskId)
         }
@@ -719,23 +748,21 @@ class MainViewModel(
         // ONE transaction, with the read: a sync round between read and write would be undone. And ONE
         // Room emission: row-by-row writes redrew the list with each half-done order (duplicate
         // orderIndex), so the cards near a drop jumped before settling.
-        repository.inTransaction<Unit> {
+        repository.userEdit {
             val all = repository.getAllTasksSync() // canonical orderIndex ASC global sequence
             val targetSet = newOrderIdsForType.toSet()
             val positions = all.indices.filter { all[it].type == type && all[it].id in targetSet }
-            if (positions.size != newOrderIdsForType.size) return@inTransaction // id set must match this type's current members 1:1
+            if (positions.size != newOrderIdsForType.size) return@userEdit false // id set must match this type's current members 1:1
 
             val byId = all.associateBy { it.id }
-            val reordered = newOrderIdsForType.map { id -> byId[id] ?: return@inTransaction }
+            val reordered = newOrderIdsForType.map { id -> byId[id] ?: return@userEdit false }
 
             val rebuilt = all.toMutableList()
             positions.forEachIndexed { i, pos -> rebuilt[pos] = reordered[i] }
 
-            rebuilt.forEachIndexed { i, task ->
-                if (task.orderIndex != i.toLong()) {
-                    repository.updateTask(task.copy(orderIndex = i.toLong()))
-                }
-            }
+            val moved = rebuilt.withIndex().filter { (i, task) -> task.orderIndex != i.toLong() }
+            moved.forEach { (i, task) -> repository.updateTask(task.copy(orderIndex = i.toLong())) }
+            moved.isNotEmpty()
         }
     }
 
@@ -743,18 +770,16 @@ class MainViewModel(
     // per-type split), so this simply reassigns contiguous orderIndex = 0..n-1 to realize
     // [newOrderIds] as the new order. createdAt/updatedAt untouched; only changed rows persisted.
     private suspend fun reindexRewards(newOrderIds: List<String>) {
-        repository.inTransaction<Unit> { // read and write together, as in reindexTasksForType
+        repository.userEdit { // read and write together, as in reindexTasksForType
             val all = repository.getAllRewardsSync() // canonical orderIndex ASC sequence
-            if (all.size != newOrderIds.size) return@inTransaction
+            if (all.size != newOrderIds.size) return@userEdit false
 
             val byId = all.associateBy { it.id }
-            val reordered = newOrderIds.map { id -> byId[id] ?: return@inTransaction }
+            val reordered = newOrderIds.map { id -> byId[id] ?: return@userEdit false }
 
-            reordered.forEachIndexed { i, reward ->
-                if (reward.orderIndex != i.toLong()) {
-                    repository.insertReward(reward.copy(orderIndex = i.toLong()))
-                }
-            }
+            val moved = reordered.withIndex().filter { (i, reward) -> reward.orderIndex != i.toLong() }
+            moved.forEach { (i, reward) -> repository.insertReward(reward.copy(orderIndex = i.toLong())) }
+            moved.isNotEmpty()
         }
     }
 
@@ -791,28 +816,33 @@ class MainViewModel(
     }
 
     fun scoreHabitUp(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val r = RpgEngine.completionReward(task.difficulty, task.value)
-            repository.scoreHabitUp(taskId)
+            if (!repository.scoreHabitUp(taskId)) return@launch // nothing was saved: no message
             _buzzes.tryEmit(GestureSpec.BUZZ_POSITIVE_MS) // app.js:2486 (log), :2499 (up)
+            if (isLogHabit(task)) { _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "logged", true)); return@launch }
             _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "+${r.xp} XP", true))
             _rewardBursts.tryEmit(RewardBurst(r.xp, r.gold))
         }
     }
 
     fun scoreHabitDown(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val dmg = RpgEngine.missDamage(task.difficulty, task.value)
-            repository.scoreHabitDown(taskId)
+            if (!repository.scoreHabitDown(taskId)) return@launch
             // app.js:2486: a log habit's minus is a tally (buzz 50); :2506 a real minus buzzes 100.
-            _buzzes.tryEmit(if (task.difficulty == "log") GestureSpec.BUZZ_POSITIVE_MS else GestureSpec.BUZZ_NEGATIVE_MS)
-            _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "-$dmg HP", false))
+            val log = isLogHabit(task)
+            _buzzes.tryEmit(if (log) GestureSpec.BUZZ_POSITIVE_MS else GestureSpec.BUZZ_NEGATIVE_MS)
+            _floatingFeedbacks.tryEmit(if (log) FloatingFeedback(taskId, "logged", true) else FloatingFeedback(taskId, "-$dmg HP", false))
         }
     }
+
+    /** A "log only" habit gives and takes nothing (web: `floatFx('logged')`). */
+    private fun isLogHabit(task: TaskEntity) = task.difficulty.lowercase() == "log"
 
     /**
      * Opti `toggleSub` (app.js:3077-3091): B13 guard first; flips the subtask, stamps its
@@ -820,13 +850,13 @@ class MainViewModel(
      * 50 when it is now done. [subId] first, [idx] as Opti's fallback.
      */
     fun toggleSubtask(taskId: String, subId: String?, idx: Int) {
-        if (gated()) return
-        viewModelScope.launch { subtaskLock.withLock { repository.inTransaction<Unit> {
-            val t = repository.getTaskByIdSync(taskId) ?: return@inTransaction
+        if (gated(taskId)) return
+        viewModelScope.launch { subtaskLock.withLock { repository.userEdit {
+            val t = repository.getTaskByIdSync(taskId) ?: return@userEdit false
             val cl = t.checklist
             var at = if (subId != null) cl.indexOfFirst { it.id == subId } else -1
             if (at < 0 && idx in cl.indices) at = idx
-            if (at < 0) return@inTransaction
+            if (at < 0) return@userEdit false
             val c = cl[at]
             val cId = c.id.ifEmpty { UUID.randomUUID().toString() }
             val touched = repository.hlcClock.now()
@@ -846,6 +876,7 @@ class MainViewModel(
                     "done" to kotlinx.serialization.json.JsonPrimitive(flipped.done),
                 )))
             ))
+            true
         } } }
     }
 
@@ -857,11 +888,12 @@ class MainViewModel(
      * `updatedAt = now()` from the shared HLC (Opti stamps even when the order did not change).
      */
     fun reorderSubtasks(taskId: String, orderedIds: List<String>) {
-        viewModelScope.launch { subtaskLock.withLock { repository.inTransaction<Unit> {
-            val t = repository.getTaskByIdSync(taskId) ?: return@inTransaction
+        viewModelScope.launch { subtaskLock.withLock { repository.userEdit {
+            val t = repository.getTaskByIdSync(taskId) ?: return@userEdit false
             val byId = t.checklist.associateBy { it.id }
             val next = orderedIds.mapNotNull { byId[it] } + t.checklist.filter { it.id !in orderedIds }
             repository.updateTask(t.copy(checklist = next, updatedAt = repository.hlcClock.now()))
+            true
         } } }
     }
 
@@ -973,7 +1005,7 @@ class MainViewModel(
 
     fun deleteTag(tagId: String, tagName: String) {
         viewModelScope.launch {
-            repository.inTransaction {
+            repository.userEdit {
                 repository.deleteTagById(tagId)
                 repository.getAllTasksSync().forEach { task ->
                     if (task.tags.contains(tagName) || task.tags.contains(tagId)) {
@@ -981,6 +1013,7 @@ class MainViewModel(
                         repository.updateTask(task.copy(tags = updatedTags))
                     }
                 }
+                true
             }
         }
     }
@@ -1145,11 +1178,12 @@ class MainViewModel(
      *  deleted by a sync while the sheet was open is not brought back (Opti's -1 guard). */
     fun editReward(id: String, title: String, cost: Double, notes: String) {
         viewModelScope.launch {
-            repository.inTransaction {
-                val cur = repository.getAllRewardsSync().firstOrNull { it.id == id }
-                if (cur == null) _toasts.tryEmit("That reward no longer exists")
-                else repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+            val saved = repository.userEdit {
+                val cur = repository.getAllRewardsSync().firstOrNull { it.id == id } ?: return@userEdit false
+                repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+                true
             }
+            if (!saved) _toasts.tryEmit("That reward no longer exists")
         }
     }
 

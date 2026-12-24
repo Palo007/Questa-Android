@@ -340,6 +340,19 @@ class SyncDataStore(
         }
     }
 
+    /** Moves the unreadable list [raw] aside. False: it is not (or no longer) the stored one. */
+    suspend fun setPendingTapsAside(raw: String): Boolean {
+        var moved = false
+        dataStore.edit { prefs ->
+            moved = prefs[SyncKeys.PENDING_TAPS] == raw
+            if (moved) {
+                prefs[SyncKeys.PENDING_TAPS_UNREADABLE] = raw
+                prefs.remove(SyncKeys.PENDING_TAPS)
+            }
+        }
+        return moved
+    }
+
     val evtLastPullAt: Flow<Long> = dataStore.data.map { it[EVT_LAST_PULL_AT] ?: 0L }
     suspend fun saveEvtLastPullAt(ts: Long) {
         dataStore.edit { it[EVT_LAST_PULL_AT] = ts }

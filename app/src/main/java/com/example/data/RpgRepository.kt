@@ -119,7 +119,7 @@ class RpgRepository(
      * result in one, too: a row read before that and written after it would undo, on all devices, what
      * the round brought. True = [block] wrote something; the local save is marked once, after the commit.
      */
-    private suspend fun userEdit(block: suspend () -> Boolean): Boolean {
+    suspend fun userEdit(block: suspend () -> Boolean): Boolean {
         val wrote = inTransaction { syncApplying(block) }
         if (wrote) markLocalSaved()
         return wrote
@@ -144,7 +144,7 @@ class RpgRepository(
     // a moment that never truly reflects "local genuinely knew about this record's current state
     // as of now", which is exactly the guard's precondition for treating a local disagreement as
     // authoritative rather than a stale/reverted read.
-    private suspend fun markLocalSaved() {
+    internal suspend fun markLocalSaved() {
         // WP-8.6: skipped while a merge is applied (Opti SYNC_APPLYING); stamped from the HLC,
         // as Opti's `S.__savedAt = now()` (app.js:353). See WP-8.6_NOTES.md, "localSavedAt".
         if (currentCoroutineContext()[SyncApplyingKey] != null) return
@@ -471,7 +471,8 @@ class RpgRepository(
                 taskId = task.id,
                 taskTitle = task.title,
                 streak = updatedTask.streak,
-                value = updatedTask.value
+                value = updatedTask.value,
+                payloadJson = RpgEngine.completePayload(updatedTask)
             ))
             return@userEdit true
         }
@@ -497,7 +498,8 @@ class RpgRepository(
             taskId = task.id,
             taskTitle = task.title,
             streak = updatedTask.streak,
-            value = updatedTask.value
+            value = updatedTask.value,
+            payloadJson = RpgEngine.clawbackPayload(task.gr)
         ))
         true
     }
@@ -532,7 +534,7 @@ class RpgRepository(
         inTransaction {
             taskDao.getAllTasksSync().forEach { task ->
                 val rows = byTask[task.id] ?: return@forEach
-                val repaired = HistoryBackfill.repair(task, rows)
+                val repaired = HistoryBackfill.repair(task, rows, zone)
                 if (repaired == task.history) return@forEach
                 val doneAt = task.doneAt
                 val cronResetToday = task.type == "daily" && !task.done && doneAt != null && doneAt != 0L &&
@@ -568,7 +570,7 @@ class RpgRepository(
         return inTransaction {
             val task = taskDao.getTaskByIdSync(taskId) ?: return@inTransaction null
             val atMs = physicalNow()
-            val updated = RpgEngine.addReps(task, n, hlcClock.now(), atMs)
+            val updated = RpgEngine.addReps(task, n, hlcClock.now(), atMs, zone())
             updateTask(updated)
             insertLog(EventLogEntity(
                 timestamp = atMs,
@@ -614,7 +616,7 @@ class RpgRepository(
             inTransaction {
                 taskDao.getAllTasksSync().forEach { task ->
                     val mine = byTask[task.id] ?: return@forEach
-                    val repaired = RepsReplay.replay(task, mine)
+                    val repaired = RepsReplay.replay(task, mine, zone())
                     replayed += mine.size
                     if (repaired != task.history) {
                         tasks++
@@ -635,7 +637,7 @@ class RpgRepository(
         val char = getCharacterSync()
         
         val atMs = physicalNow()
-        val (updatedChar, updatedTask) = RpgEngine.scoreHabitUp(char, task, hlcClock.now(), atMs)
+        val (updatedChar, updatedTask) = RpgEngine.scoreHabitUp(char, task, hlcClock.now(), atMs, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
 
@@ -658,7 +660,7 @@ class RpgRepository(
         val char = getCharacterSync()
         
         val atMs = physicalNow()
-        val (updatedChar, updatedTask) = RpgEngine.scoreHabitDown(char, task, hlcClock.now(), atMs)
+        val (updatedChar, updatedTask) = RpgEngine.scoreHabitDown(char, task, hlcClock.now(), atMs, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
 
@@ -716,10 +718,10 @@ class RpgRepository(
      * CR-KT-016 / CR-KT-017: the task editor's Save, Opti saveTask (b7a94cd app.js:6855-6982).
      * In ONE Room transaction: reads the LIVE row and writes back only what the user changed
      * ([TaskWriteBack]: [edited] vs [base]; untouched fields, sync-arrived subtasks and the
-     * attachments stay live); for a habit whose counter the user changed in the editor, runs the
-     * counter loops on that row with the user's own deltas ([editedCUp]/[editedCDown] minus
-     * [base]'s, Opti upDelta/downDelta). Then ONE `edit` event `{kind:'edit', taskType, taskId,
-     * taskTitle, changes, counter?}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
+     * attachments stay live); for a habit whose counter the user changed in the editor, adds
+     * the user's own deltas ([editedCUp]/[editedCDown] minus [base]'s, Opti upDelta/downDelta) to
+     * the live counter. That only corrects the number: no XP, gold or HP. Then ONE `edit` event `{kind:'edit', taskType, taskId,
+     * taskTitle, changes}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
      * row: RE-PWA-017), none when nothing changed. [base] = the task when the editor opened (Opti
      * `_base`); null = the stored row. A row deleted while the editor was open is not written and
      * gets no event (Opti `idx<0`: "That task no longer exists").
@@ -732,33 +734,24 @@ class RpgRepository(
         editedCDown: Int? = null,
     ) {
         val orig = base ?: taskDao.getTaskByIdSync(edited.id) ?: return
-        // The sheet copy carries the editor's counters (Opti EDIT.cUp/cDown); subtasks the user
-        // changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
-        val sheet = TaskWriteBack.stampTouched(
-            orig,
-            edited.copy(cUp = editedCUp ?: edited.cUp, cDown = editedCDown ?: edited.cDown),
-        ) { hlcClock.now() }
-        val upDelta = editedCUp?.let { it - orig.cUp } ?: 0
-        val downDelta = editedCDown?.let { it - orig.cDown } ?: 0
-        var counter: RpgEngine.CounterAdjustResult? = null
+        // Subtasks the user changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
+        val sheet = TaskWriteBack.stampTouched(orig, edited) { hlcClock.now() }
+        val habit = orig.type == "habit"
+        val upDelta = if (habit) editedCUp?.let { it - orig.cUp } ?: 0 else 0
+        val downDelta = if (habit) editedCDown?.let { it - orig.cDown } ?: 0 else 0
         val saved = inTransaction {
             val live = taskDao.getTaskByIdSync(edited.id) ?: return@inTransaction null
-            var t = TaskWriteBack.apply(orig, sheet, live)
-            if (t.type == "habit" && (upDelta != 0 || downDelta != 0)) {
-                val (c, adjusted, r) = RpgEngine.adjustHabitCounters(
-                    getCharacterSync(), t, t.cUp, t.cDown,
-                    hlcClock.now(), upDelta = upDelta, downDelta = downDelta,
-                )
-                characterDao.insertCharacter(c)
-                t = adjusted
-                counter = r
-            }
+            // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
+            val t = TaskWriteBack.apply(orig, sheet, live).copy(
+                cUp = maxOf(0, live.cUp + upDelta),
+                cDown = maxOf(0, live.cDown + downDelta),
+            )
             taskDao.updateTask(t)
             t
         } ?: return
         markLocalSaved()
-        val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = counter != null)
-        val payload = com.example.data.activity.TaskEditEvent.payload(changes, counter) ?: return
+        val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = upDelta != 0 || downDelta != 0)
+        val payload = com.example.data.activity.TaskEditEvent.payload(changes) ?: return
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
             kind = "edit",
@@ -879,7 +872,7 @@ class RpgRepository(
         val char = getCharacterSync()
         // Opti meta.atMs = the real tap ts (app.js:2468): the history point is dated [ts].
         val hlcNow = hlcClock.now()
-        val (updatedChar, updatedTask) = if (dir > 0) RpgEngine.scoreHabitUp(char, task, hlcNow, ts) else RpgEngine.scoreHabitDown(char, task, hlcNow, ts)
+        val (updatedChar, updatedTask) = if (dir > 0) RpgEngine.scoreHabitUp(char, task, hlcNow, ts, zone()) else RpgEngine.scoreHabitDown(char, task, hlcNow, ts, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
         val isLog = task.difficulty.lowercase() == "log"
@@ -933,14 +926,14 @@ class RpgRepository(
     /**
      * §5.0 B12 / app.js:2667-2691: credit one ticked daily for yesterday, judged at [nowMs] (the
      * commit-time clock). ONE transaction that re-reads the row (r14, T-9): false when it is now
-     * missing or tombstoned, done, or a daily not due yesterday. True = credited and committed.
+     * missing or tombstoned, done, already credited (F54), or a daily not due yesterday. True = credited and committed.
      */
     suspend fun creditYesterday(taskId: String, nowMs: Long): Boolean {
         testHookBeforeCredit?.invoke(taskId)
         val ok = inTransaction {
             val live = taskOnce(taskId) ?: return@inTransaction false
             val char = characterDao.getCharacterSync() ?: CharacterEntity(updatedAt = hlcClock.now())
-            val out = RpgEngine.creditYesterday(char, live, pauseState().paused, nowMs, hlcClock.now(), zone())
+            val out = RpgEngine.creditYesterday(char, live, pauseState().paused, nowMs, hlcClock.now(), zone(), lastCronOf(char))
                 ?: return@inTransaction false
             characterDao.insertCharacter(out.character)
             taskDao.insertTask(out.task)
@@ -964,7 +957,7 @@ class RpgRepository(
             val char = inputs.character ?: CharacterEntity(updatedAt = hlcClock.now())
             val lastCron = lastCronOf(inputs.character)
             val today = LocalDay.dayStamp(nowMs, z)
-            if (today <= lastCron) return@inTransaction false
+            if (today <= LocalDay.cronDay(lastCron, nowMs, z)) return@inTransaction false
             val pause = PauseState.of(inputs.prefs)
             val out = RpgEngine.runCron(RpgEngine.CronInput(char, inputs.tasks, lastCron, nowMs, z, hlcClock.now()), today, pause)
             if (!out.ran) return@inTransaction false
@@ -1000,6 +993,22 @@ class RpgRepository(
         val missed = RpgEngine.missedYesterdayDailies(inputs.tasks, PauseState.of(inputs.prefs), lastCronOf(inputs.character), nowMs, zone())
         if (missed.isEmpty()) runCron(nowMs)
         return missed
+    }
+
+    /**
+     * Web `refreshYesterCheck`: what the open question about yesterday still has to ask. The day may
+     * have been closed on another device meanwhile: then only a question with ticks stays ([keep]),
+     * without the dailies that count for yesterday by now. Empty = close it.
+     */
+    internal suspend fun stillAsked(asked: List<String>, keep: Boolean, nowMs: Long): List<TaskEntity> {
+        val inputs = cronInputsOnce()
+        val lastCron = lastCronOf(inputs.character)
+        if (LocalDay.dayStamp(nowMs, zone()) > LocalDay.cronDay(lastCron, nowMs, zone())) {
+            return RpgEngine.missedYesterdayDailies(inputs.tasks, PauseState.of(inputs.prefs), lastCron, nowMs, zone())
+        }
+        if (!keep) return emptyList()
+        val byId = inputs.tasks.associateBy { it.id }
+        return asked.mapNotNull { byId[it] }.filter { !RpgEngine.doneForYesterday(it, nowMs, zone()) }
     }
 
     /**

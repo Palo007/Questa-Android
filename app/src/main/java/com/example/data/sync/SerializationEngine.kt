@@ -419,7 +419,7 @@ object SerializationEngine {
 
     private fun sameGranted(a: GrantedReward?, b: GrantedReward?): Boolean =
         if (a == null || b == null) a == null && b == null
-        else a.xp == b.xp && a.gold == b.gold && a.mp == b.mp && a.delta == b.delta
+        else a.xp == b.xp && a.gold == b.gold && a.mp == b.mp && a.delta == b.delta && a.st == b.st
 
     /**
      * Parses a stored `extraJson` column's compact-JSON text back into a [JsonObject], or `null`
@@ -596,6 +596,7 @@ object SerializationEngine {
             put("gold", CanonicalJson.jsonNumber(gr.gold))
             put("mp", JsonPrimitive(gr.mp))
             put("delta", CanonicalJson.jsonNumber(gr.delta))
+            gr.st?.let { put("st", JsonPrimitive(it)) }
         }
         return overlayJson(parseExtraJson(gr.extraJson), fresh)
     }
@@ -607,6 +608,7 @@ object SerializationEngine {
             gold = (obj["gold"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
             mp = (obj["mp"] as? JsonPrimitive)?.intOrNull ?: 0,
             delta = (obj["delta"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
+            st = (obj["st"] as? JsonPrimitive)?.intOrNull,
             extraJson = encodeExtraJson(obj)
         )
     }

@@ -3,6 +3,7 @@ package com.example.data
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
+import java.time.ZoneId
 
 /**
  * CR-KT-023: replay the `habitReps` event rows the pre-CR-KT-023 `addHabitReps` wrote WITHOUT a
@@ -18,7 +19,7 @@ import com.example.data.local.entities.TaskHistoryPoint
  *     wrote the point -- replaying them would double count. Order `timestamp ASC, id ASC`.
  *  2. Each row is the `addReps` patch `{value: row.value, reps: n, repCounted: true,
  *     scored: false}` with `n` signed (`direction < 0` -> `-|reps|`), dated `row.timestamp`.
- *  3. A UTC day that already has a point (the LAST one of that day): `logHistory`'s merge --
+ *  3. A local day that already has a point (the LAST one of that day): `logHistory`'s merge --
  *     `reps` adds, `repCounted` ORs to true, `scored` ORs (`last.scored || false`). `date`/`value`
  *     move to the row only when the row is not older than the point (`logHistory` sets them from
  *     the latest event of the day; a later tap that merged into the point keeps its own).
@@ -64,13 +65,13 @@ object RepsReplay {
     }
 
     /** The repaired `history` for [task] given its replayable rows in DAO order. */
-    fun replay(task: TaskEntity, rows: List<EventLogEntity>): List<TaskHistoryPoint> {
+    fun replay(task: TaskEntity, rows: List<EventLogEntity>, zone: ZoneId): List<TaskHistoryPoint> {
         val history = task.history.toMutableList()
         for (e in rows) {
             val n = signedReps(e)
             val ts = e.timestamp
-            val day = utcDay(ts)
-            val idx = history.indexOfLast { utcDay(it.date) == day }
+            val day = LocalDay.dayStamp(ts, zone)
+            val idx = history.indexOfLast { LocalDay.dayStamp(it.date, zone) == day }
             if (idx >= 0) {
                 val p = history[idx]
                 val later = ts >= p.date
@@ -90,12 +91,4 @@ object RepsReplay {
         }
         return history
     }
-
-    /**
-     * JS `Math.floor(ms / 86400000)`, Opti `logHistory`'s day key.
-     * [DEFERRED_OPEN_QUESTION] the merge key is the UTC day (parity-equal with the PWA
-     * `logHistory`), while Analytics buckets and the snapshot merge use the LOCAL day: outside UTC a
-     * row near midnight can merge into a point of the neighbouring local day. Kept as the PWA does.
-     */
-    private fun utcDay(ms: Long): Long = Math.floorDiv(ms, 86_400_000L)
 }

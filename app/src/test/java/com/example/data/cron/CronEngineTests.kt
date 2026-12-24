@@ -1,11 +1,14 @@
 package com.example.data.cron
 
+import com.example.data.HistoryBackfill
 import com.example.data.LocalDay
 import com.example.data.PauseState
+import com.example.data.RepsReplay
 import com.example.data.RpgEngine
 import com.example.data.Week
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.ChecklistItem
+import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.SerializationEngine
@@ -156,6 +159,48 @@ class CronDayRewindTest {
 }
 
 /** PX-65 (G-PAUSE, G7, G10): app.js:2923-2944, :2644-2647, :2309, :2365, :2680. */
+class OldTickWrongClockTest {
+    private val now = at(2026, 9, 25, 9) // web: old-tick-wrong-clock.test.js
+    private val char = CharacterEntity(hp = 50.0, updatedAt = HLC)
+    private fun daily(id: String, doneDay: Int?, doneAt: Long? = null) =
+        TaskEntity(id = id, type = "daily", title = id, streak = 10, done = true, doneDay = doneDay, doneAt = doneAt, createdAt = HLC, updatedAt = HLC)
+
+    /** F37: only a tick of yesterday or today (or one without a day) is a tick for yesterday. */
+    @Test fun aTickFromDaysAgo_isAMissForYesterday_once() {
+        val tasks = listOf(
+            daily("old", 20260920), daily("yesterday", 20260924), daily("today", 20260925), daily("noDay", null),
+            daily("oldVersion", null, at(2026, 9, 20, 8)), daily("open", null).copy(done = false),
+        )
+        assertEquals(
+            listOf("old", "oldVersion", "open"),
+            RpgEngine.missedYesterdayDailies(tasks, PauseState.NONE, 20260920, now, BRATISLAVA).map { it.id }
+        )
+        val out = RpgEngine.runCron(cronIn(char, tasks, 20260920, now), 20260925, PauseState.NONE)
+        assertEquals(listOf(0, 10, 10, 10, 0, 0), out.tasks.map { it.streak })
+        assertEquals(20260924, out.tasks[0].missedOn)
+        assertEquals(3, out.missLogs.size)
+        assertTrue(out.tasks.none { it.done })
+        assertEquals(11, RpgEngine.creditYesterday(char, tasks[0], false, now, HLC, BRATISLAVA)!!.task.streak)
+        for (i in 1..3) assertNull(RpgEngine.creditYesterday(char, tasks[i], false, now, HLC, BRATISLAVA))
+    }
+
+    /** F43: a lastCron from a clock that was a year ahead does not stop the new day. */
+    @Test fun lastCronFarAhead_startsTheDay_andIsPutRight() {
+        val open = daily("d", null).copy(done = false)
+        val habit = TaskEntity(id = "h", type = "habit", title = "h", cUp = 4, resetFreq = "daily", createdAt = HLC, updatedAt = HLC)
+        assertEquals(1, RpgEngine.missedYesterdayDailies(listOf(open), PauseState.NONE, 20270925, now, BRATISLAVA).size)
+        for (pause in listOf(PauseState.NONE, PauseState(true, emptyList()))) {
+            val out = RpgEngine.runCron(cronIn(char, listOf(open, habit), 20270925, now), 20260925, pause)
+            assertTrue(out.ran)
+            assertEquals("20260925", out.character.lastCron)
+            assertEquals(0, out.tasks[1].cUp)
+        }
+        assertFalse(RpgEngine.runCron(cronIn(char, listOf(open), 20260926, now), 20260925, PauseState.NONE).ran) // flight west
+        assertEquals(20260926, LocalDay.cronDay(20260926, now, BRATISLAVA))
+        assertEquals(20260924, LocalDay.cronDay(20260927, now, BRATISLAVA))
+    }
+}
+
 class PauseFeatureTest {
     private val char = CharacterEntity(hp = 50.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
     private val missed = TaskEntity(id = "d1", type = "daily", title = "Read", streak = 4, checklist = listOf(ChecklistItem("c", "x", true)), createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
@@ -259,6 +304,25 @@ class CreditYesterdayTest {
         assertEquals(now, c.log.timestamp)
     }
 
+    /** F54: the question answered here after the other device answered it (web: yester-answered-twice.test.js). */
+    @Test fun answeredOnTwoDevices_countsOnce() {
+        val now = at(2026, 9, 25, 9)
+        val d = TaskEntity(id = "d", type = "daily", title = "Read", streak = 11, doneDay = 20260924, doneAt = at(2026, 9, 24, 12), createdAt = 1L, updatedAt = 1L)
+        assertNull(RpgEngine.creditYesterday(char, d, false, now, HLC, BRATISLAVA, 20260925))
+        // A tick of today, made after the other device closed the day, stays as it is.
+        assertNull(RpgEngine.creditYesterday(char, d.copy(done = true, doneDay = 20260925, doneAt = now), false, now, HLC, BRATISLAVA, 20260925))
+        // The other device closed the day with a miss: credited once, open for today, the miss is gone.
+        val miss = TaskHistoryPoint(date = at(2026, 9, 24, 12), value = -1.0, completed = false, isDue = true)
+        val missed = d.copy(streak = 0, doneDay = null, doneAt = null, missedOn = 20260924, history = listOf(miss), checklist = listOf(ChecklistItem("c1", "page", true)))
+        val c = RpgEngine.creditYesterday(char, missed, false, now, HLC, BRATISLAVA, 20260925)!!.task
+        assertEquals(1, c.streak)
+        assertEquals(false, c.done)
+        assertEquals(false, c.checklist.single().done)
+        assertEquals(20260924, c.doneDay)
+        assertEquals(true, c.history.single().completed)
+        assertNull(RpgEngine.creditYesterday(char, c, false, now, HLC, BRATISLAVA, 20260925))
+    }
+
     @Test fun skips_done_and_notDueYesterday() {
         val now = at(2026, 9, 25, 9) // Fri -> yesterday Thu (index 4)
         assertNull(RpgEngine.creditYesterday(char, TaskEntity(id = "a", type = "daily", title = "a", done = true, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()), false, now, HLC, BRATISLAVA))
@@ -288,15 +352,15 @@ class CreditYesterdayTest {
 class LogHabitRepsTest {
     private val char = CharacterEntity(xp = 5, hp = 40.0, gold = 1.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-    @Test fun logHabit_pureTally_withRepsHistory_mergedPerUtcDay() {
+    @Test fun logHabit_pureTally_withRepsHistory_mergedPerLocalDay() {
         val h = TaskEntity(id = "h", type = "habit", title = "10 pushups", difficulty = "log", value = 2.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val t1 = at(2026, 9, 25, 9)
-        val (c1, a) = RpgEngine.scoreHabitUp(char, h, HLC, t1)
+        val (c1, a) = RpgEngine.scoreHabitUp(char, h, HLC, t1, BRATISLAVA)
         assertEquals(char, c1)
         assertEquals(1, a.cUp)
         assertEquals(2.0, a.value, 0.0)
         assertEquals(TaskHistoryPoint(date = t1, value = 2.0, reps = 10, repCounted = true, scored = false), a.history.single())
-        val (_, b) = RpgEngine.scoreHabitDown(char, a, HLC, t1 + 60_000)
+        val (_, b) = RpgEngine.scoreHabitDown(char, a, HLC, t1 + 60_000, BRATISLAVA)
         assertEquals(1, b.cDown)
         assertEquals(20, b.history.single().reps)
         assertEquals(t1 + 60_000, b.history.single().date)
@@ -304,10 +368,10 @@ class LogHabitRepsTest {
 
     @Test fun scoredTaps_recordScoredUpDown() {
         val h = TaskEntity(id = "h", type = "habit", title = "Water", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val (_, up) = RpgEngine.scoreHabitUp(char, h, HLC, at(2026, 9, 25, 9))
+        val (_, up) = RpgEngine.scoreHabitUp(char, h, HLC, at(2026, 9, 25, 9), BRATISLAVA)
         val p = up.history.single()
         assertEquals(1, p.scoredUp); assertEquals(1, p.reps); assertEquals(true, p.scored); assertEquals(up.value, p.value!!, 0.0)
-        val (_, down) = RpgEngine.scoreHabitDown(char, up, HLC, at(2026, 9, 26, 9))
+        val (_, down) = RpgEngine.scoreHabitDown(char, up, HLC, at(2026, 9, 26, 9), BRATISLAVA)
         assertEquals(2, down.history.size)
         assertEquals(1, down.history[1].scoredDown)
         assertNull(down.history[1].reps)
@@ -327,8 +391,37 @@ class LogHabitRepsTest {
     @Test fun backdatedPoint_isSortedIn() {
         val h = TaskEntity(id = "h", type = "habit", title = "x", difficulty = "log",
             history = listOf(TaskHistoryPoint(date = at(2026, 9, 25, 9))), createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val out = RpgEngine.logHistory(h.history, RpgEngine.HistoryPatch(value = 1.0), at(2026, 9, 23, 9))
+        val out = RpgEngine.logHistory(h.history, RpgEngine.HistoryPatch(value = 1.0), at(2026, 9, 23, 9), BRATISLAVA)
         assertEquals(listOf(at(2026, 9, 23, 9), at(2026, 9, 25, 9)), out.map { it.date })
+    }
+}
+
+/** F17: a history point belongs to the local day; the web app has the same cases (history-local-day.test.js). */
+class HistoryLocalDayTest {
+    private fun points(zone: ZoneId, vararg p: Pair<RpgEngine.HistoryPatch, Long>) =
+        p.fold(emptyList<TaskHistoryPoint>()) { h, (patch, ms) -> RpgEngine.logHistory(h, patch, ms, zone) }
+    private val done = RpgEngine.HistoryPatch(completed = true)
+
+    @Test fun halfPastMidnight_isItsOwnDay() {
+        val missed = RpgEngine.HistoryPatch(completed = false)
+        val h = points(BRATISLAVA, missed to at(2026, 10, 6, 12), done to at(2026, 10, 7, 0, 30))
+        assertEquals(listOf(false, true), h.map { it.completed })
+        val tap = RpgEngine.HistoryPatch(scoredUp = 1)
+        val taps = points(BRATISLAVA, tap to at(2026, 10, 7, 0, 30), tap to at(2026, 10, 7, 9))
+        assertEquals(2, taps.single().scoredUp)
+    }
+
+    @Test fun newYork_eveningAndMorningInTurn_keepFourteenDays() {
+        val days = (1..14).map { done to at(2026, 10, it, if (it % 2 == 1) 20 else 8, zone = NEW_YORK) }
+        assertEquals(14, points(NEW_YORK, *days.toTypedArray()).size)
+    }
+
+    @Test fun theRepairsUseTheSameDay() {
+        val task = TaskEntity(id = "h", type = "habit", title = "x", createdAt = 1L, updatedAt = 1L)
+        fun rows(kind: String) = listOf(at(2026, 10, 1, 20, zone = NEW_YORK), at(2026, 10, 2, 8, zone = NEW_YORK))
+            .mapIndexed { i, ms -> EventLogEntity(id = i + 1L, timestamp = ms, kind = kind, taskId = "h", reps = 5, direction = 1) }
+        assertEquals(2, RepsReplay.replay(task, rows("habitReps"), NEW_YORK).size)
+        assertEquals(2, HistoryBackfill.repair(task, rows("complete"), NEW_YORK).size)
     }
 }
 

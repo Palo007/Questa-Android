@@ -92,7 +92,7 @@ class CrKt023RepsHistoryTest {
         for (c in cases) {
             val name = str(c, "name")!!
             val task = SerializationEngine.parseTaskEntity(obj(c, "task_before"))
-            val out = RpgEngine.addReps(task, int(c, "n")!!, now = 4_242L, atMs = long(c, "at"))
+            val out = RpgEngine.addReps(task, int(c, "n")!!, now = 4_242L, atMs = long(c, "at"), zone = zone)
             val exp = obj(c, "expected")
             assertHistory(name, exp.getValue("history").jsonArray, JsonArray(out.history.map { SerializationEngine.buildTaskHistoryPointJson(it) }))
             assertEquals("$name cUp", int(exp, "cUp"), out.cUp)
@@ -115,7 +115,7 @@ class CrKt023RepsHistoryTest {
             // The runner: done flag set -> nothing; else the DAO order + the local-origin filter.
             val rows = if (bool(c, "replay_done") == true) emptyList()
             else events.sortedWith(compareBy({ it.timestamp }, { it.id })).filter { RepsReplay.isLocal(it, myDev, boundary) }
-            val repaired = RepsReplay.replay(task, rows)
+            val repaired = RepsReplay.replay(task, rows, zone)
             assertHistory(name, c.getValue("expected_history").jsonArray, JsonArray(repaired.map { SerializationEngine.buildTaskHistoryPointJson(it) }))
             // Add-only on the task: the replay returns a history, the counters stay as the sheet left them.
             assertTrue("$name: no point removed", repaired.size >= task.history.size)

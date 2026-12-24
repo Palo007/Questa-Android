@@ -192,6 +192,7 @@ fun DashboardScreen(
 
     // §5.0 B13: the "syncing…" banner and layer 2 read BootGate.pending (app.js:2789, :5107).
     val inputGated by BootGate.pending.collectAsStateWithLifecycle()
+    val waitsForRound by BootGate.waitsForRound.collectAsStateWithLifecycle()
     // §5.0 B8: the swipe is off while a sheet is open (app.js:8480); RYA counts for the swipe only.
     val modalOpen by viewModel.modalOpen.collectAsStateWithLifecycle()
     val ryaShowing by viewModel.rya.collectAsStateWithLifecycle()
@@ -363,7 +364,7 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         // §5.0 B13: Opti prepends `<div class="syncGate">syncing…</div>` to #view.
-                        SyncGateBanner(inputGated)
+                        SyncGateBanner(inputGated, waitsForRound, onStartNow = BootGate::runDayRollover)
                         // WP-8.22-D item 1: a failed start-up is said here, not only in Settings.
                         com.example.ui.gestures.StartupFailedBanner(settingsUi.startupFailed)
                         // CR-KT-014: the prune warning when the notification could not be posted (all tabs).

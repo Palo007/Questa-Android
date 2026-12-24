@@ -27,6 +27,15 @@ object LocalDay {
         return d.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
     }
 
+    /**
+     * F43, web `cronDay(nowMs)`: a clock that was wrong once leaves a [lastCron] far in the future,
+     * and no new day would start until then. More than one day ahead counts as yesterday; one day
+     * ahead is a flight west.
+     */
+    fun cronDay(lastCron: DayStamp, nowMs: Long, zone: ZoneId): DayStamp =
+        if (lastCron > dayStamp(localDayDateAtOffset(nowMs, 1, zone), zone)) dayStamp(localDayDateAtOffset(nowMs, -1, zone), zone)
+        else lastCron
+
     /** JS `Date.getDay()`: 0 = Sunday .. 6 = Saturday. */
     fun getDay(ms: Long, zone: ZoneId): Int = Instant.ofEpochMilli(ms).atZone(zone).dayOfWeek.value % 7
 

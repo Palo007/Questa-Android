@@ -37,7 +37,9 @@ data class GrantedReward(
     // export the same way task/reward/tag/etc. extras do. Null for a reward computed fresh in the
     // Kotlin app (no PWA original to preserve). See SerializationEngine.buildGrantedRewardJson /
     // parseGrantedReward.
-    val extraJson: String? = null
+    val extraJson: String? = null,
+    /** F32, task-level `_gr` only: 1 = this tick raised the streak, 0 = it did not (paused); null = unknown. */
+    val st: Int? = null,
 )
 
 @Serializable

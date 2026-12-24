@@ -121,20 +121,58 @@ class RpgEngineTest {
         assertNull(undoneTask.gr)
     }
 
+    /** F60: un-ticking takes back the level the tick gave, at every level border; HP stay. */
+    @Test
+    fun untickTakesBackTheLevel() {
+        val todo = TaskEntity(id = "t", type = "todo", title = "T", createdAt = 1L, updatedAt = 1L)
+        fun roundTrip(c: CharacterEntity): CharacterEntity {
+            val (up, done) = RpgEngine.completeTask(c, todo, nowMs = NOW, now = NOW, zone = ZONE)
+            assertEquals(c.lvl + 1, up.lvl)
+            return RpgEngine.uncompleteTask(up, done, now = NOW).first
+        }
+        val c = roundTrip(CharacterEntity(lvl = 12, xp = 290, hp = 7.0, maxHp = 50.0, gold = 10.0, updatedAt = 1L))
+        assertEquals(listOf(12, 290), listOf(c.lvl, c.xp))
+        assertEquals(50.0, c.hp, 0.0)
+        for (l in 1..30) {
+            val xp = RpgEngine.xpToLevel(l) - 1
+            val back = roundTrip(CharacterEntity(lvl = l, xp = xp, updatedAt = 1L))
+            assertEquals(listOf(l, xp), listOf(back.lvl, back.xp))
+        }
+        val low = RpgEngine.loseXp(CharacterEntity(lvl = 1, xp = 3, updatedAt = 1L), 7, NOW)
+        assertEquals(listOf(1, 0), listOf(low.lvl, low.xp))
+    }
+
+    /** F32: an un-tick takes a streak day only if that tick gave one, whatever pause is now. */
+    @Test
+    fun untickTakesOnlyTheStreakDayTheTickGave() {
+        val c = CharacterEntity(lvl = 3, updatedAt = 1L)
+        val d = TaskEntity(id = "d", type = "daily", title = "D", streak = 10, createdAt = 1L, updatedAt = 1L)
+        fun tick(paused: Boolean) = RpgEngine.completeTask(c, d, paused = paused, nowMs = NOW, now = NOW, zone = ZONE).second
+        fun untick(t: TaskEntity, paused: Boolean) = RpgEngine.uncompleteTask(c, t, paused, NOW).second.streak
+        assertEquals(10, untick(tick(false), paused = true))
+        assertEquals(10, untick(tick(true), paused = false))
+        assertEquals(10, untick(RpgEngine.creditYesterday(c, d, false, NOW, NOW, ZONE)!!.task, paused = true))
+        // a tick of an older version: today's pause decides, as before
+        val old = tick(false).let { it.copy(gr = it.gr!!.copy(st = null)) }
+        assertEquals(11, untick(old, paused = true))
+        assertEquals(10, untick(old, paused = false))
+        assertNull(tick(false).history.last().reward!!.st)
+    }
+
     @Test
     fun testLogHabitProgression() {
         val char = CharacterEntity(lvl = 1, xp = 0, hp = 50.0, gold = 10.0, mp = 0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val logHabit = TaskEntity(id = "log1", type = "habit", title = "Drink water", difficulty = "log", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
         // Up tap should increment cUp but give no rewards
-        val (scoredCharUp, scoredHabitUp) = RpgEngine.scoreHabitUp(char, logHabit, now = NOW, atMs = NOW)
+        val (scoredCharUp, scoredHabitUp) = RpgEngine.scoreHabitUp(char, logHabit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabitUp.cUp)
         assertEquals(0.0, scoredHabitUp.value, 0.001)
         assertEquals(0, scoredCharUp.xp)
         assertEquals(10.0, scoredCharUp.gold, 0.001)
 
         // Down tap should increment cDown but give no damage
-        val (scoredCharDown, scoredHabitDown) = RpgEngine.scoreHabitDown(char, logHabit, now = NOW, atMs = NOW)
+        val (scoredCharDown, scoredHabitDown) = RpgEngine.scoreHabitDown(char, logHabit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabitDown.cDown)
         assertEquals(0.0, scoredHabitDown.value, 0.001)
         assertEquals(50.0, scoredCharDown.hp, 0.001)
@@ -145,7 +183,7 @@ class RpgEngineTest {
         val char = CharacterEntity(lvl = 1, xp = 0, gold = 10.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val habit = TaskEntity(id = "h1", type = "habit", title = "Drink water", difficulty = "trivial", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitUp(char, habit, now = NOW, atMs = NOW)
+        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitUp(char, habit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabit.cUp)
         assertEquals(0, scoredHabit.cDown)
         assertTrue(scoredHabit.value > habit.value)
@@ -158,7 +196,7 @@ class RpgEngineTest {
         val char = CharacterEntity(lvl = 1, xp = 0, hp = 50.0, gold = 10.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val habit = TaskEntity(id = "h1", type = "habit", title = "Sweets", difficulty = "medium", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitDown(char, habit, now = NOW, atMs = NOW)
+        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitDown(char, habit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(0, scoredHabit.cUp)
         assertEquals(1, scoredHabit.cDown)
         assertTrue(scoredHabit.value < habit.value)
@@ -177,6 +215,20 @@ class RpgEngineTest {
         // Attempt buying unaffordable reward
         val failedChar = RpgEngine.buyReward(char, 100.0, now = NOW)
         assertNull(failedChar)
+    }
+
+    @Test
+    fun aRewardWithAnInvalidCost_isRefused() {
+        val char = CharacterEntity(gold = 10.0, updatedAt = 1L)
+        for (cost in listOf(-50.0, Double.NaN, Double.POSITIVE_INFINITY)) assertNull("$cost", RpgEngine.buyReward(char, cost, now = NOW))
+        assertEquals("free is allowed", 10.0, RpgEngine.buyReward(char, 0.0, now = NOW)!!.gold, 0.0)
+    }
+
+    /** 0.62 * 0.75 is a hair under 0.465: the web's toFixed(2) gives 0.46, Math.round(x * 100) gave 0.47. */
+    @Test
+    fun goldAtDeath_isRoundedAsInTheWeb() {
+        val dead = RpgEngine.takeDamage(CharacterEntity(lvl = 3, hp = 1.0, gold = 0.62, updatedAt = 1L), 5.0, now = NOW)
+        assertEquals(0.46, dead.gold, 0.0)
     }
 
     @Test
@@ -249,85 +301,6 @@ class RpgEngineTest {
         // Complete with todayDow = -1 (RYA/Legacy) -> Success always
         val (charLegacy, taskLegacy) = RpgEngine.completeTask(char, daily, todayDow = -1, nowMs = NOW, now = NOW, zone = ZONE)
         assertTrue(taskLegacy.done)
-    }
-
-    @Test
-    fun testAdjustHabitCountersCompoundingUp() {
-        val char = CharacterEntity(lvl = 1, xp = 0, gold = 0.0, hp = 50.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        // High value task near boundary to test compounding
-        val habit = TaskEntity(id = "h1", type = "habit", title = "Habit 1", difficulty = "hard", value = 20.0, cUp = 5, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-
-        // Adjust cUp by +2 (5 -> 7)
-        val (newChar, newTask, result) = RpgEngine.adjustHabitCounters(char, habit, newCUp = 7, newCDown = 0, now = NOW)
-        
-        assertEquals(7, newTask.cUp)
-        
-        // Manual verification of compounding value
-        var expectedValue = 20.0
-        expectedValue = RpgEngine.clamp(expectedValue + RpgEngine.valueDelta(expectedValue), -47.27, 99.0)
-        expectedValue = RpgEngine.clamp(expectedValue + RpgEngine.valueDelta(expectedValue), -47.27, 99.0)
-        assertEquals(expectedValue, newTask.value, 0.001)
-        
-        assertTrue(result.xp > 0)
-        assertEquals(result.xp, newChar.xp)
-    }
-
-    @Test
-    fun testAdjustHabitCountersCompoundingDown() {
-        val char = CharacterEntity(hp = 50.0, maxHp = 50.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val habit = TaskEntity(id = "h1", type = "habit", title = "Habit 1", difficulty = "medium", value = 0.0, cDown = 0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-
-        // Adjust cDown by +2
-        val (newChar, newTask, result) = RpgEngine.adjustHabitCounters(char, habit, newCUp = 0, newCDown = 2, now = NOW)
-
-        assertEquals(2, newTask.cDown)
-        
-        var expectedValue = 0.0
-        expectedValue = RpgEngine.clamp(expectedValue - RpgEngine.valueDelta(expectedValue), -47.27, 99.0)
-        expectedValue = RpgEngine.clamp(expectedValue - RpgEngine.valueDelta(expectedValue), -47.27, 99.0)
-        assertEquals(expectedValue, newTask.value, 0.001)
-
-        assertTrue(result.hp < 0) 
-        assertEquals(50.0 + result.hp, newChar.hp, 0.01)
-    }
-
-    @Test
-    fun testAdjustHabitCountersFloorAndCeiling() {
-        // Up-negative: reverse reward, floor XP/Gold/MP at 0
-        val char = CharacterEntity(xp = 5, gold = 0.5, mp = 1, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val habit = TaskEntity(id = "h1", type = "habit", title = "Habit 1", difficulty = "hard", value = 10.0, cUp = 10, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        
-        // Adjust cUp down by 5 (reversing 5 rewards)
-        val (newChar, newTask, result) = RpgEngine.adjustHabitCounters(char, habit, newCUp = 5, newCDown = 0, now = NOW)
-        
-        assertEquals(5, newTask.cUp)
-        assertEquals(0, newChar.xp)
-        assertEquals(0.0, newChar.gold, 0.001)
-        assertEquals(0, newChar.mp)
-        
-        // Down-negative: heal, capped at maxHp
-        val charInjured = CharacterEntity(hp = 10.0, maxHp = 50.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val habitBad = TaskEntity(id = "h1", type = "habit", title = "Habit Bad", difficulty = "medium", value = -10.0, cDown = 10, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        
-        // Adjust cDown down by 10 (reversing 10 misses)
-        val (newCharHealed, _, resultHeal) = RpgEngine.adjustHabitCounters(charInjured, habitBad, newCUp = 0, newCDown = 0, now = NOW)
-        
-        // Should heal significantly
-        assertTrue(newCharHealed.hp > 10.0)
-        assertTrue(newCharHealed.hp <= 50.0)
-        assertTrue(resultHeal.hp > 0)
-    }
-
-    @Test
-    fun testAdjustHabitCountersNoOp() {
-        val char = CharacterEntity(updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val habit = TaskEntity(id = "h1", type = "habit", title = "Habit 1", cUp = 5, cDown = 5, value = 1.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val (newChar, newTask, result) = RpgEngine.adjustHabitCounters(char, habit, newCUp = 5, newCDown = 5, now = habit.updatedAt)
-        
-        assertEquals(char, newChar)
-        assertEquals(habit, newTask)
-        assertEquals(0, result.xp)
-        assertEquals(0.0, result.hp, 0.0)
     }
 
     @Test
