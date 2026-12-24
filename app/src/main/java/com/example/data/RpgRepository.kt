@@ -114,6 +114,17 @@ class RpgRepository(
      */
     suspend fun <R> syncApplying(block: suspend () -> R): R = withContext(SyncApplyingElement) { block() }
 
+    /**
+     * One edit of the user: read, compute and write in ONE Room transaction. A sync round writes its
+     * result in one, too: a row read before that and written after it would undo, on all devices, what
+     * the round brought. True = [block] wrote something; the local save is marked once, after the commit.
+     */
+    private suspend fun userEdit(block: suspend () -> Boolean): Boolean {
+        val wrote = inTransaction { syncApplying(block) }
+        if (wrote) markLocalSaved()
+        return wrote
+    }
+
     /** Opti save(): `S.__savedAt = now()` (app.js:353), without scheduling a sync. */
     suspend fun stampLocalSaved() {
         syncDataStore.saveLocalSavedAt(hlcClock.now())
@@ -429,8 +440,8 @@ class RpgRepository(
     /** WP-8.10 (PX-65): the live pause flags (Opti `S.prefs.paused / pausedDays`). */
     suspend fun pauseState(): PauseState = PauseState.of(readSyncPrefs())
 
-    suspend fun completeTask(taskId: String, todayDow: Int = -1): Boolean {
-        val task = taskDao.getTaskByIdSync(taskId) ?: return false
+    suspend fun completeTask(taskId: String, todayDow: Int = -1): Boolean = userEdit {
+        val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
         val char = getCharacterSync()
 
         val (updatedChar, updatedTask) = RpgEngine.completeTask(
@@ -456,17 +467,17 @@ class RpgRepository(
                 streak = updatedTask.streak,
                 value = updatedTask.value
             ))
-            return true
+            return@userEdit true
         }
-        return false
+        false
     }
 
-    suspend fun uncompleteTask(taskId: String): Boolean {
-        val task = taskDao.getTaskByIdSync(taskId) ?: return false
+    suspend fun uncompleteTask(taskId: String): Boolean = userEdit {
+        val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
         // The PWA un-ticks only a done task (`toggle`: `if(t.done){ uncompleteDaily(t) }`,
         // `t.done? uncompleteTodo(t) : ...`, Opti 3581f49 app.js:6268/6272): no char/task write
         // and no `uncomplete` event otherwise, so a double tap cannot log a spurious un-tick.
-        if (!task.done) return false
+        if (!task.done) return@userEdit false
         val char = getCharacterSync()
 
         val (updatedChar, updatedTask) = RpgEngine.uncompleteTask(char, task, pauseState().paused, hlcClock.now())
@@ -482,7 +493,7 @@ class RpgRepository(
             streak = updatedTask.streak,
             value = updatedTask.value
         ))
-        return true
+        true
     }
 
     // CR-KT-022: one-shot repair of the completion history points pre-1.3 never wrote (the
@@ -613,8 +624,8 @@ class RpgRepository(
         RepsReplayReport(replayed, tasks)
     }
 
-    suspend fun scoreHabitUp(taskId: String): Boolean {
-        val task = taskDao.getTaskByIdSync(taskId) ?: return false
+    suspend fun scoreHabitUp(taskId: String): Boolean = userEdit {
+        val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -633,11 +644,11 @@ class RpgRepository(
             value = updatedTask.value,
             payloadJson = if (task.difficulty.lowercase() == "log") "{\"log\":true}" else null
         ))
-        return true
+        true
     }
 
-    suspend fun scoreHabitDown(taskId: String): Boolean {
-        val task = taskDao.getTaskByIdSync(taskId) ?: return false
+    suspend fun scoreHabitDown(taskId: String): Boolean = userEdit {
+        val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -658,14 +669,14 @@ class RpgRepository(
             value = updatedTask.value,
             payloadJson = if (isLog) "{\"log\":true}" else null
         ))
-        return true
+        true
     }
 
-    suspend fun buyReward(rewardId: String): Boolean {
-        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return false
+    suspend fun buyReward(rewardId: String): Boolean = userEdit {
+        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return@userEdit false
         val char = getCharacterSync()
 
-        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: return false
+        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: return@userEdit false
         insertCharacter(updatedChar)
         
         insertLog(EventLogEntity(
@@ -674,14 +685,14 @@ class RpgRepository(
             taskTitle = reward.title,
             cost = reward.cost
         ))
-        return true
+        true
     }
 
     /** PX-70: Opti `buyShopItem` (app.js:6472-6480); the event carries `effect: item.desc`. */
-    suspend fun buyPotion(type: String): Boolean {
-        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return false
+    suspend fun buyPotion(type: String): Boolean = userEdit {
+        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return@userEdit false
         val char = getCharacterSync()
-        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: return false
+        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: return@userEdit false
         insertCharacter(updatedChar)
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
@@ -692,7 +703,7 @@ class RpgRepository(
                 put("effect", kotlinx.serialization.json.JsonPrimitive(item.desc))
             }.toString()
         ))
-        return true
+        true
     }
 
     /**

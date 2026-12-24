@@ -224,8 +224,9 @@ class MainViewModel(
 
     fun acknowledgeDeath() {
         viewModelScope.launch {
-            val char = repository.getCharacterSync()
-            repository.insertCharacter(char.copy(needsDeathAcknowledge = false))
+            repository.inTransaction { // a sync round may write the character at the same time
+                repository.insertCharacter(repository.getCharacterSync().copy(needsDeathAcknowledge = false))
+            }
         }
     }
 
@@ -702,20 +703,21 @@ class MainViewModel(
     // onDragEnd -> onPersistOrder), so a future Phase 1 drag `onMove` can call this same core with
     // an arbitrary resulting order.
     private suspend fun reindexTasksForType(type: String, newOrderIdsForType: List<String>) {
-        val all = repository.getAllTasksSync() // canonical orderIndex ASC global sequence
-        val targetSet = newOrderIdsForType.toSet()
-        val positions = all.indices.filter { all[it].type == type && all[it].id in targetSet }
-        if (positions.size != newOrderIdsForType.size) return // id set must match this type's current members 1:1
+        // ONE transaction, with the read: a sync round between read and write would be undone. And ONE
+        // Room emission: row-by-row writes redrew the list with each half-done order (duplicate
+        // orderIndex), so the cards near a drop jumped before settling.
+        repository.inTransaction<Unit> {
+            val all = repository.getAllTasksSync() // canonical orderIndex ASC global sequence
+            val targetSet = newOrderIdsForType.toSet()
+            val positions = all.indices.filter { all[it].type == type && all[it].id in targetSet }
+            if (positions.size != newOrderIdsForType.size) return@inTransaction // id set must match this type's current members 1:1
 
-        val byId = all.associateBy { it.id }
-        val reordered = newOrderIdsForType.map { id -> byId[id] ?: return }
+            val byId = all.associateBy { it.id }
+            val reordered = newOrderIdsForType.map { id -> byId[id] ?: return@inTransaction }
 
-        val rebuilt = all.toMutableList()
-        positions.forEachIndexed { i, pos -> rebuilt[pos] = reordered[i] }
+            val rebuilt = all.toMutableList()
+            positions.forEachIndexed { i, pos -> rebuilt[pos] = reordered[i] }
 
-        // ONE transaction = ONE Room emission: row-by-row writes redrew the list with each half-done
-        // order (duplicate orderIndex), so the cards near a drop jumped before settling.
-        repository.inTransaction {
             rebuilt.forEachIndexed { i, task ->
                 if (task.orderIndex != i.toLong()) {
                     repository.updateTask(task.copy(orderIndex = i.toLong()))
@@ -728,13 +730,13 @@ class MainViewModel(
     // per-type split), so this simply reassigns contiguous orderIndex = 0..n-1 to realize
     // [newOrderIds] as the new order. createdAt/updatedAt untouched; only changed rows persisted.
     private suspend fun reindexRewards(newOrderIds: List<String>) {
-        val all = repository.allRewards.first() // canonical orderIndex ASC sequence
-        if (all.size != newOrderIds.size) return
+        repository.inTransaction<Unit> { // read and write together, as in reindexTasksForType
+            val all = repository.getAllRewardsSync() // canonical orderIndex ASC sequence
+            if (all.size != newOrderIds.size) return@inTransaction
 
-        val byId = all.associateBy { it.id }
-        val reordered = newOrderIds.map { id -> byId[id] ?: return }
+            val byId = all.associateBy { it.id }
+            val reordered = newOrderIds.map { id -> byId[id] ?: return@inTransaction }
 
-        repository.inTransaction { // one Room emission, as in reindexTasksForType
             reordered.forEachIndexed { i, reward ->
                 if (reward.orderIndex != i.toLong()) {
                     repository.insertReward(reward.copy(orderIndex = i.toLong()))
@@ -806,12 +808,12 @@ class MainViewModel(
      */
     fun toggleSubtask(taskId: String, subId: String?, idx: Int) {
         if (gated()) return
-        viewModelScope.launch { subtaskLock.withLock {
-            val t = repository.getTaskByIdSync(taskId) ?: return@launch
+        viewModelScope.launch { subtaskLock.withLock { repository.inTransaction<Unit> {
+            val t = repository.getTaskByIdSync(taskId) ?: return@inTransaction
             val cl = t.checklist
             var at = if (subId != null) cl.indexOfFirst { it.id == subId } else -1
             if (at < 0 && idx in cl.indices) at = idx
-            if (at < 0) return@launch
+            if (at < 0) return@inTransaction
             val c = cl[at]
             val cId = c.id.ifEmpty { UUID.randomUUID().toString() }
             val touched = repository.hlcClock.now()
@@ -831,7 +833,7 @@ class MainViewModel(
                     "done" to kotlinx.serialization.json.JsonPrimitive(flipped.done),
                 )))
             ))
-        } }
+        } } }
     }
 
     /** The drop and the tap after a still lift write the same task one after the other (review 35). */
@@ -842,12 +844,12 @@ class MainViewModel(
      * `updatedAt = now()` from the shared HLC (Opti stamps even when the order did not change).
      */
     fun reorderSubtasks(taskId: String, orderedIds: List<String>) {
-        viewModelScope.launch { subtaskLock.withLock {
-            val t = repository.getTaskByIdSync(taskId) ?: return@launch
+        viewModelScope.launch { subtaskLock.withLock { repository.inTransaction<Unit> {
+            val t = repository.getTaskByIdSync(taskId) ?: return@inTransaction
             val byId = t.checklist.associateBy { it.id }
             val next = orderedIds.mapNotNull { byId[it] } + t.checklist.filter { it.id !in orderedIds }
             repository.updateTask(t.copy(checklist = next, updatedAt = repository.hlcClock.now()))
-        } }
+        } } }
     }
 
     /**
@@ -958,12 +960,13 @@ class MainViewModel(
 
     fun deleteTag(tagId: String, tagName: String) {
         viewModelScope.launch {
-            repository.deleteTagById(tagId)
-            val tasks = repository.getAllTasksSync()
-            tasks.forEach { task ->
-                if (task.tags.contains(tagName) || task.tags.contains(tagId)) {
-                    val updatedTags = task.tags.filter { it != tagName && it != tagId }
-                    repository.updateTask(task.copy(tags = updatedTags))
+            repository.inTransaction {
+                repository.deleteTagById(tagId)
+                repository.getAllTasksSync().forEach { task ->
+                    if (task.tags.contains(tagName) || task.tags.contains(tagId)) {
+                        val updatedTags = task.tags.filter { it != tagName && it != tagId }
+                        repository.updateTask(task.copy(tags = updatedTags))
+                    }
                 }
             }
         }
