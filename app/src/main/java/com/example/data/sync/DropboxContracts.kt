@@ -26,7 +26,7 @@ sealed interface DownloadResult {
     /** Any other HTTP failure. status 0 = network/IO failure (no HTTP status at all). */
     data class Http(val status: Int, val summary: String?, val retryAfterMs: Long?) : DownloadResult
     /** A 2xx whose body is not a JSON object, or whose `state` is missing, null or not an object. */
-    data class Corrupt(val reason: String) : DownloadResult
+    data class Corrupt(val reason: String, val rev: String? = null) : DownloadResult
 }
 
 /** Result of a raw file download (event month files). No wrapper validation (Opti `dbxDownloadRaw`). */
@@ -128,14 +128,15 @@ fun classifyDownload(status: Int, body: String?, apiResultHeader: String?, retry
     if (status !in 200..299) {
         return DownloadResult.Http(status, detailOf(body), RetryPolicy.parseRetryAfterMs(retryAfterHeader, nowMs))
     }
-    val text = body ?: return DownloadResult.Corrupt("remote corrupt: empty body")
+    val rev = revFromApiResult(apiResultHeader)
+    val text = body ?: return DownloadResult.Corrupt("remote corrupt: empty body", rev)
     val json = try {
         Json.parseToJsonElement(text) as? JsonObject
     } catch (e: Exception) {
         null
-    } ?: return DownloadResult.Corrupt("remote corrupt: not a JSON object")
-    if (json["state"] !is JsonObject) return DownloadResult.Corrupt("remote corrupt: state is not an object")
-    return DownloadResult.Ok(rev = revFromApiResult(apiResultHeader), body = text, json = json)
+    } ?: return DownloadResult.Corrupt("remote corrupt: not a JSON object", rev)
+    if (json["state"] !is JsonObject) return DownloadResult.Corrupt("remote corrupt: state is not an object", rev)
+    return DownloadResult.Ok(rev = rev, body = text, json = json)
 }
 
 /** Raw download classification (Opti `dbxDownloadRaw`). */

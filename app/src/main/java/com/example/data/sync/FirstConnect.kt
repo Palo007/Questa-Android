@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.data.clock.StartupBarrier
 import com.example.data.sync.auth.InterlockRefused
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -147,6 +148,7 @@ class FirstConnect(
 
     /** Push -> `Error(INTERNAL, EMPTY_LOCAL)` with 0 uploads iff !pushAllowed; else a force push. Pull -> a force pull. */
     suspend fun resolveFirstConnect(c: FirstConnectChoice): SyncResult {
+        if (StartupBarrier.failed.value) return SyncResult.Error(ErrorKind.INTERNAL, SyncManager.STARTUP_FAILED_MESSAGE)
         val r = SyncLock.singleFlight(SyncTrigger.MANUAL) {
             try {
                 when (c) {

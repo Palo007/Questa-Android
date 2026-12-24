@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.data.clock.StartupBarrier
 import com.example.data.sync.auth.InterlockRefused
 import com.example.data.sync.backup.BackupPrefs
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,7 @@ class ForceOpsEngine(
 
     /** Runs [block] under the one sync lock; interlock refusals and failures are persisted. */
     private suspend fun locked(block: suspend () -> SyncResult): SyncResult {
+        if (StartupBarrier.failed.value) return SyncResult.Error(ErrorKind.INTERNAL, SyncManager.STARTUP_FAILED_MESSAGE)
         val r = SyncLock.singleFlight(SyncTrigger.MANUAL) {
             try {
                 block()
@@ -87,13 +89,20 @@ class ForceOpsEngine(
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         var attempt = 0
         while (true) {
-            // Only the current rev: the content is overwritten unconditionally.
+            // Only the current rev: the content is overwritten unconditionally, also a damaged one (F6:
+            // this is the way out of it). Without the rev every upload was refused, the file exists.
             val rev: String? = try {
                 when (val dl = internals.download()) {
                     is DownloadResult.Ok -> dl.rev
-                    else -> null // an add-mode upload 409s into the retry if a file does exist
+                    is DownloadResult.Corrupt -> dl.rev
+                    DownloadResult.NotFound -> null
+                    is DownloadResult.Http -> {
+                        val msg = "force push failed: " + SyncManager.httpErrorText("download failed", dl.status, dl.summary)
+                        syncDataStore.saveSyncStatus(msg)
+                        return SyncResult.Error(ErrorKind.HTTP, msg)
+                    }
                 }
-            } catch (e: CancellationException) { throw e } catch (e: InterlockRefused) { throw e } catch (e: Exception) { null }
+            } catch (e: CancellationException) { throw e } catch (e: InterlockRefused) { throw e } catch (e: Exception) { return fail("force push failed: ", e) }
             val r = pushOnceAgainst(rev)
             if (r != null) return r
             if (attempt < CONFLICT_RETRY_LIMIT) { attempt++; continue }
@@ -164,14 +173,14 @@ class ForceOpsEngine(
                 return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
             }
             try { RoundMath.ratchetFrom(state, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
-            internals.applyRemoteAsLocal(state) // local becomes remote's content, unconditionally
-            val baseOk = try {
-                internals.writeBase(remote.rev, CanonicalJson.canonicalJsonString(state)); true
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
-            syncDataStore.saveSyncStatus(if (baseOk) null else SyncManager.BASE_WRITE_FAILED_MESSAGE, wrapperClock())
+            internals.applyRemoteAsLocal(state, remote.rev) // local becomes remote's content, unconditionally
+            syncDataStore.saveSyncStatus(null, wrapperClock())
             // W6.15: pull events too (force), a failure never fails the state pull.
             eventsForcePull?.let { pull -> try { pull() } catch (e: CancellationException) { throw e } catch (e: Exception) { } }
-            return if (baseOk) SyncResult.Ok else SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
+            return SyncResult.Ok
+        } catch (e: BaseWriteFailed) {
+            syncDataStore.saveSyncStatus(SyncManager.BASE_WRITE_FAILED_MESSAGE)
+            return SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterlockRefused) {

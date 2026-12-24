@@ -2,6 +2,7 @@ package com.example.data.sync
 
 import android.content.Context
 import android.net.Uri
+import com.example.data.clock.StartupBarrier
 import com.example.data.RpgRepository
 import com.example.data.clock.HlcClock
 import com.example.data.local.AppDatabase
@@ -278,8 +279,12 @@ class SyncManager(
         )
     }
 
-    private suspend fun refreshFrom(current: TokenSet): String? =
-        when (val result = dropboxOAuth.refresh(current.refreshToken, current.appKey)) {
+    private suspend fun refreshFrom(current: TokenSet): String? {
+        val result = dropboxOAuth.refresh(current.refreshToken, current.appKey)
+        // F51: the user may have disconnected or connected anew meanwhile. The answer belongs to the
+        // old login then: writing it would bring that back, or end the new one.
+        if (currentTokens()?.refreshToken != current.refreshToken) return null
+        return when (result) {
             is RefreshResult.Ok -> {
                 // The refresh response carries no account id; keep the linked one.
                 tokenStore.write(result.tokens.copy(accountId = result.tokens.accountId ?: current.accountId))
@@ -291,6 +296,7 @@ class SyncManager(
             }
             else -> null
         }
+    }
 
     companion object {
         /**
@@ -310,6 +316,8 @@ class SyncManager(
 
         /** WP-8.6: the legacy [syncNow] text for [RoundResult.NeedsFirstConnectChoice]. */
         const val FIRST_CONNECT_MESSAGE = "Dropbox already has data: choose Pull or Push first"
+        const val STARTUP_FAILED_MESSAGE = "Questa could not finish starting. Close the app and open it again."
+        const val LINK_CHANGED_MESSAGE = "Dropbox was disconnected during the sync"
 
         /** sync.js:2455-2458. */
         const val MERGE_INVALID_MESSAGE = "merge produced invalid state; sync aborted"
@@ -365,6 +373,8 @@ class SyncManager(
      * the BootGate (§5.0 B4, D28). Pending launcher taps are drained afterwards, outside the lock.
      */
     suspend fun sync(trigger: SyncTrigger = SyncTrigger.MANUAL): RoundResult? {
+        // After a failed start the lock waits for good; the screen stayed at "Syncing...".
+        if (StartupBarrier.failed.value) return RoundResult.Error(ErrorKind.INTERNAL, STARTUP_FAILED_MESSAGE)
         val r = SyncLock.singleFlight(trigger) { runRound() }
         tapQueue?.let { q -> try { q.drain(tapClock()) } catch (e: CancellationException) { throw e } catch (e: Exception) { } }
         return r
@@ -390,6 +400,8 @@ class SyncManager(
             RoundResult.InterlockRefused
         } catch (e: CancellationException) {
             throw e
+        } catch (e: LinkChanged) {
+            RoundResult.Error(ErrorKind.NOT_LINKED, LINK_CHANGED_MESSAGE)
         } catch (e: OptiMergeTypeError) {
             RoundResult.Error(ErrorKind.MERGE_FAILED, "Merge operation failed: ${e.localizedMessage}")
         } catch (e: Exception) {
@@ -425,6 +437,7 @@ class SyncManager(
         if (!syncDataStore.isDropboxEnabled.first()) {
             return RoundResult.Error(ErrorKind.NOT_LINKED, "Dropbox is not linked or token is invalid")
         }
+        roundLink = currentLink()
         // D7 next: before the token read and the pre-round refresh (a refresh is a network call).
         accountInterlock.assertAllowed()
         val accessToken = getActiveAccessToken()
@@ -444,9 +457,28 @@ class SyncManager(
         }
     }
 
-    /** The base valid for (APP_KEY, linked account), parsed; null when none (or unparseable json). */
-    private suspend fun readBase(): Pair<String, JsonObject?>? {
-        val row = bases.validFor(DropboxConfig.appKey(), syncDataStore.getAccountId()) ?: return null
+    /** The login a round belongs to. */
+    private data class Link(val appKey: String, val accountId: String?)
+
+    private suspend fun currentLink() = Link(DropboxConfig.appKey(), syncDataStore.getAccountId())
+
+    /** The login of the running round (there is one at a time, [SyncLock]). */
+    @Volatile private var roundLink: Link? = null
+
+    private class LinkChanged : Exception(LINK_CHANGED_MESSAGE)
+
+    /**
+     * Disconnect and a change of account do not wait for a round. Without this check the rest of the
+     * round found no base for the new login, merged without one and lost what one side had gained.
+     */
+    private suspend fun requireSameLink() {
+        if (!syncDataStore.isDropboxEnabled.first() || currentLink() != roundLink) throw LinkChanged()
+    }
+
+    /** The base valid for [link], parsed; null when none (or unparseable json). */
+    private suspend fun readBase(link: Link? = null): Pair<String, JsonObject?>? {
+        val l = link ?: currentLink()
+        val row = bases.validFor(l.appKey, l.accountId) ?: return null
         val parsed = try { Json.parseToJsonElement(row.json) as? JsonObject } catch (e: Exception) { null }
         return row.rev to parsed
     }
@@ -472,8 +504,6 @@ class SyncManager(
     /** The merged state and whether Dropbox already has exactly this. */
     private data class Merged(val local: JsonObject, val merged: JsonObject, val sameAsRemote: Boolean)
 
-    private class BaseWriteFailed(cause: Exception) : Exception(cause)
-
     /**
      * Snapshot, merge, apply and the new base in ONE Room transaction: the shared step of the first
      * pass and of the conflict retry.
@@ -486,7 +516,8 @@ class SyncManager(
     private suspend fun mergeAndApply(remote: DownloadResult.Ok?, remoteState: JsonObject?, ctx: MergeContext): Merged? {
         val events = mutableListOf<ConflictEvent>()
         return repository.inTransaction {
-            val stored = readBase()
+            requireSameLink()
+            val stored = readBase(roundLink)
             val checked = selfCheck(stored?.second, stored?.first, remote, remoteState)
             val baseIsRemote = remote != null && checked != null && remote.rev == stored?.first
             // The last upload came from here but its answer got lost: this state descends from it.
@@ -502,15 +533,8 @@ class SyncManager(
             if (merged["tasks"] !is JsonArray) return@inTransaction null
             if (localState.applyDiff(local, merged)) repository.stampLocalSaved()
             events.forEach { repository.insertLog(it.toEventLogEntity(repository.physicalNow())) }
-            if (remote != null && remoteState != null && !baseIsRemote) {
-                try {
-                    writeBase(remote.rev, CanonicalJson.canonicalJsonString(remoteState))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw BaseWriteFailed(e) // nothing of this round is kept, the next one starts afresh
-                }
-            }
+            // On a failure nothing of this round is kept, the next one starts afresh.
+            if (remote != null && remoteState != null && !baseIsRemote) writeBaseOrUndo(remote.rev, remoteState, roundLink)
             Merged(local, merged, remoteState != null && stable(merged) == stable(remoteState))
         }
     }
@@ -551,6 +575,8 @@ class SyncManager(
             mergeAndApply(remote, remoteState, round.ctx)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: LinkChanged) {
+            throw e
         } catch (e: BaseWriteFailed) {
             return Attempt.Done(RoundResult.Error(ErrorKind.BASE_WRITE, BASE_WRITE_FAILED_MESSAGE))
         } catch (e: Exception) {
@@ -576,8 +602,17 @@ class SyncManager(
         return Attempt.Done(RoundResult.NothingToPush)
     }
 
+    /** The base inside a transaction: [BaseWriteFailed] undoes all of it. */
+    private suspend fun writeBaseOrUndo(rev: String, state: JsonObject, link: Link? = null) = try {
+        writeBase(rev, CanonicalJson.canonicalJsonString(state), link)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw BaseWriteFailed(e)
+    }
+
     private suspend fun writeBaseSafe(rev: String, json: String): Boolean = try {
-        writeBase(rev, json)
+        writeBase(rev, json, roundLink)
         true
     } catch (e: CancellationException) {
         throw e
@@ -597,6 +632,7 @@ class SyncManager(
         var rev = initialRev
         var attempt = 0
         while (true) {
+            requireSameLink()
             val body = CanonicalJson.canonicalJsonString(wrap(merged, localDeviceId, wrapperClock()))
             when (val up = DropboxService.uploadState(accessToken, body, rev)) {
                 is UploadOutcome.Ok -> {
@@ -631,6 +667,8 @@ class SyncManager(
                         mergeAndApply(fresh, freshState, ctx2)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: LinkChanged) {
+                        throw e
                     } catch (e: BaseWriteFailed) {
                         return Attempt.Done(RoundResult.Error(ErrorKind.BASE_WRITE, BASE_WRITE_FAILED_MESSAGE))
                     } catch (e: Exception) {
@@ -661,6 +699,7 @@ class SyncManager(
 
     /** EVENTS then BACKUPS: only after a round without lastError (sync.js:2376-2380). */
     private suspend fun runPostSteps(round: RoundContext) {
+        requireSameLink()
         runSteps(StepSlot.EVENTS, round)
         runSteps(StepSlot.BACKUPS, round)
         // CR-KT-015: retry the attachment blobs that were missing.
@@ -714,15 +753,19 @@ class SyncManager(
         return DropboxService.uploadState(token, wrapped, rev)
     }
 
-    override suspend fun applyRemoteAsLocal(remote: JsonObject) {
+    override suspend fun applyRemoteAsLocal(remote: JsonObject, rev: String?) {
         repository.inTransaction {
             val local = localState.subset(readBase()?.second)
             if (localState.applyDiff(local, remote)) repository.stampLocalSaved()
+            if (rev != null) writeBaseOrUndo(rev, remote)
         }
     }
 
-    override suspend fun writeBase(rev: String, body: String) {
-        bases.writeAtomic(DropboxConfig.appKey(), syncDataStore.getAccountId(), rev, body)
+    override suspend fun writeBase(rev: String, body: String) = writeBase(rev, body, null)
+
+    private suspend fun writeBase(rev: String, body: String, link: Link?) {
+        val l = link ?: currentLink()
+        bases.writeAtomic(l.appKey, l.accountId, rev, body)
     }
 
     /**
