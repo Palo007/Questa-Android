@@ -60,7 +60,7 @@ class PurgeOwnEventsTest {
     }
 
     @Test(expected = EventsHttpException::class)
-    fun listFailure_throws() = runBlocking {
+    fun listFailure_throws(): Unit = runBlocking {
         val remote = FakeEventsRemote().apply { listFails = true }
         purgeOwnEventFiles(remote, "dev-old")
     }

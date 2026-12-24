@@ -41,6 +41,8 @@ class FakeEventsRemote(
     val uploads = mutableListOf<Pair<String, String>>()
     val deletes = mutableListOf<String>()
     val deleteFails = mutableSetOf<String>()
+    /** File name -> HTTP status of its download. */
+    val downloadFails = mutableMapOf<String, Int>()
     var listFails = false
     var uploadFails = false
     var listCalls = 0
@@ -58,6 +60,7 @@ class FakeEventsRemote(
     override suspend fun downloadRaw(path: String): RawEventFile? {
         downloadCalls++
         order.add("download $path")
+        downloadFails[path.removePrefix("/events/")]?.let { throw EventsHttpException("download failed: $it", it) }
         return downloads[path.removePrefix("/events/")]
     }
 

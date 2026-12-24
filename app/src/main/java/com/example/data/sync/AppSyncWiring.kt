@@ -86,7 +86,10 @@ class AppSyncWiring(
 
     /** `syncEventsForcePush()` = `syncEventsPush({force:true, forceFullPush:true})`. */
     fun forcePushEvents(token: suspend () -> String?): suspend () -> Unit = {
-        eventsStep.pusher.push(remote(token), PushOpts(force = true, forceFullPush = true))
+        val r = remote(token)
+        // Else the next round deletes what goes up now.
+        if (!eventsStep.consumePendingPurge(r)) throw java.io.IOException("Old event files are still in Dropbox")
+        eventsStep.pusher.push(r, PushOpts(force = true, forceFullPush = true))
     }
 
     /** `syncEventsDeleteDevice(dev)` for a linked reset. */

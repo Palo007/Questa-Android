@@ -46,14 +46,14 @@ class EventsStepTest {
     }
 
     @Test
-    fun uploadFailure_isLastError_andSkipsThePull() = runBlocking {
+    fun uploadFailure_isLastError_andThePullStillRuns() = runBlocking {
         val e = Env(now)
         e.store.rows.add(EvtTestData.ev("dev-me-a", now - 1000))
         e.remote.uploadFails = true
         val r = e.step.run(round())
         assertEquals(StepResult.Failed("event sync failed: upload failed: 500"), r)
         assertEquals(listOf("event sync failed: upload failed: 500"), e.errors)
-        assertEquals("no list_folder: the pull never ran", 0, e.remote.listCalls)
+        assertEquals("F99: a full Dropbox is no reason not to load", 1, e.remote.listCalls)
         assertEquals(0L, e.w.value)
     }
 

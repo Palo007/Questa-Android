@@ -128,9 +128,10 @@ class SyncDataStore(
 
     suspend fun getOrCreateDeviceId(): String {
         return dataStore.data.map { it[DEVICE_ID] }.first() ?: run {
-            val newId = "dev-" + java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-            saveLocalDeviceId(newId)
-            newId
+            // Decided inside the edit: two first callers got two ids, and events with the lost one never went up.
+            var id = "dev-" + java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+            dataStore.edit { p -> p[DEVICE_ID]?.let { id = it } ?: run { p[DEVICE_ID] = id } }
+            id
         }
     }
 

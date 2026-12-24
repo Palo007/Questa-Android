@@ -26,7 +26,7 @@ object EvtPullHealer {
     fun inBackoff(bad: JsonElement?, now: Long): Boolean {
         if (!Js.truthy(bad)) return false
         val at = Js.num(Js.get(bad, "at"))
-        return (now - at) < BAD_REV_RETRY_MS
+        return (now - at) < BAD_REV_RETRY_MS && at <= now // F84: a time in the future is no reason to wait
     }
 
     /** Keep the [BAD_REVS_MAX] most recently touched entries (sync.js:3602-3606; stable sort by `at || 0`). */
@@ -47,7 +47,8 @@ object EvtPullHealer {
  * WP-8.7 (PX-53, PX-54) -- Opti `syncEventsPull(opts)` (sync.js:3470-3613), line for line: the
  * 60 s throttle, the daily full scan, the 15 min bad-rev backoff (capped at 200), the strict
  * prior-rows read, the signature dedup, and a rev cached only after a committed insert.
- * A list failure or a non-404 download failure throws before anything is saved, as in Opti.
+ * A list failure throws before anything is saved; a failed download is reported after the other
+ * files were read and saved.
  */
 class EventPuller(
     private val cfg: EvtCfgStore,
@@ -66,7 +67,7 @@ class EventPuller(
     suspend fun pull(remote: EventsRemote, force: Boolean = false) {
         val now = clock()
         val c = cfg.read()
-        if (!force && now - c.lastPullAt < EvtPullHealer.EVT_PULL_MIN_INTERVAL_MS) {
+        if (!force && c.lastPullAt <= now && now - c.lastPullAt < EvtPullHealer.EVT_PULL_MIN_INTERVAL_MS) {
             if (now - lastThrottleDiag >= EvtPullHealer.EVT_PULL_MIN_INTERVAL_MS) {
                 lastThrottleDiag = now
                 skip(null, "throttled")
@@ -75,12 +76,13 @@ class EventPuller(
         }
         val myDev = deviceId()
         val lastFullScanAt = c.fullScanAt
-        val isFullScan = lastFullScanAt > 0 && (now - lastFullScanAt) > EvtPullHealer.EVT_FULL_SCAN_INTERVAL_MS
+        val isFullScan = lastFullScanAt > now || lastFullScanAt > 0 && (now - lastFullScanAt) > EvtPullHealer.EVT_FULL_SCAN_INTERVAL_MS
         val ignoreRevCache = force || isFullScan
         val entries = remote.listEvents()
         if (isFullScan) diag.push("evtFullScan", mapOf("entries" to JsonPrimitive(entries.size)))
         val revs = LinkedHashMap(c.fileRevs)
         val badRevs = LinkedHashMap(c.badRevs)
+        var failed: EventsHttpException? = null
         for (ent in entries) {
             val parsed = EventSyncEngine.evtParseFileName(ent.name)
             if (parsed == null) { skip(ent.name, "unparsedName"); continue }
@@ -98,7 +100,15 @@ class EventPuller(
                 skip(ent.name, "revUnchanged")
                 continue
             }
-            val dl = remote.downloadRaw(EventsDir.file(ent.name))
+            val dl = try {
+                remote.downloadRaw(EventsDir.file(ent.name))
+            } catch (e: EventsHttpException) {
+                // F99: one file that fails must not keep the others away. Without network or login all would fail.
+                if (failed == null) failed = e
+                if (e.status == 0 || e.status == 401 || e.status == 429) break
+                badRevs[ent.name] = EvtPullHealer.badRev(entRev, now)
+                continue
+            }
             if (dl == null) {
                 skip(ent.name, "downloadFailed")
                 badRevs[ent.name] = EvtPullHealer.badRev(entRev, now)
@@ -133,6 +143,9 @@ class EventPuller(
             }
         }
         EvtPullHealer.boundBadRevs(badRevs)
-        cfg.savePull(revs, badRevs, now, if (isFullScan) now else (if (lastFullScanAt != 0L) lastFullScanAt else now))
+        // A scan that was cut short is done again; the files already read are kept.
+        val scanAt = if (isFullScan && failed == null || lastFullScanAt == 0L) now else minOf(lastFullScanAt, now)
+        cfg.savePull(revs, badRevs, now, scanAt)
+        failed?.let { throw it }
     }
 }

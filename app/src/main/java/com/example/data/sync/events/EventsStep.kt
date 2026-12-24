@@ -15,6 +15,7 @@ import com.example.data.sync.SyncRoundStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * WP-8.7 (PX-56, SY-55) -- Opti `syncEventsDeleteDevice(devId)` (sync.js:3621-3630): list
@@ -77,17 +78,26 @@ class EventsStep(
 
     override suspend fun run(r: RoundContext): StepResult {
         val remote = remoteFor(r.accessToken)
-        // Nothing goes up before the old files are gone: the next try would delete it with them.
-        if (!consumePendingPurge(remote)) return StepResult.Failed("event sync failed: old event files could not be deleted")
+        // A blocked upload (Dropbox full, say) is no reason not to load.
+        var error: Exception? = null
+        try {
+            // Nothing goes up before the old files are gone: the next try would delete it with them.
+            if (!consumePendingPurge(remote)) throw IOException("old event files could not be deleted")
+            // The one alarm for a lost event log: it stays in the sync status, a toast alone is easily missed.
+            pusher.push(remote).toast?.let { toast(it); saveLastError(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e
+        }
         return try {
-            val report = pusher.push(remote)
-            report.toast?.let { toast(it) }
             puller.pull(remote)
+            error?.let { throw it }
             StepResult.Continue
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = "event sync failed: " + (e.message ?: e.toString())
+            val msg = "event sync failed: " + ((error ?: e).message ?: (error ?: e).toString())
             try { saveLastError(msg) } catch (e2: CancellationException) { throw e2 } catch (e2: Exception) { }
             StepResult.Failed(msg)
         }

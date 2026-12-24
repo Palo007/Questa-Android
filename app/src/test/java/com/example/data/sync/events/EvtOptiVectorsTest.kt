@@ -29,6 +29,8 @@ import org.junit.Test
  * inserted records, the diag ring, the Dropbox call counts, and whether the op threw.
  */
 class EvtOptiVectorsTest {
+    private val OWN_FILE_IS_READ = setOf("push_shrink_blocked_uids", "push_grow_with_known", "push_shrink_blocked_force", "push_blocked_one_of_two_months")
+
 
     private val root: JsonObject by lazy {
         val text = javaClass.classLoader!!.getResource("events/evt_vectors.json")!!.readText()
@@ -170,7 +172,9 @@ class EvtOptiVectorsTest {
 
         val calls = x["calls"]!!.jsonObject
         assertEquals("$name list calls", calls["list"]!!.jsonPrimitive.long.toInt(), remote.listCalls)
-        assertEquals("$name download calls", calls["download"]!!.jsonPrimitive.long.toInt(), remote.downloadCalls)
+        // F68: where an event of the last upload is gone, or with force, this device's own file is read first. Opti did not.
+        val reads = if (name in OWN_FILE_IS_READ) 1 else 0
+        assertEquals("$name download calls", calls["download"]!!.jsonPrimitive.long.toInt() + reads, remote.downloadCalls)
         assertEquals("$name upload calls", calls["upload"]!!.jsonPrimitive.long.toInt(), remote.uploadCalls)
 
         val c = x["cfg"]!!.jsonObject

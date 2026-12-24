@@ -40,14 +40,16 @@ class PendingPurgeConsumedTest {
     }
 
     @Test
-    fun purgeFailure_isIgnored_andTheKeyStaysRemoved() = runBlocking {
+    fun aFailedPurge_keepsTheKey_andNoEventGoesUp() = runBlocking {
         val e = EventsStepTest.Env(now)
         e.cfg.pendingPurgeDev = "dev-old"
         e.remote.listFails = true
+        e.store.rows.add(EvtTestData.ev("dev-me-a", now - 1000))
         e.step.run(round())
-        assertNull(e.cfg.pendingPurgeDev)
-        // Only the pull's list failure is an event-sync error; the purge's own failure is silent.
-        assertEquals(listOf("event sync failed: list failed: 500"), e.errors)
+        // F58: it was forgotten after one try, and the erased history stayed in Dropbox.
+        assertEquals("dev-old", e.cfg.pendingPurgeDev)
+        assertTrue(e.remote.uploads.isEmpty())
+        assertEquals(listOf("event sync failed: old event files could not be deleted"), e.errors)
     }
 
     @Test

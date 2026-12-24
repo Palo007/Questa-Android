@@ -86,7 +86,11 @@ class LocalTapQueue(
                         null
                     } else p.copy(attempts = attempts)
                 }
-                else -> null
+                else -> {
+                    // It keeps its own time: if later events are uploaded already, its month has to go up again.
+                    ds.lowerEvtLastUploadTs(p.rec.ts - 1)
+                    null
+                }
             }
         }
         // One edit: taps enqueued while this drain ran are kept as they are.
