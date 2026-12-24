@@ -4,6 +4,7 @@ import com.example.data.clock.DayStamp
 import com.example.data.clock.StartupBarrier
 import com.example.data.sync.SyncResult
 import com.example.data.sync.merge.OptiSnapshotMerger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -89,6 +90,10 @@ object BootGate {
      */
     fun bindTapDrain(drain: suspend (nowMs: Long) -> Unit) { this.tapDrain = drain }
 
+    private val _startDayError = MutableStateFlow<String?>(null)
+    /** Why the new day could not be started, or null. */
+    val startDayError: StateFlow<String?> = _startDayError
+
     // ---- private state (guarded by lock) ----
     private var done = false // _dayRolloverDone (app.js:2827)
     private var armedConfigured = false
@@ -148,7 +153,7 @@ object BootGate {
      */
     fun onForeground(nowMs: Long) {
         synchronized(lock) {
-            if (!(dayStamp(nowMs) > _loadDayStamp.value)) return
+            if (!(dayStamp(nowMs) > _loadDayStamp.value) && _startDayError.value == null) return
             val sheet = try { sheetOpen() } catch (e: Exception) { false }
             if (sheet) return // the next ON_START retries (app.js:8603-8612)
             try { lifecycleLog("lifecycle", "reload:newDay") } catch (e: Exception) { }
@@ -183,8 +188,18 @@ object BootGate {
         val drain = tapDrain
         startDayJob = scope.launch {
             prev?.cancelAndJoin()
-            dayMutex.withLock { body() }
-            drain(clock())
+            try {
+                dayMutex.withLock { body() }
+                _startDayError.value = null
+                drain(clock())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Uncaught it closed the app, at every start again, and no backup could be made.
+                // The step is one transaction, so nothing is half done: the next ON_START tries again.
+                try { android.util.Log.e("Questa.boot", "The new day could not be started", e) } catch (_: Throwable) { }
+                _startDayError.value = e.message ?: e.toString()
+            }
         }
     }
 
@@ -212,6 +227,7 @@ object BootGate {
             startDay = {}
             sheetOpen = { false }
             tapDrain = {}
+            _startDayError.value = null
         }
     }
 }

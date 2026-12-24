@@ -453,6 +453,9 @@ class MainViewModel(
         SheetBind.holder = this
 
         viewModelScope.launch {
+            BootGate.startDayError.collect { if (it != null) _toasts.emit("The new day could not be started: $it") }
+        }
+        viewModelScope.launch {
             syncDataStore.uiSearchQuery.collect { searchQuery.value = it }
         }
         viewModelScope.launch {

@@ -14,8 +14,8 @@ import kotlinx.coroutines.sync.Mutex
  * - A Web Lock request queues, so every trigger waits for the lock -- except
  *   [SyncTrigger.WORKER], which returns null at once when a round is already running (the running
  *   round covers it; WP-8.6 guess). null is the "lock-skip".
- * - `finally` -> [BootGate.onFirstRoundSettled] with the result, null on a lock-skip and on the
- *   exception path (§5.0 W1 hooks, D28).
+ * - `finally` -> [BootGate.onFirstRoundSettled] with the result, null on the exception path, not at
+ *   all on a lock-skip (§5.0 W1 hooks, D28).
  *
  * Lock hierarchy (§5.0, r14 T-10a): code holding this lock never takes `BootGate.dayMutex`.
  */
@@ -41,10 +41,11 @@ object SyncLock {
 
     suspend fun <T> singleFlight(trigger: SyncTrigger, block: suspend () -> T): T? {
         var result: T? = null
+        var skipped = false
         try {
             awaitBarrier()
             if (trigger == SyncTrigger.WORKER) {
-                if (!mutex.tryLock()) return null
+                if (!mutex.tryLock()) { skipped = true; return null }
             } else {
                 mutex.lock()
             }
@@ -55,8 +56,9 @@ object SyncLock {
             }
             return result
         } finally {
-            // A Settings save is not a sync round, so it must not settle the first round.
-            if (trigger != SyncTrigger.SETTINGS) {
+            // A Settings save is not a sync round, so it must not settle the first round. Nor does a
+            // skipped one: the round that holds the lock is still loading what the new day needs.
+            if (trigger != SyncTrigger.SETTINGS && !skipped) {
                 try { onSettled(result as? SyncResult) } catch (e: Exception) { }
             }
         }
