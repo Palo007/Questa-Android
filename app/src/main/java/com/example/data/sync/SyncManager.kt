@@ -198,8 +198,9 @@ class SyncManager(
         // WP-8.21: before TokenMigration has run, the grant is still the legacy plaintext one;
         // capture it too, so it is revoked and not only deleted locally.
         val captured = tokenStore.read() ?: legacyPlaintextTokens()
-        tokenStore.clear()
+        // "Off" first: an app that dies in between is disconnected, not on without a login.
         syncDataStore.clearForDisconnect()
+        tokenStore.clear()
         clearPendingForcePush?.invoke()
         return dropboxOAuth.revokeGrant(captured)
     }
@@ -248,11 +249,13 @@ class SyncManager(
      * - a token minted under [DropboxConfig.LEGACY_SENTINEL] (a grant from before the app key was
      *   recorded): it points at the old app's `Apps/` folder and its refresh would need the old key, so
      *   it is RECONNECT_REQUIRED at once, without a network call.
+     * While the app key is not loaded yet, nothing is known about the grant: null, no state change.
      */
     private suspend fun usableTokens(): TokenSet? {
         val current = currentTokens() ?: return null
         val linked = syncDataStore.getAccountId()
         if (!linked.isNullOrEmpty() && !current.accountId.isNullOrEmpty() && current.accountId != linked) return null
+        if (DropboxConfig.appKey().isEmpty() && current.appKey != DropboxConfig.LEGACY_SENTINEL) return null
         if (current.isLegacyAppKey) {
             syncDataStore.markReconnectRequired()
             return null
@@ -329,6 +332,7 @@ class SyncManager(
         /** WP-8.6: the legacy [syncNow] text for [RoundResult.NeedsFirstConnectChoice]. */
         const val FIRST_CONNECT_MESSAGE = "Dropbox already has data: choose Pull or Push first"
         const val STARTUP_FAILED_MESSAGE = "Questa could not finish starting. Close the app and open it again."
+        const val LOGIN_UNREADABLE_MESSAGE = "The Dropbox login can't be read. Disconnect and connect Dropbox again."
         const val LINK_CHANGED_MESSAGE = "Dropbox was disconnected during the sync"
 
         /** sync.js:2455-2458. */
@@ -439,6 +443,16 @@ class SyncManager(
         if (RetryPolicy.isTransient(status)) Attempt.Transient(status, retryAfterMs, text)
         else Attempt.Done(RoundResult.Error(ErrorKind.HTTP, text))
 
+    /**
+     * Sync is on, but there is no token. A login that can't be read must not stop sync without a
+     * word. Not RECONNECT_REQUIRED: a Keystore error can be temporary, the next round tries again.
+     */
+    private suspend fun noTokenResult(): RoundResult {
+        val on = syncDataStore.isDropboxEnabled.first() && DropboxConfig.appKey().isNotEmpty() && currentLink() == roundLink
+        return if (on && usableTokens() == null) RoundResult.Error(ErrorKind.INTERNAL, LOGIN_UNREADABLE_MESSAGE)
+        else RoundResult.Error(ErrorKind.NOT_LINKED, "Dropbox is not linked or token is invalid")
+    }
+
     private suspend fun syncNowUnchecked(): RoundResult {
         // REWORK R-3: Opti `syncNow` returns silently when `!cfg.enabled || !cfg.refreshToken`
         // (sync.js:2355-2358). A LOCAL DataStore read of the link flag only (no token read, no
@@ -453,7 +467,7 @@ class SyncManager(
         // D7 next: before the token read and the pre-round refresh (a refresh is a network call).
         accountInterlock.assertAllowed()
         val accessToken = getActiveAccessToken()
-            ?: return RoundResult.Error(ErrorKind.NOT_LINKED, "Dropbox is not linked or token is invalid")
+            ?: return noTokenResult()
         // Opti clears _conflictLogThrottle once per syncNow() (sync.js:2368): shared by the retries.
         val throttle = ConflictThrottle()
         var transientRetries = 0
