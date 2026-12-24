@@ -92,7 +92,7 @@ interface SettingsBackend {
     /** True once after the EXPORT_INTERVAL_DAYS=14 migration (Opti toasts once, app.js:257-259). */
     suspend fun takeMigratedToast(): Boolean
 
-    suspend fun saveCharacter(c: CharacterEntity)
+    suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity)
     /** Clears (plain connect) or sets (Connect & Force Push) the pending intent, then the auth URL. */
     suspend fun authorizationUri(forForcePush: Boolean): String
     suspend fun sync(): SyncResult?
@@ -282,13 +282,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     // ---- Character (Opti setCharName / setCharFace) ----
 
     override fun setCharName(v: String) = launchSafe {
-        val c = backend.character.firstOrNullValue() ?: return@launchSafe
-        backend.saveCharacter(c.copy(name = v.trim().ifEmpty { "Adventurer" }))
+        backend.editCharacter { it.copy(name = v.trim().ifEmpty { "Adventurer" }) }
     }
 
     override fun setCharFace(v: String) = launchSafe {
-        val c = backend.character.firstOrNullValue() ?: return@launchSafe
-        backend.saveCharacter(c.copy(face = v.ifEmpty { "🧙" }))
+        backend.editCharacter { it.copy(face = v.ifEmpty { "🧙" }) }
     }
 
     // ---- Sync block ----

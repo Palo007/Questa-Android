@@ -50,10 +50,10 @@ class ResetEngineTest : Wp89TestBase() {
         assertEquals(listOf("pending:dev-keep", "events", "watermarks", "disconnect", "base", "data"), s.calls)
     }
 
-    @Test fun aPurgeError_isIgnored() = runBlocking {
+    @Test fun aPurgeError_stopsNothing() = runBlocking {
         val s = RecordingSteps(linked = true, purgeFails = true)
         ResetEngine(s).resetEverything()
-        assertEquals(6, s.calls.size)
+        assertEquals("tried again at the next connection", listOf("purge:dev-keep", "pending:dev-keep", "events", "watermarks", "disconnect", "base", "data"), s.calls)
     }
 
     @Test fun runsUnderTheSyncLock() = runBlocking {
@@ -74,6 +74,9 @@ class ResetEngineTest : Wp89TestBase() {
             it[SyncKeys.EVT_LAST_UPLOAD_TS] = 123L
             it[SyncKeys.EVT_FILE_REVS] = "{\"dev-reset-202607.json\":\"r1\"}"
             it[SyncKeys.LAST_EXPORT_TS] = 55L
+            it[SyncKeys.EVT_FILE_COUNTS] = "{\"dev-reset-202607.json\":40}"
+            it[SyncKeys.EVT_PUSH_BLOCKED] = true
+            it[com.example.data.sync.events.DataStoreEvtCfgStore.EVT_PUSH_BLOCKED_FILES] = "{\"dev-reset-202607.json\":40}"
         }
         d.backupPrefs.setAutoBackupEnabled(AutoBackupEnabled(daily = true))
         d.backupPrefs.saveTierStates(mapOf(BkTier.DAILY to TierState(1, 9L, 3)))
@@ -104,6 +107,9 @@ class ResetEngineTest : Wp89TestBase() {
         assertTrue(d.repository.allLogs.first().isEmpty())
         assertEquals(0L, d.syncDataStore.evtLastUploadTs.first())
         assertTrue(p[SyncKeys.EVT_FILE_REVS] == null || p[SyncKeys.EVT_FILE_REVS] == "{}")
+        assertNull("old counts blocked the upload of the fresh log", p[SyncKeys.EVT_FILE_COUNTS])
+        assertNull(p[SyncKeys.EVT_PUSH_BLOCKED])
+        assertNull(p[com.example.data.sync.events.DataStoreEvtCfgStore.EVT_PUSH_BLOCKED_FILES])
         assertEquals(AutoBackupEnabled(), d.backupPrefs.autoBackupEnabled())
         assertNull(p[SyncKeys.LAST_EXPORT_TS])
         assertTrue(d.syncDataStore.monthlyBackups.first().isEmpty())

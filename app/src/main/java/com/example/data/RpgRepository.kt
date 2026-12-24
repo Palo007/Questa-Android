@@ -167,6 +167,7 @@ class RpgRepository(
     val allTasks: Flow<List<TaskEntity>> = taskDao.getAllTasks()
     val allRewards: Flow<List<RewardEntity>> = rewardDao.getAllRewards()
     val allLogs: Flow<List<EventLogEntity>> = eventLogDao.getAllLogs()
+    suspend fun eventCount(): Int = eventLogDao.countAll()
     val allTags: Flow<List<TagEntity>> = tagDao.getAllTags()
     val allDevices: Flow<List<DeviceEntity>> = deviceDao.getAllDevices()
     val allCharHistory: Flow<List<CharHistoryEntity>> = charHistoryDao.getAllCharHistory()
@@ -196,6 +197,11 @@ class RpgRepository(
     suspend fun insertCharacter(character: CharacterEntity) {
         characterDao.insertCharacter(character)
         markLocalSaved()
+    }
+
+    /** Name or face: only these change, and the change is stamped, else the next sync takes it back. */
+    suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) {
+        userEdit { characterDao.insertCharacter(change(getCharacterSync()).copy(updatedAt = hlcClock.now())); true }
     }
 
     // Stage 3 / T3.5 (D12, opus-review finding #3): the ordinal a genuinely NEW, locally-created

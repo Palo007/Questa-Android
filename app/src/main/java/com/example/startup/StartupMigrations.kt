@@ -155,7 +155,8 @@ class InstallStamp(private val file: File) {
     fun write(value: String) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(value)
+        // Forced to the disk: an empty stamp after a power loss would read as a copy from another phone.
+        java.io.FileOutputStream(tmp).use { it.write(value.toByteArray()); it.fd.sync() }
         if (!tmp.renameTo(file)) {
             file.delete()
             if (!tmp.renameTo(file)) throw java.io.IOException("install stamp rename failed")

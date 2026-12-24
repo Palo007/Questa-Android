@@ -381,6 +381,8 @@ object SerializationEngine {
         for ((k, v) in typed) if (!base.containsKey(k) && v != null) put(k, v)
     }
 
+    private fun missedOnOf(e: JsonElement?): Int? = (e as? JsonPrimitive)?.let { it.intOrNull ?: it.content.toIntOrNull() }
+
     private fun numberOf(e: JsonElement): Double? {
         val p = e as? JsonPrimitive ?: return null
         if (p.isString || p is JsonNull) return null
@@ -453,10 +455,32 @@ object SerializationEngine {
 
     private fun parseChecklist(rows: JsonArray): List<ChecklistItem> = rows.mapNotNull { (it as? JsonObject)?.let(::parseChecklistItem) }
 
+    /**
+     * Subtasks saved before they had ids get the same id on every device (app.js `migrate`). With a
+     * random one the merge took them for subtasks without id and dropped them.
+     */
+    private fun withSubtaskIds(taskId: String, rows: JsonArray): JsonArray {
+        val seen = HashMap<String, Int>()
+        return JsonArray(rows.map { c ->
+            if (c !is JsonObject) return@map c
+            val text = c["text"]?.takeIf(SyncSubset::jsTruthy)?.let { com.example.data.sync.merge.Js.jsString(it) } ?: ""
+            val occurrence = seen[text] ?: 0
+            seen[text] = occurrence + 1
+            if (SyncSubset.jsTruthy(c["id"])) c else JsonObject(c + ("id" to JsonPrimitive(legacySubtaskId(taskId, text, occurrence))))
+        })
+    }
+
+    /** app.js `legacySubtaskId`. */
+    private fun legacySubtaskId(taskId: String, text: String, occurrence: Int): String {
+        var h = 5381L
+        for (ch in "$taskId\u001f$text\u001f$occurrence") h = ((h * 33) and 0xFFFFFFFFL) xor ch.code.toLong()
+        return "lg-" + h.toString(36)
+    }
+
     fun parseChecklistItem(obj: JsonObject): ChecklistItem {
         return ChecklistItem(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            text = (obj["text"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            text = (obj["text"] as? JsonPrimitive)?.contentOrNull ?: "",
             done = (obj["done"] as? JsonPrimitive)?.booleanOrNull ?: false,
             touchedAt = (obj["touchedAt"] as? JsonPrimitive)?.longOrNull,
             extraJson = encodeExtraJson(obj)
@@ -542,9 +566,9 @@ object SerializationEngine {
     fun parseCharacterEntity(obj: JsonObject): CharacterEntity {
         return CharacterEntity(
             id = 1,
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "Adventurer",
-            face = (obj["face"] as? JsonPrimitive)?.content ?: "🧙",
-            cls = (obj["cls"] as? JsonPrimitive)?.content ?: "Warrior",
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "Adventurer",
+            face = (obj["face"] as? JsonPrimitive)?.contentOrNull ?: "🧙",
+            cls = (obj["cls"] as? JsonPrimitive)?.contentOrNull ?: "Warrior",
             lvl = (obj["lvl"] as? JsonPrimitive)?.intOrNull ?: 1,
             xp = (obj["xp"] as? JsonPrimitive)?.intOrNull ?: 0,
             hp = (obj["hp"] as? JsonPrimitive)?.doubleOrNull ?: 50.0,
@@ -595,6 +619,7 @@ object SerializationEngine {
      * [buildChecklistItemJson]/[buildGrantedRewardJson] so THEIR extras travel forward too.
      */
     fun buildTaskHistoryPointJson(h: TaskHistoryPoint): JsonObject {
+        val original = parseExtraJson(h.extraJson)
         val fresh = buildJsonObject {
             put("date", JsonPrimitive(h.date))
             h.value?.let { put("value", CanonicalJson.jsonNumber(it)) }
@@ -613,7 +638,12 @@ object SerializationEngine {
                 put("repeat", JsonArray(rp.map { JsonPrimitive(it) }))
             }
         }
-        return overlayJson(parseExtraJson(h.extraJson), fresh)
+        val typed = mapOf( // cleared = gone, as in [buildTaskJson]
+            "reward" to keepOrTyped(original, "reward", h.reward?.let { buildGrantedRewardJson(it) }) { o -> h.reward == null && o !is JsonObject },
+            "completed" to keepOrTyped(original, "completed", h.completed?.let { JsonPrimitive(it) }) { (it as? JsonPrimitive)?.booleanOrNull == h.completed },
+            "scored" to keepOrTyped(original, "scored", h.scored?.let { JsonPrimitive(it) }) { (it as? JsonPrimitive)?.booleanOrNull == h.scored },
+        )
+        return applyTyped(overlayJson(original, fresh), typed)
     }
 
     /** Parse counterpart of [buildTaskHistoryPointJson]; stamps `extraJson` from [obj] itself. */
@@ -716,6 +746,14 @@ object SerializationEngine {
             if (remindersTyped == null) converters.toReminderSpecList(o.toString()) == null
             else StableJson.deepEqual(o, remindersTyped)
         }
+        // A cleared value must not come back from the stored original: un-ticking left the old doneAt.
+        typed["doneAt"] = keepOrTyped(original, "doneAt", t.doneAt?.let { JsonPrimitive(it) }) { (it as? JsonPrimitive)?.longOrNull == t.doneAt }
+        typed["missedOn"] = keepOrTyped(original, "missedOn", t.missedOn?.let { JsonPrimitive(it) }) { missedOnOf(it) == t.missedOn }
+        typed["repeat"] = keepOrTyped(original, "repeat", t.repeat?.let { r -> JsonArray(r.map { JsonPrimitive(it) }) }) { o ->
+            (o as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.booleanOrNull } == t.repeat
+        }
+        typed["resetFreq"] = keepOrTyped(original, "resetFreq", t.resetFreq?.let { JsonPrimitive(it) }) { (it as? JsonPrimitive)?.contentOrNull == t.resetFreq }
+        typed["repsPerTap"] = keepOrTyped(original, "repsPerTap", t.repsPerTap?.let { JsonPrimitive(it) }) { (it as? JsonPrimitive)?.intOrNull == t.repsPerTap }
         typed["completedAt"] = keepOrTyped(original, "completedAt", t.completedAt?.let { JsonPrimitive(it) }) { numberOf(it) == t.completedAt?.toDouble() }
         typed["doneDay"] = keepOrTyped(original, "doneDay", t.doneDay?.let { JsonPrimitive(it) }) { numberOf(it) == t.doneDay?.toDouble() }
         typed["cResetOn"] = keepOrTyped(original, "cResetOn", t.cResetOn?.let { JsonPrimitive(it) }) { numberOf(it) == t.cResetOn?.toDouble() }
@@ -750,7 +788,7 @@ object SerializationEngine {
     fun parseTaskEntity(obj: JsonObject): TaskEntity {
         // One odd value (a weekday 1 or null, a row that is no object) must not refuse the task: that
         // stopped every sync and every import. Weekdays are read as JavaScript does, such rows are skipped.
-        val checklist = (obj["checklist"] as? JsonArray)?.let(::parseChecklist) ?: emptyList()
+        val checklist = (obj["checklist"] as? JsonArray)?.let { parseChecklist(withSubtaskIds((obj["id"] as? JsonPrimitive)?.content ?: "", it)) } ?: emptyList()
 
         // WP-8.3 (PX-24): Opti's key is `_gr`; `gr` is only read from files older Kotlin builds wrote.
         val grObj = obj["_gr"] as? JsonObject ?: (if (obj.containsKey("_gr")) null else obj["gr"] as? JsonObject)
@@ -764,11 +802,11 @@ object SerializationEngine {
         } ?: emptyList()
 
         return TaskEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            type = (obj["type"] as? JsonPrimitive)?.content ?: "todo",
-            title = (obj["title"] as? JsonPrimitive)?.content ?: "Untitled",
-            notes = (obj["notes"] as? JsonPrimitive)?.content ?: "",
-            difficulty = (obj["difficulty"] as? JsonPrimitive)?.content ?: "easy",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            type = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: "todo",
+            title = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Untitled",
+            notes = (obj["notes"] as? JsonPrimitive)?.contentOrNull ?: "",
+            difficulty = (obj["difficulty"] as? JsonPrimitive)?.contentOrNull ?: "easy",
             value = (obj["value"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
             done = (obj["done"] as? JsonPrimitive)?.booleanOrNull ?: false,
             // v7 (D9): null = absent.
@@ -780,7 +818,7 @@ object SerializationEngine {
             createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             doneAt = (obj["doneAt"] as? JsonPrimitive)?.longOrNull,
-            missedOn = (obj["missedOn"] as? JsonPrimitive)?.intOrNull ?: (obj["missedOn"] as? JsonPrimitive)?.content?.toIntOrNull(),
+            missedOn = missedOnOf(obj["missedOn"]),
             cUp = (obj["cUp"] as? JsonPrimitive)?.intOrNull ?: 0,
             cDown = (obj["cDown"] as? JsonPrimitive)?.intOrNull ?: 0,
             resetFreq = (obj["resetFreq"] as? JsonPrimitive)?.contentOrNull,
@@ -823,13 +861,13 @@ object SerializationEngine {
 
     fun parseRewardEntity(obj: JsonObject): RewardEntity {
         return RewardEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            title = (obj["title"] as? JsonPrimitive)?.content ?: "Untitled",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            title = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Untitled",
             // [DEFERRED_OPEN_QUESTION] review 45 finding 1: an infinite cost goes on the wire as
             // `"cost":null` (as Opti's JSON.stringify). Opti then shows "null gold" and buys it for
             // Number(null)=0; this read falls back to 10. Kept as is until cost can hold null.
             cost = (obj["cost"] as? JsonPrimitive)?.doubleOrNull ?: 10.0,
-            notes = (obj["notes"] as? JsonPrimitive)?.content ?: "",
+            notes = (obj["notes"] as? JsonPrimitive)?.contentOrNull ?: "",
             createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             extraJson = encodeExtraJson(obj)
@@ -849,9 +887,9 @@ object SerializationEngine {
 
     fun parseTagEntity(obj: JsonObject): TagEntity {
         return TagEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "",
-            color = (obj["color"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "",
+            color = (obj["color"] as? JsonPrimitive)?.contentOrNull ?: "",
             createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             extraJson = encodeExtraJson(obj)
@@ -869,8 +907,8 @@ object SerializationEngine {
 
     fun parseDeviceEntity(obj: JsonObject): DeviceEntity {
         return DeviceEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: "",
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: "",
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "",
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
             extraJson = encodeExtraJson(obj)
         )
@@ -1173,7 +1211,7 @@ object SerializationEngine {
         val deletionsList = detokSnap["deletions"] as? JsonArray ?: jsonArrayOf()
         val deletions = deletionsList.map { item ->
             val obj = item as JsonObject
-            val id = (obj["id"] as? JsonPrimitive)?.content ?: ""
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: ""
             val at = (obj["at"] as? JsonPrimitive)?.longOrNull ?: 0L
             id to at
         }.filter { it.first.isNotEmpty() }

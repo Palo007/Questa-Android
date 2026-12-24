@@ -22,6 +22,17 @@ class Converters {
     // back to that default instead of throwing and losing the whole surrounding list/object.
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
+    /** What cannot be read is left out alone: an empty list would be saved and synced at the next tap. */
+    private inline fun <reified T> readList(value: String?): List<T> {
+        if (value.isNullOrEmpty()) return emptyList()
+        return try {
+            json.decodeFromString(value)
+        } catch (e: Exception) {
+            val rows = try { json.parseToJsonElement(value) as? JsonArray } catch (e: Exception) { null }
+            rows.orEmpty().mapNotNull { try { json.decodeFromJsonElement<T>(it) } catch (e: Exception) { null } }
+        }
+    }
+
     // CR-KT-015: task attachments, stored in the wire item shape (AttachmentJson).
     @TypeConverter
     fun fromAttachments(value: List<Attachment>?): String =
@@ -43,14 +54,7 @@ class Converters {
     }
 
     @TypeConverter
-    fun toChecklist(value: String?): List<ChecklistItem> {
-        if (value.isNullOrEmpty()) return emptyList()
-        return try {
-            json.decodeFromString(value)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun toChecklist(value: String?): List<ChecklistItem> = readList(value)
 
     @TypeConverter
     fun fromRepeatList(value: List<Boolean>?): String? {
@@ -90,14 +94,7 @@ class Converters {
     }
 
     @TypeConverter
-    fun toStringList(value: String?): List<String> {
-        if (value.isNullOrEmpty()) return emptyList()
-        return try {
-            json.decodeFromString(value)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun toStringList(value: String?): List<String> = readList(value)
 
     @TypeConverter
     fun fromTaskHistoryList(value: List<TaskHistoryPoint>?): String {
@@ -105,14 +102,7 @@ class Converters {
     }
 
     @TypeConverter
-    fun toTaskHistoryList(value: String?): List<TaskHistoryPoint> {
-        if (value.isNullOrEmpty()) return emptyList()
-        return try {
-            json.decodeFromString(value)
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun toTaskHistoryList(value: String?): List<TaskHistoryPoint> = readList(value)
 
     // WP-8.2 (schema v7): DayStamp is a plain Int typealias (com.example.data.clock.DayStamp), so
     // it needs no converter of its own for scalar columns -- only for SyncPrefsEntity.pausedDays,

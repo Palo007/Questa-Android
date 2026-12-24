@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -108,6 +109,23 @@ class BootGateOpensTest {
         assertTrue("a configured arm waits for the round or the timer", BootGate.pending.value)
         BootGate.onFirstRoundSettled(null)
         assertFalse(BootGate.pending.value)
+    }
+
+    /** An error on the new day (a full disk) closed the app at every start. */
+    @Test fun aFailingNewDay_isShown_andTriedAgainAtTheNextStart() = runTest {
+        val day = at(2026, 9, 25, 9)
+        GateFixture(this, day)
+        var runs = 0; var drained = 0
+        BootGate.bindStartDay { if (++runs == 1) throw IllegalStateException("disk full") }
+        BootGate.bindTapDrain { drained++ }
+        BootGate.bootStartDay(configured = false, barrierDone = true); advanceUntilIdle()
+        assertEquals("disk full", BootGate.startDayError.value)
+        assertEquals("waiting taps are kept for the right day", 0, drained)
+        BootGate.onForeground(day); advanceUntilIdle()
+        assertEquals(2, runs); assertEquals(1, drained)
+        assertEquals(null, BootGate.startDayError.value)
+        BootGate.onForeground(day); advanceUntilIdle()
+        assertEquals("once is enough", 2, runs)
     }
 
     @Test fun lockSkip_opens() = runTest {

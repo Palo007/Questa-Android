@@ -397,12 +397,16 @@ class SectionImporter(
             val next = ImportStamper.stamp(local, ExportSections.subsetOf(tgt), keys, mode, syncDataStore.isDropboxEnabled.first()) { repository.hlcClock.now() }
             val applied = localState.applyDiff(local, next)
             val prefsTouched = full && replacing || (Section.PREFS in keys && ExportSections.has(Section.PREFS, data))
-            if (prefsTouched) writePrefsOverlay(tgt, if (full && replacing) tgt else null)
+            if (prefsTouched) writeExtras(tgt, if (full && replacing) tgt else null)
             if (Section.EVENTS in keys && data["events"] is JsonArray) {
-                val u = unionAddEvents((data["events"] as JsonArray).mapNotNull { it as? JsonObject })
-                eventsAdded = u.added; eventsSkipped = u.skipped; eventsFailed = u.failed
+                val rows = data["events"] as JsonArray
+                val events = rows.filterIsInstance<JsonObject>()
+                val u = unionAddEvents(events)
+                eventsAdded = u.added; eventsSkipped = u.skipped; eventsFailed = u.failed + rows.size - events.size
             }
             if (applied || prefsTouched) repository.stampLocalSaved()
+            // The settings are no part of the transaction: written last, a failed import leaves them as they were.
+            if (prefsTouched) writeSettings(tgt["prefs"] as? JsonObject ?: JsonObject(emptyMap()))
             applied || prefsTouched
         }
         if (changed) repository.noteImported()
@@ -423,11 +427,10 @@ class SectionImporter(
     }
 
     /**
-     * The non-wire prefs of the new `S`: the snapshot-extras overlay (all prefs, and on a full
-     * replace the whole file `S`), `autoBackupEnabled` (with the `migrate()` backfill from
-     * `exportIntervalDays`) and `lastExportTs`. [wholeS] non-null = full replace.
+     * The non-wire prefs of the new `S` in the snapshot-extras overlay: all prefs, and on a full
+     * replace the whole file `S` ([wholeS] non-null).
      */
-    private suspend fun writePrefsOverlay(tgt: JsonObject, wholeS: JsonObject?) {
+    private suspend fun writeExtras(tgt: JsonObject, wholeS: JsonObject?) {
         val prefs = tgt["prefs"] as? JsonObject ?: JsonObject(emptyMap())
         val extras: JsonObject = if (wholeS != null) wholeS else {
             val cur = SerializationEngine.parseExtraJson(repository.getSnapshotExtrasJson())
@@ -437,6 +440,10 @@ class SectionImporter(
             JsonObject(m)
         }
         repository.saveSnapshotExtrasJson(SerializationEngine.encodeExtraJson(extras))
+    }
+
+    /** `autoBackupEnabled` (with the `migrate()` backfill from `exportIntervalDays`), `lastExportTs` and the UI settings. */
+    private suspend fun writeSettings(prefs: JsonObject) {
         uiPrefs?.write(prefs)
         val ab = prefs["autoBackupEnabled"]
         backupPrefs.setAutoBackupEnabled(
@@ -503,7 +510,7 @@ class SectionImporter(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // best-effort per record, as the pre-Stage-8 import
+                failed++ // the others are still imported
             }
         }
         return UnionAdd(added, skipped, failed)

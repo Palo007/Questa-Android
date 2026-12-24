@@ -310,9 +310,13 @@ class SingleFlightTest : RoundTestBase() {
         val entered = CompletableDeferred<Unit>()
         val holder = async { SyncLock.singleFlight(SyncTrigger.MANUAL) { entered.complete(Unit); release.await(); SyncResult.Ok } }
         entered.await()
+        val settled = mutableListOf<SyncResult?>()
+        SyncLock.onSettled = { settled += it }
         assertNull("lock-skip", SyncLock.singleFlight(SyncTrigger.WORKER) { SyncResult.Ok })
+        assertEquals("the new day still waits for the running round", emptyList<SyncResult?>(), settled)
         release.complete(Unit)
         assertEquals(SyncResult.Ok, holder.await())
+        assertEquals(listOf<SyncResult?>(SyncResult.Ok), settled)
     }
 
     @Test fun manualWaitsForTheLock_neverOverlaps() = runBlocking {

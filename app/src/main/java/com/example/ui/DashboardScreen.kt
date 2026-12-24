@@ -162,7 +162,6 @@ fun DashboardScreen(
     val characterState by viewModel.character.collectAsState()
     val tasksState by viewModel.allTasks.collectAsState()
     val rewardsState by viewModel.allRewards.collectAsState()
-    val logsState by viewModel.allLogs.collectAsState()
     val levelUpEvent by viewModel.levelUpEvent.collectAsState()
     val deathEvent by viewModel.deathEvent.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -878,15 +877,17 @@ fun DashboardScreen(
                                     },
                                 )
                                 // CR-KT-012: the Activity tab. Settings' feed filters stay the only source of truth.
-                                5 -> com.example.ui.activity.ActivityScreen(
-                                    logs = logsState,
-                                    feedFilters = settingsUi.feed,
-                                    nav = activityNav,
-                                    onNavChange = { activityNav = it },
-                                    onToggleDiag = { hide -> settingsViewModel.setHideSyncDiag(hide) },
-                                    zone = analyticsViewModel.zone(),
-                                    nowMs = analyticsViewModel.nowMs,
-                                )
+                                5 -> viewModel.allLogs.collectAsState().value?.let { logs ->
+                                    com.example.ui.activity.ActivityScreen(
+                                        logs = logs,
+                                        feedFilters = settingsUi.feed,
+                                        nav = activityNav,
+                                        onNavChange = { activityNav = it },
+                                        onToggleDiag = { hide -> settingsViewModel.setHideSyncDiag(hide) },
+                                        zone = analyticsViewModel.zone(),
+                                        nowMs = analyticsViewModel.nowMs,
+                                    )
+                                }
                             }
                         }
 

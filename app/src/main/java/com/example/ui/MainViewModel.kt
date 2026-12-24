@@ -28,6 +28,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -170,34 +171,42 @@ class MainViewModel(
         viewModelScope.launch { syncDataStore.saveUiRewardSort(value) }
     }
 
+    private val scrollSaves = HashMap<String, Job>()
+
+    /** Each save writes the whole settings file, so it waits until the list stands still. */
+    private fun saveScroll(tab: String, save: suspend () -> Unit) {
+        scrollSaves[tab]?.cancel()
+        scrollSaves[tab] = viewModelScope.launch { delay(400); save() }
+    }
+
     fun setHabitsScroll(index: Int, offset: Int) {
         _habitsScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiHabitsScroll(index, offset) }
+        saveScroll("habits") { syncDataStore.saveUiHabitsScroll(index, offset) }
     }
 
     fun setDailiesScroll(index: Int, offset: Int) {
         _dailiesScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiDailiesScroll(index, offset) }
+        saveScroll("dailies") { syncDataStore.saveUiDailiesScroll(index, offset) }
     }
 
     fun setTodosScroll(index: Int, offset: Int) {
         _todosScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiTodosScroll(index, offset) }
+        saveScroll("todos") { syncDataStore.saveUiTodosScroll(index, offset) }
     }
 
     fun setRewardsScroll(index: Int, offset: Int) {
         _rewardsScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiRewardsScroll(index, offset) }
+        saveScroll("rewards") { syncDataStore.saveUiRewardsScroll(index, offset) }
     }
 
     fun setAnalyticsScroll(index: Int, offset: Int) {
         _analyticsScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiAnalyticsScroll(index, offset) }
+        saveScroll("analytics") { syncDataStore.saveUiAnalyticsScroll(index, offset) }
     }
 
     fun setLogsScroll(index: Int, offset: Int) {
         _logsScroll.value = ScrollPosition(index, offset)
-        viewModelScope.launch { syncDataStore.saveUiLogsScroll(index, offset) }
+        saveScroll("logs") { syncDataStore.saveUiLogsScroll(index, offset) }
     }
 
     val character: StateFlow<CharacterEntity?> = repository.character
@@ -453,6 +462,9 @@ class MainViewModel(
         SheetBind.holder = this
 
         viewModelScope.launch {
+            BootGate.startDayError.collect { if (it != null) _toasts.emit("The new day could not be started: $it") }
+        }
+        viewModelScope.launch {
             syncDataStore.uiSearchQuery.collect { searchQuery.value = it }
         }
         viewModelScope.launch {
@@ -592,11 +604,12 @@ class MainViewModel(
             initialValue = emptyList()
         )
 
-    val allLogs: StateFlow<List<EventLogEntity>> = repository.allLogs
+    /** null until loaded. Only for the Activity tab: while it is watched, every tap reads the whole log again. */
+    val allLogs: StateFlow<List<EventLogEntity>?> = repository.allLogs
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
+            initialValue = null
         )
 
     // Dropbox synchronization state
@@ -1132,9 +1145,11 @@ class MainViewModel(
      *  deleted by a sync while the sheet was open is not brought back (Opti's -1 guard). */
     fun editReward(id: String, title: String, cost: Double, notes: String) {
         viewModelScope.launch {
-            val cur = repository.getAllRewardsSync().firstOrNull { it.id == id }
-            if (cur == null) { _toasts.tryEmit("That reward no longer exists"); return@launch }
-            repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+            repository.inTransaction {
+                val cur = repository.getAllRewardsSync().firstOrNull { it.id == id }
+                if (cur == null) _toasts.tryEmit("That reward no longer exists")
+                else repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+            }
         }
     }
 
