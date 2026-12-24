@@ -806,6 +806,10 @@ class RpgRepository(
     fun observeTask(id: String): Flow<TaskEntity?> = taskDao.getTaskById(id)
     suspend fun deleteTaskRowOnly(id: String) = taskDao.deleteTaskByIdInternal(id)
     suspend fun deleteRewardRowOnly(id: String) = rewardDao.deleteRewardByIdInternal(id)
+    /** Sync only: the position alone, no stamp and no new sync. */
+    suspend fun setTaskOrderIndex(id: String, at: Long) = taskDao.updateOrderIndex(id, at)
+    suspend fun setRewardOrderIndex(id: String, at: Long) = rewardDao.updateOrderIndex(id, at)
+    suspend fun setTagOrderIndex(id: String, at: Long) = tagDao.updateOrderIndex(id, at)
     suspend fun deleteTagRowOnly(id: String) = tagDao.deleteTagByIdInternal(id)
     suspend fun deleteTombstoneRowOnly(id: String) = tombstoneDao.deleteTombstoneById(id)
     suspend fun deleteDeviceRowOnly(id: String) = deviceDao.deleteDeviceById(id)

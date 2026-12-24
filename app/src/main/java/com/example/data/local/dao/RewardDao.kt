@@ -35,6 +35,9 @@ interface RewardDao {
     @Delete
     suspend fun deleteRewardInternal(reward: RewardEntity)
 
+    @Query("UPDATE rewards SET orderIndex = :at WHERE id = :id AND orderIndex <> :at")
+    suspend fun updateOrderIndex(id: String, at: Long)
+
     @Query("DELETE FROM rewards WHERE id = :id")
     suspend fun deleteRewardByIdInternal(id: String)
 
