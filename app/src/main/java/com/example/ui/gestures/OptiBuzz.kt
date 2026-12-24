@@ -47,8 +47,7 @@ class DeviceBuzz(
                     @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 }
                 if (vib != null && vib.hasVibrator()) {
-                    if (Build.VERSION.SDK_INT >= 26) vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-                    else @Suppress("DEPRECATION") vib.vibrate(ms)
+                    vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
                     return
                 }
             }

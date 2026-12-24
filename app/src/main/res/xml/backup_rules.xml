@@ -12,6 +12,9 @@
     <exclude domain="file" path="datastore/questa_device_maintenance.preferences_pb" />
     <!-- CR-KT-022: device-only completion-backfill flag never leaves the device. -->
     <exclude domain="file" path="datastore/questa_completion_backfill.preferences_pb" />
+    <!-- Pictures can push the app over the 25 MB limit of Google's backup, and then nothing at all is
+         saved. They are in Dropbox when sync is on. -->
+    <exclude domain="file" path="attachments" />
     <!-- WP-8.1 review: the DataStore file questa_sync_preferences is NOT excluded on purpose.
          It holds non-secret sync state that a restore must keep (device id, base, local
          deletions, HLC, APP_KEY_OF_DATA, UI prefs). Until WP-8.21 runs TokenMigration it can

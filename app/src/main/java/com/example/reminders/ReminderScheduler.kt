@@ -32,7 +32,7 @@ interface ArmedKeyStore {
  * alarm from the items: stale keys are cancelled, each item gets its next slot
  * ([ReminderEngine.nextFireMs]) or is cancelled when it has none.
  *
- * Tiers (minSdk 24): API 31+ with exact permission -> setExactAndAllowWhileIdle; API 31+ without
+ * Tiers (minSdk 26): API 31+ with exact permission -> setExactAndAllowWhileIdle; API 31+ without
  * -> setAndAllowWhileIdle; API 23-30 -> setExactAndAllowWhileIdle; older -> setExact. A
  * SecurityException (permission revoked mid-flight) falls back to set.
  */
