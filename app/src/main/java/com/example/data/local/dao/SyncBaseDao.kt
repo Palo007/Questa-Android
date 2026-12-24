@@ -13,8 +13,32 @@ import com.example.data.local.entities.SyncBaseEntity
  */
 @Dao
 interface SyncBaseDao {
-    @Query("SELECT * FROM sync_base WHERE id = 0 LIMIT 1")
-    suspend fun read(): SyncBaseEntity?
+    /**
+     * The base row. Android hands rows over in a window of about 2 MB; a longer one cannot be read at
+     * all, and then every round and every force action fails. So the text comes in pieces.
+     */
+    @Transaction
+    suspend fun read(): SyncBaseEntity? = readInPieces(PIECE)
+
+    @Transaction
+    suspend fun readInPieces(size: Int): SyncBaseEntity? {
+        val head = head() ?: return null
+        val json = StringBuilder(head.json) // head.json is empty
+        var from = 1
+        while (true) {
+            val part = piece(from, size)
+            if (part.isNullOrEmpty()) return head.copy(json = json.toString())
+            json.append(part)
+            from += size
+        }
+    }
+
+    @Query("SELECT id, appKey, accountId, rev, '' AS json FROM sync_base WHERE id = 0")
+    suspend fun head(): SyncBaseEntity?
+
+    /** [size] characters from [from] on (the first is 1), as SQLite counts them. */
+    @Query("SELECT substr(json, :from, :size) FROM sync_base WHERE id = 0")
+    suspend fun piece(from: Int, size: Int): String?
 
     @Transaction
     suspend fun writeAtomic(appKey: String, accountId: String?, rev: String, frozenJson: String) {
@@ -33,4 +57,9 @@ interface SyncBaseDao {
 
     @Query("DELETE FROM sync_base")
     suspend fun wipe()
+
+    companion object {
+        /** Characters: at most 1.6 MB, a character has up to 4 bytes. */
+        const val PIECE = 400_000
+    }
 }
