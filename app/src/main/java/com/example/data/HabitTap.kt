@@ -84,13 +84,14 @@ internal suspend fun RpgRepository.applyHabitTapWith(
     scoreTap: suspend (TaskEntity, Int, String, Long, String, String) -> TaskEntity,
 ): TapResult = try {
     val deviceId = deviceIdForTaps()
-    inTransaction {
-        if (rec.uid in getUidsInRangeSync(rec.ts, rec.ts)) return@inTransaction TapResult.ALREADY_APPLIED
+    // Marked as saved once, after the commit, as in RpgRepository.userEdit.
+    val result = inTransaction { syncApplying {
+        if (rec.uid in getUidsInRangeSync(rec.ts, rec.ts)) return@syncApplying TapResult.ALREADY_APPLIED
         val dir = when (rec.dir) { 1 -> 1; -1 -> -1; else -> 0 }
         val t = getTaskByIdSync(rec.habitId)
-        if (!quickLogTargetOk(t, dir)) return@inTransaction TapResult.UNKNOWN
+        if (!quickLogTargetOk(t, dir)) return@syncApplying TapResult.UNKNOWN
         val gated = try { gateBlocks() } catch (e: Exception) { true }
-        if (gated) return@inTransaction TapResult.GATED
+        if (gated) return@syncApplying TapResult.GATED
         t!!
         if (localDayKey(rec.ts, zone) == localDayKey(nowMs, zone)) {
             val fresh = inNewPeriod(t, nowMs, zone)
@@ -116,7 +117,9 @@ internal suspend fun RpgRepository.applyHabitTapWith(
             ))
             TapResult.EVENT_ONLY
         }
-    }
+    } }
+    if (result == TapResult.APPLIED || result == TapResult.EVENT_ONLY) markLocalSaved()
+    result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

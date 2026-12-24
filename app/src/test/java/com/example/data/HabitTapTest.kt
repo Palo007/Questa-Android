@@ -1,10 +1,14 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.boot.BootGate
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.RoundDevice
+import com.example.data.sync.SyncDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -215,5 +220,61 @@ class LocalTapQueueTest : TapTestBase() {
         BootGate.bootStartDay(configured = true, barrierDone = true)
         q.enqueue(rec("dup")); q.enqueue(rec("dup"))
         assertEquals(1, q.pending().size)
+    }
+}
+
+/** One action of the user marks the local save once, after the commit; a rolled back one never. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SaveIsMarkedOnceTest : TapTestBase() {
+    private val file = File.createTempFile("ds_count", ".preferences_pb").also { it.delete() }
+
+    /** Counts the edits that move localSavedAt: each one writes the whole settings file. */
+    private class Counting(private val real: DataStore<Preferences>) : DataStore<Preferences> {
+        @Volatile var marks = 0
+        override val data get() = real.data
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = real.updateData { old ->
+            val next = transform(old)
+            if (next[SyncDataStore.LOCAL_SAVED_AT] != old[SyncDataStore.LOCAL_SAVED_AT]) marks++
+            next
+        }
+    }
+
+    private val store = Counting(PreferenceDataStoreFactory.create(produceFile = { file }))
+    private val counted by lazy {
+        val db = dev.db
+        RpgRepository(
+            db.characterDao(), db.taskDao(), db.rewardDao(), db.eventLogDao(), db.tagDao(), db.deviceDao(),
+            db.charHistoryDao(), db.tombstoneDao(), db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
+            SyncDataStore(context, store), db, dev.hlc
+        )
+    }
+
+    @After fun deleteFile() { file.delete() }
+
+    @Test fun aTap_marksOnce_aRolledBackTap_never() = runBlocking {
+        counted.getCharacterSync()
+        store.marks = 0
+        assertEquals(TapResult.APPLIED, counted.applyHabitTap(rec("a"), at(25, 12), ZONE) { false })
+        assertEquals(1, store.marks)
+        assertEquals(TapResult.EVENT_ONLY, counted.applyHabitTap(rec("b", ts = at(24, 8)), at(25, 12), ZONE) { false })
+        assertEquals(2, store.marks)
+        val noRise: suspend (TaskEntity, Int, String, Long, String, String) -> TaskEntity = { t, d, u, ts, s, dv ->
+            counted.scoreHabitTapped(t, d, u, ts, s, dv)
+            t
+        }
+        assertEquals(TapResult.ERROR, counted.applyHabitTapWith(rec("c"), at(25, 12), ZONE, { false }, noRise))
+        assertEquals("nothing was saved", 2, store.marks)
+    }
+
+    @Test fun manyRowsInOneUserEdit_markOnce() = runBlocking {
+        store.marks = 0
+        counted.userEdit {
+            counted.getAllTasksSync().forEachIndexed { i, t -> counted.updateTask(t.copy(orderIndex = 10L + i)) }
+            true
+        }
+        assertEquals(1, store.marks)
+        counted.userEdit { false }
+        assertEquals("nothing written, nothing marked", 1, store.marks)
     }
 }

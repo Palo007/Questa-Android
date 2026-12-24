@@ -119,7 +119,7 @@ class RpgRepository(
      * result in one, too: a row read before that and written after it would undo, on all devices, what
      * the round brought. True = [block] wrote something; the local save is marked once, after the commit.
      */
-    private suspend fun userEdit(block: suspend () -> Boolean): Boolean {
+    suspend fun userEdit(block: suspend () -> Boolean): Boolean {
         val wrote = inTransaction { syncApplying(block) }
         if (wrote) markLocalSaved()
         return wrote
@@ -144,7 +144,7 @@ class RpgRepository(
     // a moment that never truly reflects "local genuinely knew about this record's current state
     // as of now", which is exactly the guard's precondition for treating a local disagreement as
     // authoritative rather than a stale/reverted read.
-    private suspend fun markLocalSaved() {
+    internal suspend fun markLocalSaved() {
         // WP-8.6: skipped while a merge is applied (Opti SYNC_APPLYING); stamped from the HLC,
         // as Opti's `S.__savedAt = now()` (app.js:353). See WP-8.6_NOTES.md, "localSavedAt".
         if (currentCoroutineContext()[SyncApplyingKey] != null) return

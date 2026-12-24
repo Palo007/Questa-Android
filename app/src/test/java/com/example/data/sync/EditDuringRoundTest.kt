@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.RewardEntity
@@ -8,15 +9,26 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.auth.DropboxConfigRule
 import com.example.data.sync.merge.OptiSnapshotMerger
 import com.example.data.sync.merge.SnapshotMerger
+import com.example.ui.analytics.AnalyticsViewModel
+import com.example.ui.analytics.MetricDraft
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -91,4 +103,40 @@ class EditDuringRoundTest {
     @Test fun buyReward() = tapDuringRound(140.0) { repository.buyReward("r1") }
     @Test fun buyPotion() = tapDuringRound(150 - com.example.data.RpgEngine.SHOP_ITEMS.first { it.id == "potion" }.cost.toDouble()) { repository.buyPotion("potion") }
     @Test fun uncompleteTask() = tapDuringRound(150.0) { repository.completeTask("t1"); repository.uncompleteTask("t1") }
+}
+
+/** The custom metrics are one list in one row: saving one must not drop the one a round brings. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SaveMetricDuringRoundTest {
+    @get:Rule val files = TemporaryFolder()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun tearDown() { Dispatchers.resetMain() }
+
+    @Test fun bothMetricsStay() = runBlocking {
+        val d = RoundDevice(ApplicationProvider.getApplicationContext(), "dev-m", dbFile = files.newFile("m.db").also { it.delete() })
+        val repo = d.repository
+        repo.saveMetricsExtrasJson("""[{"id":"m1","name":"Old","keyword":"old"}]""")
+        val vm = AnalyticsViewModel(repo)
+        try {
+            val inside = CompletableDeferred<Unit>()
+            val round = scope.launch {
+                repo.inTransaction {
+                    repo.saveMetricsExtrasJson("""[{"id":"m1","name":"Old","keyword":"old"},{"id":"m2","name":"PC","keyword":"pc"}]""")
+                    inside.complete(Unit)
+                    delay(400) // saveMetric has read by now, or waits
+                }
+            }
+            inside.await()
+            assertTrue(vm.saveMetric(MetricDraft(name = "Phone", keyword = "phone")))
+            round.join(); vm.awaitWrites()
+            val names = SerializationEngine.parseJsonArray(repo.getMetricsExtrasJson()!!).map { it.jsonObject["name"]!!.jsonPrimitive.content }
+            assertEquals(listOf("Old", "PC", "Phone"), names)
+        } finally {
+            vm.viewModelScope.cancel(); scope.cancel(); d.close()
+        }
+    }
 }
