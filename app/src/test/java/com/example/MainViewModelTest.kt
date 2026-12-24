@@ -86,10 +86,9 @@ class MainViewModelTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             syncDataStore
         )
-        val syncManager = SyncManager(context, repository, syncDataStore)
         // WP-8.10: no process lifecycle, so the RYA ON_START caller 2 (which may run startDay and
         // write localSavedAt through a second DataStore instance) stays out of these tests.
-        viewModel = MainViewModel(repository, syncManager, syncDataStore, processLifecycle = null)
+        viewModel = MainViewModel(repository, syncDataStore, processLifecycle = null)
     }
 
     @After
@@ -309,9 +308,8 @@ class MainViewModelTest {
     // ---- Checklist (subtask) reorder -- Phase 2/2b (edit-menu drag reorder) persistence path ----
     // These tests mirror the production call site (DashboardScreen's TaskEditSheet onSave lambda),
     // which builds `task.copy(checklist = reorderedList, updatedAt = System.currentTimeMillis())`
-    // and calls `viewModel.updateTask(updatedTask)` -- `updateTask` itself is a thin passthrough to
-    // `repository.updateTask` and does NOT bump `updatedAt` on its own, so the bump must already be
-    // present on the entity passed in (see MainViewModel.kt updateTask, DashboardScreen.kt onSave).
+    // and saves the row; `repository.updateTask` does NOT bump `updatedAt` on its own, so the bump must already be
+    // present on the entity passed in (see MainViewModel.saveEditedTask).
     private fun checklistItem(id: String, text: String, done: Boolean = false) =
         ChecklistItem(id = id, text = text, done = done)
 
@@ -335,7 +333,7 @@ class MainViewModelTest {
         // like the TaskEditSheet onSave call site does.
         val reordered = listOf(original.checklist[2], original.checklist[0], original.checklist[1])
         val bumpedAt = 5000L
-        viewModel.updateTask(original.copy(checklist = reordered, updatedAt = bumpedAt))
+        repository.updateTask(original.copy(checklist = reordered, updatedAt = bumpedAt))
 
         val after = db.taskDao().getTaskByIdSync("t1")
         assertNotNull(after)
@@ -361,7 +359,7 @@ class MainViewModelTest {
         db.taskDao().insertTask(original)
 
         val reordered = listOf(original.checklist[1], original.checklist[2], original.checklist[0])
-        viewModel.updateTask(original.copy(checklist = reordered, updatedAt = 2000))
+        repository.updateTask(original.copy(checklist = reordered, updatedAt = 2000))
 
         // Simulate an app restart / fresh reload: query the DAO again independently of anything
         // held in memory from the update call above.
@@ -388,7 +386,7 @@ class MainViewModelTest {
         db.taskDao().insertTask(original)
 
         val reordered = listOf(original.checklist[2], original.checklist[0], original.checklist[1])
-        viewModel.updateTask(original.copy(checklist = reordered, updatedAt = 3000))
+        repository.updateTask(original.copy(checklist = reordered, updatedAt = 3000))
 
         val after = db.taskDao().getTaskByIdSync("t1")!!
         val json = SerializationEngine.buildTaskJson(after)
@@ -400,7 +398,7 @@ class MainViewModelTest {
     // ---- Checklist (subtask) `done` toggle -- P11 in-card subtask list persistence path ----
     // Mirrors the production call site (DashboardScreen's InCardSubtaskList Checkbox.onCheckedChange),
     // which builds `task.copy(checklist = updatedList, updatedAt = System.currentTimeMillis())` and
-    // calls `viewModel.updateTask(updatedTask)` -- same passthrough as the reorder path above, so the
+    // saves the row -- same as the reorder path above, so the
     // bump must already be present on the entity passed in.
     @Test
     fun `in-card subtask done toggle via updateTask persists and bumps updatedAt`() = runBlocking {
@@ -420,7 +418,7 @@ class MainViewModelTest {
         // Toggle c2's `done` to true, exactly like InCardSubtaskList's Checkbox onCheckedChange does.
         val toggled = original.checklist.map { if (it.id == "c2") it.copy(done = true) else it }
         val bumpedAt = 4000L
-        viewModel.updateTask(original.copy(checklist = toggled, updatedAt = bumpedAt))
+        repository.updateTask(original.copy(checklist = toggled, updatedAt = bumpedAt))
 
         val after = db.taskDao().getTaskByIdSync("t1")
         assertNotNull(after)
@@ -465,7 +463,7 @@ class MainViewModelTest {
 
         // Edit habit to "weekly"
         val habit = db.taskDao().getAllTasksSync().first { it.type == "habit" }
-        viewModel.updateTask(habit.copy(resetFreq = "weekly"))
+        repository.updateTask(habit.copy(resetFreq = "weekly"))
         awaitAssert {
             val updated = db.taskDao().getTaskByIdSync(habit.id)
             assertEquals("weekly", updated?.resetFreq)
@@ -502,15 +500,14 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `unlinkDropbox runs the full disconnect and keeps the base (D8)`() = runBlocking {
+    fun `disconnect runs the full disconnect and keeps the base (D8)`() = runBlocking {
         // WP-8.1 integrator patch: was syncDataStore.clearDropbox(), which wiped the base and left
         // ACCOUNT_ID / AUTH_STATE / the encrypted tokens behind.
         val ds = SyncDataStore(ApplicationProvider.getApplicationContext<Context>())
         ds.markLinked("dbid:x")
         ds.saveSyncMetadata("rev-keep", "{\"base\":1}")
-        viewModel.unlinkDropbox()
+        SyncManager(ApplicationProvider.getApplicationContext<Context>(), repository, ds).disconnect()
         awaitAssert {
-            assertEquals("Dropbox unlinked.", viewModel.syncStatus.value)
             assertNull(ds.getAccountId())
             assertEquals(com.example.data.sync.auth.AuthState.NOT_LINKED, ds.authState.first())
             assertFalse(ds.isDropboxEnabled.first())

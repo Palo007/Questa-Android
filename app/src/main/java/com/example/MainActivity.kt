@@ -6,12 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TaskEntity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,8 +20,6 @@ import com.example.ui.analytics.AnalyticsViewModel
 import com.example.ui.CardPrefs
 import com.example.ui.DashboardScreen
 import com.example.ui.LocalCardPrefs
-import com.example.ui.LocalUiStatePrefs
-import com.example.ui.UiStatePrefs
 import com.example.ui.MainViewModel
 import com.example.data.attachments.AttachmentRepositoryImpl
 import com.example.ui.attachments.LocalAttachmentRepository
@@ -33,7 +28,6 @@ import com.example.ui.settings.SettingsViewModel
 import com.example.ui.settings.settingsRouteForExtra
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -65,7 +59,7 @@ class MainActivity : ComponentActivity() {
 
     // Initialize MainViewModel with Factory
     val viewModel: MainViewModel by viewModels {
-      MainViewModel.Factory(repository, syncManager, syncDataStore)
+      MainViewModel.Factory(repository, syncDataStore)
     }
     mainViewModel = viewModel
     // WP-8.14: Settings / Analytics ViewModels (factories read the app object).
@@ -86,11 +80,8 @@ class MainActivity : ComponentActivity() {
         // WP-8.14 (PX-88 provider): the card prefs from the DataStore; 8.18's cards read them.
         val cardPrefs by remember { CardPrefs.flow(applicationContext.syncDataStore.data) }
           .collectAsState(initial = CardPrefs())
-        val uiStatePrefs by remember { UiStatePrefs.flow(applicationContext.syncDataStore.data) }
-          .collectAsState(initial = UiStatePrefs())
         CompositionLocalProvider(
           LocalCardPrefs provides cardPrefs,
-          LocalUiStatePrefs provides uiStatePrefs,
           LocalAttachmentRepository provides AttachmentRepositoryImpl.get(applicationContext),
         ) {
           DashboardScreen(
@@ -172,14 +163,12 @@ internal const val STATE_HANDLED_REDIRECT = "questa.handledRedirect"
  * rotation re-delivers the launching intent) is skipped: a used code is never exchanged twice, so
  * its failure path can no longer clear a pending force push. PKCE / state checks are unchanged.
  *
- * [DEFERRED_OPEN_QUESTION] (review 46 F4, pre-existing): when the redirect intent is the task root
- * and the task is reopened from Recents after the activity finished (no saved state), the system
- * re-delivers it with FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY and the old code is exchanged again; a
- * failure then clears a pending force push. Not handled here.
+ * The same for an intent that Recents delivers again (no saved state then): its code is used.
  */
 internal fun takeRedirectOnce(intent: android.content.Intent?, alreadyHandled: String?): String? {
   val data = intent?.dataString ?: return null
   intent.data = null
+  if (intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
   return data.takeIf { it != alreadyHandled }
 }
 
@@ -232,13 +221,18 @@ internal suspend fun seedFirstLaunch(
   repository.getCharacterSync()
 
   if (!gate.shouldSeed()) return
-  if (repository.allTasks.first().isEmpty() && repository.allRewards.first().isEmpty()) {
-    // WP-8.23: the stamps a user-created row gets (MainViewModel.createTask): createdAt from the
-    // physical clock seam, updatedAt from the shared HLC.
-    val createdAt = repository.physicalNow()
-    val updatedAt = repository.hlcClock.now()
-    starterTasks(createdAt, updatedAt).forEach { repository.insertTask(it) }
-    starterRewards(createdAt, updatedAt).forEach { repository.insertReward(it) }
+  // One transaction: leaving the app half way writes nothing, and the next start seeds again.
+  repository.userEdit {
+    val empty = repository.getAllTasksSync().isEmpty() && repository.getAllRewardsSync().isEmpty()
+    if (empty) {
+      // WP-8.23: the stamps a user-created row gets (MainViewModel.createTask): createdAt from the
+      // physical clock seam, updatedAt from the shared HLC.
+      val createdAt = repository.physicalNow()
+      val updatedAt = repository.hlcClock.now()
+      starterTasks(createdAt, updatedAt).forEach { repository.insertTask(it) }
+      starterRewards(createdAt, updatedAt).forEach { repository.insertReward(it) }
+    }
+    empty
   }
   gate.markSeeded()
 }

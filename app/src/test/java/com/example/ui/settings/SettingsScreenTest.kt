@@ -2,7 +2,9 @@ package com.example.ui.settings
 
 import android.app.Application
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -65,6 +67,12 @@ class SettingsScreenTest {
     private fun newVm(b: FakeSettingsBackend = FakeSettingsBackend()) = SettingsViewModel(b).also { vms += it }
 
     @After fun tearDown() { vms.forEach { it.viewModelScope.cancel() } }
+
+    @Test
+    fun `the app key dialog scrolls on a small screen`() {
+        rule.setContent { AppKeyDialog("", "questa://x", {}, {}) }
+        rule.onNodeWithTag("app_key_dialog").assert(hasScrollAction())
+    }
 
     @Test
     fun `not connected - Connect Dropbox and Connect and Force Push`() {
@@ -289,6 +297,12 @@ class FirstConnectDialogTest {
         localTasks = 3, localRewards = 1, localLevel = 2, localEmpty = false,
         remoteTasks = 10, remoteRewards = 2, remoteLevel = 5, remoteEmpty = false, remoteSavedAt = 1_700_000_000_000L
     )
+
+    @Test
+    fun `the dialog scrolls on a small screen`() {
+        rule.setContent { FirstConnectDialog(p, {}) }
+        rule.onNodeWithTag("first_connect_dialog").assert(hasScrollAction())
+    }
 
     @Test
     fun `strings are the card's, with the preview numbers`() {

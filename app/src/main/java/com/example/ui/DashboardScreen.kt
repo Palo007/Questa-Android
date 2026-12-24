@@ -1,6 +1,6 @@
 package com.example.ui
 
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -163,7 +163,6 @@ fun DashboardScreen(
     val tasksState by viewModel.allTasks.collectAsState()
     val rewardsState by viewModel.allRewards.collectAsState()
     val levelUpEvent by viewModel.levelUpEvent.collectAsState()
-    val deathEvent by viewModel.deathEvent.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val dbTagsState by viewModel.allTags.collectAsStateWithLifecycle(emptyList())
     val rawTasksState by viewModel.rawTasks.collectAsStateWithLifecycle(emptyList())
@@ -172,10 +171,6 @@ fun DashboardScreen(
     // successful bulk action; the UI below only hoists it.
     val selectionMode by viewModel.selectionMode.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
-    val habitsScroll by viewModel.habitsScroll.collectAsState()
-    val dailiesScroll by viewModel.dailiesScroll.collectAsState()
-    val todosScroll by viewModel.todosScroll.collectAsState()
-    val rewardsScroll by viewModel.rewardsScroll.collectAsState()
 
     // bulk-select-v1: the sheet/dialog surfaces owned by this screen.
     var showBulkTagSheet by remember { mutableStateOf(false) }
@@ -220,7 +215,6 @@ fun DashboardScreen(
     var showBulkRepDialog by remember { mutableStateOf(false) }
     var bulkRepTask by remember { mutableStateOf<TaskEntity?>(null) }
     var bulkRepIsPositive by remember { mutableStateOf(true) }
-    var bulkRepCountStr by remember { mutableStateOf("1") }
 
     // WP-8.16 (§5.0 B8): every Kotlin surface of Opti's #scrim reports to modalOpen. RYA does not.
     val settingsRouteForModal by viewModel.settingsRoute.collectAsStateWithLifecycle()
@@ -783,14 +777,12 @@ fun DashboardScreen(
                                         buzz.buzz(GestureSpec.BUZZ_PICKUP_MS) // app.js:8536
                                         bulkRepTask = task
                                         bulkRepIsPositive = true
-                                        bulkRepCountStr = "1"
                                         showBulkRepDialog = true
                                     },
                                     onLongPressDown = { task ->
                                         buzz.buzz(GestureSpec.BUZZ_PICKUP_MS)
                                         bulkRepTask = task
                                         bulkRepIsPositive = false
-                                        bulkRepCountStr = "1"
                                         showBulkRepDialog = true
                                     },
                                     onEdit = { task ->
@@ -804,8 +796,8 @@ fun DashboardScreen(
                                     selectionMode = selectionMode,
                                     selectedIds = selectedIds,
                                     onToggleSelect = { id -> viewModel.toggleSelected(id) },
-                                    scrollPosition = habitsScroll,
-                                    onScrollChanged = { idx, off -> viewModel.setHabitsScroll(idx, off) },
+                                    savedScroll = { viewModel.savedScroll(ScrollTab.HABITS) },
+                                    onScrolled = { viewModel.setScroll(ScrollTab.HABITS, it) },
                                 )
                                 1 -> DailiesTabContent(
                                     tasks = tasksState.filter { it.type == "daily" },
@@ -825,8 +817,8 @@ fun DashboardScreen(
                                     selectionMode = selectionMode,
                                     selectedIds = selectedIds,
                                     onToggleSelect = { id -> viewModel.toggleSelected(id) },
-                                    scrollPosition = dailiesScroll,
-                                    onScrollChanged = { idx, off -> viewModel.setDailiesScroll(idx, off) },
+                                    savedScroll = { viewModel.savedScroll(ScrollTab.DAILIES) },
+                                    onScrolled = { viewModel.setScroll(ScrollTab.DAILIES, it) },
                                 )
                                 2 -> TodosTabContent(
                                     tasks = tasksState.filter { it.type == "todo" },
@@ -846,8 +838,8 @@ fun DashboardScreen(
                                     selectionMode = selectionMode,
                                     selectedIds = selectedIds,
                                     onToggleSelect = { id -> viewModel.toggleSelected(id) },
-                                    scrollPosition = todosScroll,
-                                    onScrollChanged = { idx, off -> viewModel.setTodosScroll(idx, off) },
+                                    savedScroll = { viewModel.savedScroll(ScrollTab.TODOS) },
+                                    onScrolled = { viewModel.setScroll(ScrollTab.TODOS, it) },
                                 )
                                 3 -> RewardsTabContent(
                                     rewards = rewardsState,
@@ -865,8 +857,8 @@ fun DashboardScreen(
                                     onMove = { id, up -> viewModel.reorderReward(id, up) },
                                     sortMode = rewardSort,
                                     createdIds = viewModel.createdRewardIds,
-                                    scrollPosition = rewardsScroll,
-                                    onScrollChanged = { idx, off -> viewModel.setRewardsScroll(idx, off) },
+                                    savedScroll = { viewModel.savedScroll(ScrollTab.REWARDS) },
+                                    onScrolled = { viewModel.setScroll(ScrollTab.REWARDS, it) },
                                 )
                                 4 -> AnalyticsScreen(analyticsViewModel,
                                     onModalChange = viewModel::setModalOpen,
@@ -1222,22 +1214,11 @@ fun HabitsTabContent(
     selectionMode: Boolean = false,
     selectedIds: Set<String> = emptySet(),
     onToggleSelect: (String) -> Unit = {},
-    scrollPosition: ScrollPosition = ScrollPosition(),
-    onScrollChanged: (Int, Int) -> Unit = { _, _ -> },
+    savedScroll: suspend () -> ScrollPosition = { ScrollPosition() },
+    onScrolled: (ScrollPosition) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
-    var hasRestoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollPosition) {
-        if (!hasRestoredScroll && (scrollPosition.index > 0 || scrollPosition.offset > 0)) {
-            listState.scrollToItem(scrollPosition.index, scrollPosition.offset)
-            hasRestoredScroll = true
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .distinctUntilChanged()
-            .collect { pair -> onScrollChanged(pair.first, pair.second) }
-    }
+    KeepScroll(listState, savedScroll, onScrolled)
     if (createdIds != null) ScrollToCreated(createdIds, tasks.map { it.id }, listState)
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
@@ -1327,7 +1308,7 @@ private fun LazyItemScope.GroupDragSlot(
     ReorderableItem(
         state, key = id,
         defaultDraggingModifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
-        modifier = Modifier.groupCollapse(id in group.riders, active = group.dragged != null).cardGapAbove(gapAbove),
+        modifier = Modifier.groupCollapse(id in group.riders).cardGapAbove(gapAbove),
     ) { isDragging ->
         val extra = if (isDragging && group.dragged == id) group.riders.size else 0
         card(Modifier.groupStack(extra).dragGhost(isDragging))
@@ -1605,22 +1586,11 @@ fun DailiesTabContent(
     selectionMode: Boolean = false,
     selectedIds: Set<String> = emptySet(),
     onToggleSelect: (String) -> Unit = {},
-    scrollPosition: ScrollPosition = ScrollPosition(),
-    onScrollChanged: (Int, Int) -> Unit = { _, _ -> },
+    savedScroll: suspend () -> ScrollPosition = { ScrollPosition() },
+    onScrolled: (ScrollPosition) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
-    var hasRestoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollPosition) {
-        if (!hasRestoredScroll && (scrollPosition.index > 0 || scrollPosition.offset > 0)) {
-            listState.scrollToItem(scrollPosition.index, scrollPosition.offset)
-            hasRestoredScroll = true
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .distinctUntilChanged()
-            .collect { pair -> onScrollChanged(pair.first, pair.second) }
-    }
+    KeepScroll(listState, savedScroll, onScrolled)
     if (createdIds != null) ScrollToCreated(createdIds, tasks.map { it.id }, listState)
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
@@ -1877,22 +1847,11 @@ fun TodosTabContent(
     selectionMode: Boolean = false,
     selectedIds: Set<String> = emptySet(),
     onToggleSelect: (String) -> Unit = {},
-    scrollPosition: ScrollPosition = ScrollPosition(),
-    onScrollChanged: (Int, Int) -> Unit = { _, _ -> },
+    savedScroll: suspend () -> ScrollPosition = { ScrollPosition() },
+    onScrolled: (ScrollPosition) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
-    var hasRestoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollPosition) {
-        if (!hasRestoredScroll && (scrollPosition.index > 0 || scrollPosition.offset > 0)) {
-            listState.scrollToItem(scrollPosition.index, scrollPosition.offset)
-            hasRestoredScroll = true
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .distinctUntilChanged()
-            .collect { pair -> onScrollChanged(pair.first, pair.second) }
-    }
+    KeepScroll(listState, savedScroll, onScrolled)
     if (createdIds != null) ScrollToCreated(createdIds, tasks.map { it.id }, listState)
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
@@ -2040,33 +1999,24 @@ fun RewardsTabContent(
     sortMode: String = "manual",
     onMove: (id: String, up: Boolean) -> Unit = { _, _ -> },
     createdIds: kotlinx.coroutines.flow.SharedFlow<String>? = null,
-    scrollPosition: ScrollPosition = ScrollPosition(),
-    onScrollChanged: (Int, Int) -> Unit = { _, _ -> },
+    savedScroll: suspend () -> ScrollPosition = { ScrollPosition() },
+    onScrolled: (ScrollPosition) -> Unit = {},
 ) {
     var localData by remember { mutableStateOf(rewards) }
     val drag = LocalDragActivity.current
+    val lift = remember { GroupDrag() } // never has riders here
     // The Shop title, the two potions and "Your Rewards" are list items 0-3 before the reward cards.
     val listState = rememberLazyListState()
-    var hasRestoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollPosition) {
-        if (!hasRestoredScroll && (scrollPosition.index > 0 || scrollPosition.offset > 0)) {
-            listState.scrollToItem(scrollPosition.index, scrollPosition.offset)
-            hasRestoredScroll = true
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .distinctUntilChanged()
-            .collect { pair -> onScrollChanged(pair.first, pair.second) }
-    }
+    KeepScroll(listState, savedScroll, onScrolled)
     if (createdIds != null) ScrollToCreated(createdIds, rewards.map { it.id }, listState, indexOffset = 4)
     val state = rememberReorderableLazyListState(
         listState = listState,
         onMove = { from, to -> reorderMove(localData, from, to, listState, headerCount = 4)?.let { localData = it } },
         canDragOver = { over, _ -> over.index >= 4 },
-        onDragEnd = { _, _ -> drag.dropped(); onPersistOrder(localData.map { it.id }) }
+        onDragEnd = { _, _ -> drag.dropped(); lift.cancel(); onPersistOrder(localData.map { it.id }) }
     )
     FollowWhenNotDragging(rewards, state) { localData = it }
+    GroupDragWatch(lift, state)
 
     // WP-8.18: Opti `viewRewards` (app.js:3403-3419): the Shop title and hint, the two
     // `.task.shopitem` cards, then "Your Rewards" with its hint and the reward cards.
@@ -2119,7 +2069,7 @@ fun RewardsTabContent(
                         modifier = Modifier
                             .dragGhost(isDragging)
                             .moveActions(sortMode) { up -> onMove(reward.id, up) },
-                        dragModifier = cardDragPickup(state, sortMode),
+                        dragModifier = cardDragPickup(state, sortMode) { lift.lift(reward.id, emptySet(), emptyList()) },
                         reward = reward,
                         onBuy = { onBuy(reward.id) },
                         onEdit = { onEdit(reward) },
@@ -2257,17 +2207,19 @@ fun FloatingTextAnim(feedback: FloatingFeedback, onComplete: () -> Unit) {
     val alpha = remember { Animatable(1f) }
 
     LaunchedEffect(feedback.id) {
-        launch {
-            offsetY.animateTo(
-                targetValue = -50f,
-                animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing)
-            )
-        }
-        launch {
-            alpha.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 800, delayMillis = 200, easing = LinearEasing)
-            )
+        coroutineScope { // ends when both have run
+            launch {
+                offsetY.animateTo(
+                    targetValue = -50f,
+                    animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                alpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 800, delayMillis = 200, easing = LinearEasing)
+                )
+            }
         }
         onComplete()
     }

@@ -32,14 +32,14 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
-        <!-- Rotation must not recreate the activity: DashboardScreen keeps the open tab, the sheet
+        <!-- Rotation, dark mode, font size or language must not recreate the activity: DashboardScreen keeps the open tab, the sheet
              stack and every editor draft in plain remember {} state, so a destroy/create would jump
              to Habits and drop unsaved edits. Compose recomposes against the new config on its own. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|fontScale|density|locale|layoutDirection"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
@@ -83,6 +83,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
         <!-- P14 / CR-TWA-005: no-op marker the TWA detects, so only one app fires reminders. Exported, no permission. -->

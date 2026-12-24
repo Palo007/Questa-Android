@@ -118,8 +118,4 @@ object SyncKeys {
     val UI_SCROLL_TODOS_OFFSET = intPreferencesKey("ui_scroll_todos_offset")
     val UI_SCROLL_REWARDS_INDEX = intPreferencesKey("ui_scroll_rewards_index")
     val UI_SCROLL_REWARDS_OFFSET = intPreferencesKey("ui_scroll_rewards_offset")
-    val UI_SCROLL_ANALYTICS_INDEX = intPreferencesKey("ui_scroll_analytics_index")
-    val UI_SCROLL_ANALYTICS_OFFSET = intPreferencesKey("ui_scroll_analytics_offset")
-    val UI_SCROLL_LOGS_INDEX = intPreferencesKey("ui_scroll_logs_index")
-    val UI_SCROLL_LOGS_OFFSET = intPreferencesKey("ui_scroll_logs_offset")
 }

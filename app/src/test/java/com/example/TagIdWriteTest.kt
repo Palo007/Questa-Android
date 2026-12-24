@@ -8,7 +8,6 @@ import com.example.data.RpgRepository
 import com.example.data.local.AppDatabase
 import com.example.data.sync.SerializationEngine
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -78,7 +77,7 @@ class TagIdWriteTest {
             syncDataStore,
             database = db
         )
-        viewModel = MainViewModel(repository, SyncManager(context, repository, syncDataStore), syncDataStore, processLifecycle = null)
+        viewModel = MainViewModel(repository, syncDataStore, processLifecycle = null)
         runBlocking {
             fx.getValue("tags").jsonArray.forEachIndexed { i, t ->
                 db.tagDao().insertTag(SerializationEngine.parseTagEntity(t.jsonObject).copy(orderIndex = i.toLong()))

@@ -446,8 +446,10 @@ class RpgRepository(
     /** WP-8.10 (PX-65): the live pause flags (Opti `S.prefs.paused / pausedDays`). */
     suspend fun pauseState(): PauseState = PauseState.of(readSyncPrefs())
 
-    suspend fun completeTask(taskId: String, todayDow: Int = -1): Boolean = userEdit {
+    /** [read] gets the task as it was before, read in the same transaction (also when nothing is written). */
+    suspend fun completeTask(taskId: String, todayDow: Int = -1, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
 
         val (updatedChar, updatedTask) = RpgEngine.completeTask(
@@ -632,8 +634,10 @@ class RpgRepository(
         RepsReplayReport(replayed, tasks)
     }
 
-    suspend fun scoreHabitUp(taskId: String): Boolean = userEdit {
+    /** [read]: as in [completeTask]. */
+    suspend fun scoreHabitUp(taskId: String, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -655,8 +659,9 @@ class RpgRepository(
         true
     }
 
-    suspend fun scoreHabitDown(taskId: String): Boolean = userEdit {
+    suspend fun scoreHabitDown(taskId: String, read: (TaskEntity) -> Unit = {}): Boolean = userEdit {
         val task = taskDao.getTaskByIdSync(taskId) ?: return@userEdit false
+        read(task)
         val char = getCharacterSync()
         
         val atMs = physicalNow()
@@ -745,7 +750,7 @@ class RpgRepository(
      * taskTitle, changes}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
      * row: RE-PWA-017), none when nothing changed. [base] = the task when the editor opened (Opti
      * `_base`); null = the stored row. A row deleted while the editor was open is not written and
-     * gets no event (Opti `idx<0`: "That task no longer exists").
+     * gets no event (Opti `idx<0`: "That task no longer exists"): false.
      */
     suspend fun saveTaskEdit(
         base: TaskEntity?,
@@ -753,34 +758,32 @@ class RpgRepository(
         attachmentDelta: com.example.data.attachments.AttachmentDelta = com.example.data.attachments.AttachmentDelta.NONE,
         editedCUp: Int? = null,
         editedCDown: Int? = null,
-    ) {
-        val orig = base ?: taskDao.getTaskByIdSync(edited.id) ?: return
+    ): Boolean = userEdit {
+        val live = taskDao.getTaskByIdSync(edited.id) ?: return@userEdit false
+        val orig = base ?: live
         // Subtasks the user changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
         val sheet = TaskWriteBack.stampTouched(orig, edited) { hlcClock.now() }
         val habit = orig.type == "habit"
         val upDelta = if (habit) editedCUp?.let { it - orig.cUp } ?: 0 else 0
         val downDelta = if (habit) editedCDown?.let { it - orig.cDown } ?: 0 else 0
-        val saved = inTransaction {
-            val live = taskDao.getTaskByIdSync(edited.id) ?: return@inTransaction null
-            // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
-            val t = TaskWriteBack.apply(orig, sheet, live).copy(
-                cUp = maxOf(0, live.cUp + upDelta),
-                cDown = maxOf(0, live.cDown + downDelta),
-            )
-            taskDao.updateTask(t)
-            t
-        } ?: return
-        markLocalSaved()
+        // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
+        val saved = TaskWriteBack.apply(orig, sheet, live).copy(
+            cUp = maxOf(0, live.cUp + upDelta),
+            cDown = maxOf(0, live.cDown + downDelta),
+        )
+        taskDao.updateTask(saved)
         val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = upDelta != 0 || downDelta != 0)
-        val payload = com.example.data.activity.TaskEditEvent.payload(changes) ?: return
-        insertLog(EventLogEntity(
-            timestamp = physicalNow(),
-            kind = "edit",
-            taskType = saved.type,
-            taskId = saved.id,
-            taskTitle = saved.title,
-            payloadJson = payload
-        ))
+        com.example.data.activity.TaskEditEvent.payload(changes)?.let { payload ->
+            insertLog(EventLogEntity(
+                timestamp = physicalNow(),
+                kind = "edit",
+                taskType = saved.type,
+                taskId = saved.id,
+                taskTitle = saved.title,
+                payloadJson = payload
+            ))
+        }
+        true
     }
 
     /** CR-KT-016: Opti saveTask new task, `logEvent({kind:'create', taskType, taskId, taskTitle})`. */
@@ -820,7 +823,7 @@ class RpgRepository(
     fun observeTask(id: String): Flow<TaskEntity?> = taskDao.getTaskById(id)
     suspend fun deleteTaskRowOnly(id: String) = taskDao.deleteTaskByIdInternal(id)
     suspend fun deleteRewardRowOnly(id: String) = rewardDao.deleteRewardByIdInternal(id)
-    /** Sync only: the position alone, no stamp and no new sync. */
+    /** The position alone, without a stamp. Inside [userEdit] or a merge, which mark the save. */
     suspend fun setTaskOrderIndex(id: String, at: Long) = taskDao.updateOrderIndex(id, at)
     suspend fun setRewardOrderIndex(id: String, at: Long) = rewardDao.updateOrderIndex(id, at)
     suspend fun setTagOrderIndex(id: String, at: Long) = tagDao.updateOrderIndex(id, at)

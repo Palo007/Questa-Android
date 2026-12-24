@@ -33,6 +33,18 @@ class FirstLaunchSeedGateTest : StartupTestBase() {
         assertFalse("seeded once: the gate is closed now", gate().shouldSeed())
     }
 
+    @Test fun aSeedThatStopsHalfWay_writesNothing_andTheNextStartSeedsAll() = runBlocking {
+        assertTrue(h.launch(dbExisted = false, dsHadKeys = false))
+        val sql = h.db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER third BEFORE INSERT ON tasks WHEN (SELECT COUNT(*) FROM tasks) = 2 BEGIN SELECT RAISE(ABORT, 'stop'); END")
+        assertTrue(runCatching { seed() }.isFailure)
+        assertEquals(0, taskCount())
+        sql.execSQL("DROP TRIGGER third")
+        seed()
+        assertEquals(4, taskCount())
+        assertEquals(2, rewards())
+    }
+
     @Test fun upgrade_withZeroRewards_staysZero() = runBlocking {
         // The live s10 shape: an imported legacy DB with 2 tasks, 0 rewards, a character.
         h.repo.insertTask(TaskEntity(id = "t1", type = "habit", title = "A", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))

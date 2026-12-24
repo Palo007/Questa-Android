@@ -33,12 +33,15 @@ internal enum class PressEnd { TAP, CANCEL, TIMEOUT }
 /**
  * Waits for [down]'s pointer to lift, to move more than [slopPx] on either axis (Opti's
  * `Math.abs(dx) > 10 || Math.abs(dy) > 10`), or for [timeoutMs] to pass. A lift that another
- * handler already consumed is a cancel.
+ * handler already consumed is a cancel. So is a move that the list took to scroll: it starts below
+ * 10 px, and from then on the card moves with the finger, so the travel measured here stays small.
+ * [mayBeTaken] true: the taken move is no scroll (a lifted card follows the finger).
  */
 internal suspend fun AwaitPointerEventScope.awaitPressEnd(
     down: PointerInputChange,
     slopPx: Float,
     timeoutMs: Long,
+    mayBeTaken: () -> Boolean = { false },
 ): Pair<PressEnd, PointerInputChange?> {
     var last: PointerInputChange? = null
     val end = withTimeoutOrNull(timeoutMs) {
@@ -49,6 +52,9 @@ internal suspend fun AwaitPointerEventScope.awaitPressEnd(
             if (!c.pressed) return@withTimeoutOrNull if (c.isConsumed) PressEnd.CANCEL else PressEnd.TAP
             val d = c.position - down.position
             if (abs(d.x) > slopPx || abs(d.y) > slopPx) return@withTimeoutOrNull PressEnd.CANCEL
+            // The list sees a move after its cards do; the Final pass shows whether it took it.
+            val taken = awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == down.id && it.isConsumed }
+            if (taken && !mayBeTaken()) return@withTimeoutOrNull PressEnd.CANCEL
         }
         @Suppress("UNREACHABLE_CODE") PressEnd.CANCEL
     }
@@ -132,7 +138,7 @@ fun Modifier.optiTap(label: String? = null, skipAfterLift: Boolean = false, onTa
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 val pickups = drag.pickups
-                val (end, last) = awaitPressEnd(down, slop, viewConfiguration.longPressTimeoutMillis)
+                val (end, last) = awaitPressEnd(down, slop, viewConfiguration.longPressTimeoutMillis) { drag.active }
                 if (end == PressEnd.TAP) {
                     last?.consume()
                     if (!skipAfterLift || drag.pickups == pickups) tap()
