@@ -62,7 +62,7 @@ object RpgEngine {
         val d = valueDelta(value)
         val m = coefficient(difficulty)
         val xp = Math.max(1, Math.round(d * m * 7.0).toInt())
-        val gold = Math.max(0.0, Math.round(d * m * 1.2 * 100.0) / 100.0)
+        val gold = maxOf(0.0, jsToFixed2(d * m * 1.2))
         val mp = Math.round(m).toInt()
         return RewardResult(xp, gold, mp)
     }
@@ -74,7 +74,7 @@ object RpgEngine {
             "trivial" -> 1.0
             else -> 2.0
         }
-        return Math.round(base * valueDelta(value) * 0.9 * 100.0) / 100.0
+        return jsToFixed2(base * valueDelta(value) * 0.9)
     }
 
     // Stage 3 / T3.3 (spec §7 D5): char.updatedAt is stamped at each content mutation's .copy()
@@ -114,10 +114,10 @@ object RpgEngine {
     }
 
     fun takeDamage(character: CharacterEntity, amount: Double, now: Long): CharacterEntity {
-        val newHp = Math.round((character.hp - amount) * 100.0) / 100.0
+        val newHp = jsToFixed2(character.hp - amount)
         return if (newHp <= 0.0) {
             val newLvl = Math.max(1, character.lvl - 1)
-            val newGold = Math.round((character.gold * 0.75) * 100.0) / 100.0
+            val newGold = jsToFixed2(character.gold * 0.75)
             character.copy(
                 lvl = newLvl,
                 gold = newGold,
@@ -132,8 +132,9 @@ object RpgEngine {
     }
 
     fun buyReward(character: CharacterEntity, cost: Double, now: Long): CharacterEntity? {
+        if (!cost.isFinite() || cost < 0) return null // as the web: a file or a sync can bring one
         if (character.gold < cost) return null
-        val newGold = Math.round((character.gold - cost) * 100.0) / 100.0
+        val newGold = jsToFixed2(character.gold - cost)
         return character.copy(gold = newGold, updatedAt = now)
     }
 
@@ -150,7 +151,7 @@ object RpgEngine {
         val item = SHOP_ITEMS.firstOrNull { it.id == type } ?: return null
         if (character.hp >= character.maxHp) return null
         if (character.gold < item.cost) return null
-        val newGold = Math.round((character.gold - item.cost) * 100.0) / 100.0
+        val newGold = jsToFixed2(character.gold - item.cost)
         val newHp = if (type == "potion") clamp(character.hp + 15.0, 0.0, character.maxHp) else character.maxHp
         return character.copy(hp = newHp, gold = newGold, updatedAt = now)
     }
@@ -191,7 +192,7 @@ object RpgEngine {
 
         val updatedChar = gainXp(character, r.xp, now).let {
             it.copy(
-                gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
+                gold = jsToFixed2(it.gold + r.gold),
                 mp = it.mp + r.mp
             )
         }
@@ -271,7 +272,7 @@ object RpgEngine {
         if (!task.done) return Pair(character, task)
         val gr = task.gr ?: GrantedReward(0, 0.0, 0, valueDelta(task.value))
 
-        val newGold = Math.max(0.0, Math.round((character.gold - gr.gold) * 100.0) / 100.0)
+        val newGold = jsToFixed2(maxOf(0.0, character.gold - gr.gold))
         val newMp = Math.max(0, character.mp - gr.mp)
         val updatedChar = loseXp(character, gr.xp, now).copy(gold = newGold, mp = newMp)
 
@@ -358,7 +359,7 @@ object RpgEngine {
 
         val updatedChar = gainXp(character, r.xp, now).let {
             it.copy(
-                gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
+                gold = jsToFixed2(it.gold + r.gold),
                 mp = it.mp + r.mp
             )
         }
@@ -518,6 +519,29 @@ object RpgEngine {
         put("delta", CanonicalJson.jsonNumber(gr.delta))
     }
 
+    /** What the web stores with a `complete` event besides the typed columns; [t] = the ticked task. */
+    internal fun completePayload(t: TaskEntity): String = buildJsonObject {
+        t.gr?.let { put("reward", rewardJson(it)) }
+        if (t.type == "todo") {
+            put("createdAt", if (t.createdAt == 0L) JsonNull else JsonPrimitive(t.createdAt))
+            put("completedAt", JsonPrimitive(t.completedAt))
+        } else {
+            put("repeat", repeatJson(t))
+            put("checklist", checklistJson(t.checklist) { it.done })
+        }
+    }.toString()
+
+    /** `clawback` of an `uncomplete` event: what the un-tick took back; null = nothing is known. */
+    internal fun clawbackPayload(gr: GrantedReward?): String? = gr?.let {
+        buildJsonObject {
+            put("clawback", buildJsonObject {
+                put("xp", JsonPrimitive(it.xp))
+                put("gold", CanonicalJson.jsonNumber(it.gold))
+                put("mp", JsonPrimitive(it.mp))
+            })
+        }.toString()
+    }
+
     // ------------------------------------------------------------ RYA (app.js:2636-2691)
 
     /**
@@ -562,7 +586,7 @@ object RpgEngine {
         val r = completionReward(task.difficulty, task.value)
         val delta = valueDelta(task.value)
         val char = gainXp(character, r.xp, now).let {
-            it.copy(gold = Math.round((it.gold + r.gold) * 100.0) / 100.0, mp = it.mp + r.mp)
+            it.copy(gold = jsToFixed2(it.gold + r.gold), mp = it.mp + r.mp)
         }
         val newValue = clamp(task.value + delta, -47.27, 99.0)
         val realized = newValue - task.value

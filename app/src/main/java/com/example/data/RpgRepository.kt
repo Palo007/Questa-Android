@@ -471,7 +471,8 @@ class RpgRepository(
                 taskId = task.id,
                 taskTitle = task.title,
                 streak = updatedTask.streak,
-                value = updatedTask.value
+                value = updatedTask.value,
+                payloadJson = RpgEngine.completePayload(updatedTask)
             ))
             return@userEdit true
         }
@@ -497,7 +498,8 @@ class RpgRepository(
             taskId = task.id,
             taskTitle = task.title,
             streak = updatedTask.streak,
-            value = updatedTask.value
+            value = updatedTask.value,
+            payloadJson = RpgEngine.clawbackPayload(task.gr)
         ))
         true
     }
