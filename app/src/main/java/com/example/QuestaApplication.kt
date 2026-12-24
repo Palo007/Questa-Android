@@ -160,6 +160,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             scope = applicationScope,
             localWrites = repository.localWrites
         )
+        BootGate.requestRound = { syncScheduler.requestSync(SyncTrigger.FOREGROUND) }
 
         // WP-8.6 patch 2: the habit-tap queue, drained by the round and by BootGate B3.
         val tapQueue = LocalTapQueue(syncDataStore, repository)

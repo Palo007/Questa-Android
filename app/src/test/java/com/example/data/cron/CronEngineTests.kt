@@ -317,10 +317,19 @@ class CreditYesterdayTest {
         val c = RpgEngine.creditYesterday(char, missed, false, now, HLC, BRATISLAVA, 20260925)!!.task
         assertEquals(1, c.streak)
         assertEquals(false, c.done)
-        assertEquals(false, c.checklist.single().done)
+        assertEquals(true, c.checklist.single().done) // ticked today, it stays
         assertEquals(20260924, c.doneDay)
         assertEquals(true, c.history.single().completed)
         assertNull(RpgEngine.creditYesterday(char, c, false, now, HLC, BRATISLAVA, 20260925))
+    }
+
+    /** An older version ticked it and its new day took the tick off, the day is still open here. */
+    @Test fun yesCounts_forATickTakenOff_whileTheDayIsOpen() {
+        val now = at(2026, 9, 25, 9)
+        val d = TaskEntity(id = "d", type = "daily", title = "Read", streak = 11, doneDay = 20260924, doneAt = at(2026, 9, 24, 12), createdAt = 1L, updatedAt = 1L)
+        val c = RpgEngine.creditYesterday(char, d, false, now, HLC, BRATISLAVA, 20260924)!!.task
+        assertEquals(12, c.streak)
+        assertNull(RpgEngine.creditYesterday(char, d.copy(done = true), false, now, HLC, BRATISLAVA, 20260924))
     }
 
     @Test fun skips_done_and_notDueYesterday() {
