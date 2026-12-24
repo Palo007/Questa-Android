@@ -8,6 +8,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.sync.backup.BackupPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -45,7 +46,8 @@ class ResetEngine(private val steps: ResetSteps) {
         SyncLock.singleFlight(SyncTrigger.MANUAL) { resetLocked() }
     }
 
-    internal suspend fun resetLocked() {
+    /** Once begun it runs to its end: a reset stopped halfway leaves the tasks without their log. */
+    internal suspend fun resetLocked(): Unit = withContext(NonCancellable) {
         val dev = steps.deviceId()
         if (dev.isNotEmpty()) {
             if (steps.isLinked()) {

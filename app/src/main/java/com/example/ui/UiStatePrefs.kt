@@ -50,6 +50,9 @@ data class UiStatePrefs(
     }
 }
 
+/** Key of a list's "nothing here yet" row: while it shows, the real rows may still be on their way. */
+internal const val EMPTY_ROW = "empty"
+
 /**
  * Puts [listState] back to the [saved] position once, then reports every later position to
  * [onScrolled]. It never moves a list that the user has moved already.
@@ -64,7 +67,8 @@ internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPos
         val at = savedNow()
         if (at != top) {
             // After a restart the rows come later than the list.
-            snapshotFlow { listState.layoutInfo.totalItemsCount > at.index || listState.isScrollInProgress || position() != top }.first { it }
+            fun rowsAreThere() = listState.layoutInfo.let { l -> l.totalItemsCount > at.index && l.visibleItemsInfo.none { it.key == EMPTY_ROW } }
+            snapshotFlow { rowsAreThere() || listState.isScrollInProgress || position() != top }.first { it }
             if (!listState.isScrollInProgress && position() == top) listState.scrollToItem(at.index, at.offset)
         }
         snapshotFlow { position() }.collect { report(it) }

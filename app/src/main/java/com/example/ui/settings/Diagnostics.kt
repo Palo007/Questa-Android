@@ -181,7 +181,6 @@ object Diagnostics {
             })
             is JsonArray -> JsonArray(x.map(::walk))
             is JsonPrimitive -> if (x.isString) JsonPrimitive(str(x.content)) else x
-            JsonNull -> x
         }
         return walk(e)
     }
@@ -197,8 +196,8 @@ object Diagnostics {
         fun flat(prefix: String, e: JsonElement) {
             when (e) {
                 is JsonObject -> e.forEach { (k, v) -> flat(if (prefix.isEmpty()) k else "$prefix.$k", v) }
+                JsonNull -> out += prefix to "—" // before JsonPrimitive: JsonNull is one too
                 is JsonPrimitive -> out += prefix to e.content
-                JsonNull -> out += prefix to "—"
                 is JsonArray -> out += prefix to (if (e.isEmpty()) "[]" else e.joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() })
             }
         }

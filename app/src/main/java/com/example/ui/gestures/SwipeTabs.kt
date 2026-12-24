@@ -81,7 +81,11 @@ fun Modifier.swipeTabs(
                 while (true) {
                     val ev = awaitPointerEvent(PointerEventPass.Initial)
                     if (ev.changes.count { it.pressed } > 1) tracking = false // `multi`
-                    ev.changes.firstOrNull { it.id == down.id }?.let { last = it.position }
+                    ev.changes.firstOrNull { it.id == down.id }?.let {
+                        // Android took the gesture away (the Back swipe): a lift that comes consumed (Opti touchcancel).
+                        if (!it.pressed && it.isConsumed) tracking = false
+                        last = it.position
+                    }
                     val fin = awaitPointerEvent(PointerEventPass.Final)
                     if (tracking && abs(last.y - down.position.y) <= slop && fin.changes.any {
                             it.isConsumed && it.pressed && abs(it.positionChangeIgnoreConsumed().x) > abs(it.positionChangeIgnoreConsumed().y)

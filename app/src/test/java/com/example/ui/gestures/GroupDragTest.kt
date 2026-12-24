@@ -108,6 +108,7 @@ class GroupDragTest {
         hold("reward_card_r1")
         assertTrue(drag.active)
         rule.runOnUiThread { onScreen = false }
+        rule.waitForIdle()
         rule.mainClock.advanceTimeBy(100)
         assertFalse("the swipe between the tabs works again", drag.active)
     }

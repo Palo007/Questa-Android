@@ -2051,7 +2051,7 @@ fun RewardsTabContent(
         }
 
         if (localData.isEmpty()) {
-            item {
+            item(key = EMPTY_ROW) {
                 // Opti `.empty` (index.html:511).
                 Text(
                     "No rewards yet. Create one to spend your gold on.",

@@ -68,10 +68,15 @@ object ExportSections {
     /** `detectExportSections(data)` (app.js:7382-7392): the `_backup.sections` manifest wins. */
     fun detect(data: JsonObject?): List<Section> {
         if (data == null) return emptyList()
-        val man = ((data["_backup"] as? JsonObject)?.get("sections") as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+        val man = manifest(data)
         return Section.entries.filter { sec -> if (man != null) sec.key in man else has(sec, data) }
     }
+
+    /** `_ioUnknownSections(data)`: sections a newer version wrote and this one cannot read. */
+    fun unknown(data: JsonObject): List<String> = manifest(data).orEmpty().filter { k -> Section.entries.none { it.key == k } }
+
+    private fun manifest(data: JsonObject): List<String>? = ((data["_backup"] as? JsonObject)?.get("sections") as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
 
     /** `sec.count(data)` (app.js:7394-7400). */
     fun count(sec: Section, s: JsonObject): Int = when (sec) {

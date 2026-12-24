@@ -127,6 +127,15 @@ class BackupPrefs(private val dataStore: DataStore<Preferences>) {
         }
     }
 
+    /** One tier on or off, read and written in one edit: two quick taps both count. */
+    suspend fun setTier(tier: BkTier, on: Boolean) {
+        autoBackupEnabled() // migrates the old key first
+        dataStore.edit { prefs ->
+            val now = prefs[SyncKeys.AUTO_BACKUP_TIERS]?.let { parse(it) } ?: AutoBackupEnabled()
+            prefs[SyncKeys.AUTO_BACKUP_TIERS] = now.with(tier, on).toJson().toString()
+        }
+    }
+
     suspend fun migratedToastOwed(): Boolean = dataStore.data.first()[MIGRATED_TOAST] == true
 
     private fun parse(raw: String): AutoBackupEnabled = try {
