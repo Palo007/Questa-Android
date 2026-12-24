@@ -155,6 +155,28 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun transientError_isTriedOnceMore_notForEver() = runTest {
+        var callCount = 0
+        val scheduler = SyncScheduler(
+            scope = backgroundScope,
+            localWrites = newWritesFlow(),
+            syncFn = { callCount++; SyncResult.Error(ErrorKind.HTTP, "download failed: 0", transient = true) }
+        )
+
+        scheduler.requestSync()
+        runCurrent()
+        assertEquals(1, callCount)
+
+        advanceTimeBy(SyncScheduler.SYNC_CONFLICT_BACKOFF_MS + 1000)
+        runCurrent()
+        assertEquals(2, callCount)
+
+        advanceTimeBy(10 * SyncScheduler.SYNC_CONFLICT_BACKOFF_MS)
+        runCurrent()
+        assertEquals(2, callCount)
+    }
+
+    @Test
     fun successfulSync_invokesOnSyncSuccessHook() = runTest {
         var successHookCalls = 0
         val scheduler = SyncScheduler(

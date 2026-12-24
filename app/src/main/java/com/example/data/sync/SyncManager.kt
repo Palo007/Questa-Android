@@ -209,14 +209,15 @@ class SyncManager(
      * Opti `syncToken()`: the stored access token while it is fresh, else a refresh. null means
      * "not usable now" (not linked, disabled, reconnect required, or refresh failed). The caller
      * ([syncNowUnchecked]) has already passed the D7 interlock, so the refresh is gated too.
+     * [onRefreshFailed] gets the reason when Dropbox could not be asked or gave no usable answer.
      */
-    private suspend fun getActiveAccessToken(): String? {
+    private suspend fun getActiveAccessToken(onRefreshFailed: (RefreshResult) -> Unit = {}): String? {
         if (!syncDataStore.isDropboxEnabled.first()) return null
         // Read before the token: if the login changes in between, its refresh is refused, never mixed up.
         val link = currentLink()
         val current = usableTokens() ?: return null
         val token = if (current.accessToken.isNotEmpty() && transportClock() < current.expiresAtMs) current.accessToken
-        else refreshFrom(current)
+        else refreshFrom(current, onRefreshFailed)
         if (token != null) issuedFor[token] = link
         return token
     }
@@ -291,7 +292,7 @@ class SyncManager(
         )
     }
 
-    private suspend fun refreshFrom(current: TokenSet): String? {
+    private suspend fun refreshFrom(current: TokenSet, onRefreshFailed: (RefreshResult) -> Unit = {}): String? {
         val result = dropboxOAuth.refresh(current.refreshToken, current.appKey)
         // F51: the user may have disconnected or connected anew meanwhile. The answer belongs to the
         // old login then: writing it would bring that back, or end the new one.
@@ -306,7 +307,10 @@ class SyncManager(
                 syncDataStore.markReconnectRequired()
                 null
             }
-            else -> null
+            else -> {
+                onRefreshFailed(result)
+                null
+            }
         }
     }
 
@@ -441,7 +445,16 @@ class SyncManager(
 
     private fun httpFailure(status: Int, retryAfterMs: Long?, text: String): Attempt =
         if (RetryPolicy.isTransient(status)) Attempt.Transient(status, retryAfterMs, text)
-        else Attempt.Done(RoundResult.Error(ErrorKind.HTTP, text))
+        else Attempt.Done(RoundResult.Error(ErrorKind.HTTP, text, transient = status == 0))
+
+    /** The login is fine, it only could not be renewed now. null = not that kind of failure. */
+    private fun refreshError(r: RefreshResult): RoundResult? = when (r) {
+        is RefreshResult.NetworkError ->
+            RoundResult.Error(ErrorKind.HTTP, httpErrorText("Dropbox login could not be renewed", 0, r.message), transient = true)
+        is RefreshResult.Http ->
+            RoundResult.Error(ErrorKind.HTTP, httpErrorText("Dropbox login could not be renewed", r.status, r.summary), RetryPolicy.isTransient(r.status))
+        else -> null
+    }
 
     /**
      * Sync is on, but there is no token. A login that can't be read must not stop sync without a
@@ -466,8 +479,9 @@ class SyncManager(
         roundLink = currentLink()
         // D7 next: before the token read and the pre-round refresh (a refresh is a network call).
         accountInterlock.assertAllowed()
-        val accessToken = getActiveAccessToken()
-            ?: return noTokenResult()
+        var refreshFailed: RefreshResult? = null
+        val accessToken = getActiveAccessToken { refreshFailed = it }
+            ?: return refreshFailed?.let { refreshError(it) } ?: noTokenResult()
         // Opti clears _conflictLogThrottle once per syncNow() (sync.js:2368): shared by the retries.
         val throttle = ConflictThrottle()
         var transientRetries = 0
@@ -477,7 +491,7 @@ class SyncManager(
                 is Attempt.Transient -> when (val d = RetryPolicy.decide(a.status, a.retryAfterMs, transientRetries)) {
                     is RetryPolicy.Decision.Retry -> { sleeper(d.waitMs); transientRetries++ }
                     is RetryPolicy.Decision.Abort -> return RoundResult.Error(ErrorKind.RATE_LIMITED, d.message)
-                    RetryPolicy.Decision.GiveUp -> return RoundResult.Error(ErrorKind.HTTP, a.text)
+                    RetryPolicy.Decision.GiveUp -> return RoundResult.Error(ErrorKind.HTTP, a.text, transient = true)
                 }
             }
         }

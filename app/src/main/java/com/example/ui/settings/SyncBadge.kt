@@ -43,10 +43,15 @@ object SyncBadgeTexts {
 /**
  * [enabled] = Dropbox sync on (Settings' `connected`). [lastError] is truthy when non-null and
  * non-empty (Opti `cfg.lastError`). Priority: unsynced+error (red) > unsynced (orange) > stale
- * (label only) > hidden. An error alone shows no dot.
+ * (label only) > hidden. An error alone shows no dot. [reconnectRequired] = Dropbox ended the
+ * login: sync is off without the user's doing, so the red dot shows until a new login.
  */
-fun syncBadgeFrom(enabled: Boolean, localEditAt: Long?, lastSyncAt: Long?, lastError: String?, nowMs: Long): SyncBadgeState {
+fun syncBadgeFrom(
+    enabled: Boolean, localEditAt: Long?, lastSyncAt: Long?, lastError: String?, nowMs: Long,
+    reconnectRequired: Boolean = false,
+): SyncBadgeState {
     val last = lastSyncAt?.takeIf { it != 0L }
+    if (reconnectRequired) return SyncBadgeState(SyncBadgeMode.ERROR, last)
     if (!enabled) return SyncBadgeState(SyncBadgeMode.HIDDEN, last)
     val edit = localEditAt ?: 0L
     val unsynced = edit > 0 && (last == null || edit > last)

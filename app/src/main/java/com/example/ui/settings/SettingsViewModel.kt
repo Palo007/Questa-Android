@@ -175,7 +175,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     /**
      * CR-KT-018: the header sync badge (Opti `updateSyncBadge`, app.js:7473-7495). Re-evaluated on
-     * every change of its four inputs and every [SYNC_BADGE_POLL_MS] (Opti's 5 s poll). The poll
+     * every change of its five inputs and every [SYNC_BADGE_POLL_MS] (Opti's 5 s poll). The poll
      * lives in the upstream of a `WhileSubscribed(0)` share, so it runs only while a
      * lifecycle-aware collector is active (app in the foreground; Opti: page visible); a new
      * subscription on resume re-evaluates at once (Opti: visibilitychange). Accepted difference:
@@ -184,12 +184,12 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val syncBadge: StateFlow<SyncBadgeState> =
-        combine(backend.connected, backend.localEditAt, backend.lastSyncAt, backend.lastSyncError) { c, e, at, err ->
-            SyncBadgeInputs(c, e, at, err)
+        combine(backend.connected, backend.localEditAt, backend.lastSyncAt, backend.lastSyncError, backend.authState) { c, e, at, err, auth ->
+            SyncBadgeInputs(c, e, at, err, auth == AuthState.RECONNECT_REQUIRED)
         }
             .transformLatest { i ->
                 while (true) {
-                    emit(syncBadgeFrom(i.enabled, i.localEditAt, i.lastSyncAt, i.lastError, backend.syncClockMs()))
+                    emit(syncBadgeFrom(i.enabled, i.localEditAt, i.lastSyncAt, i.lastError, backend.syncClockMs(), i.reconnectRequired))
                     delay(SYNC_BADGE_POLL_MS)
                 }
             }
@@ -816,8 +816,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 }
 
-/** CR-KT-018: the four inputs of [syncBadgeFrom], minus the clock. */
-private data class SyncBadgeInputs(val enabled: Boolean, val localEditAt: Long?, val lastSyncAt: Long, val lastError: String?)
+/** CR-KT-018: the five inputs of [syncBadgeFrom], minus the clock. */
+private data class SyncBadgeInputs(val enabled: Boolean, val localEditAt: Long?, val lastSyncAt: Long, val lastError: String?, val reconnectRequired: Boolean)
 
 /** Parse helper kept here so the backend stays thin. */
 internal fun parseBackupJson(text: String): JsonObject =

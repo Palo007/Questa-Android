@@ -29,7 +29,8 @@ import kotlinx.coroutines.sync.withLock
  *   immediately, via [ConnectivityManager.NetworkCallback.onAvailable].
  * - **Conflict backoff** (PWA's `_pushWithConflictRetry` exhaustion, sync.js:1158-1163): a
  *   conflict-retry-exhausted sync attempt re-fires [SYNC_CONFLICT_BACKOFF_MS] later instead of
- *   dead-ending -- see [scheduleConflictBackoff].
+ *   dead-ending -- see [scheduleConflictBackoff]. A transient error (no network, 429, 5xx) gets
+ *   the same, but only once.
  *
  * All four (plus any other direct caller of [requestSync]) funnel through the SAME single-flight
  * gate (PWA's `_syncInFlight`/`_syncRerunQueued`, sync.js:1009-1020, 1017-1020, 1037-1040): at most
@@ -98,6 +99,7 @@ class SyncScheduler(
     private var rerunTrigger = SyncTrigger.FOREGROUND
 
     private var debounceJob: Job? = null
+    private var backoffJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val lifecycleObserver = object : DefaultLifecycleObserver {
@@ -165,6 +167,7 @@ class SyncScheduler(
             context?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
         }
         debounceJob?.cancel()
+        backoffJob?.cancel()
     }
 
     /**
@@ -175,7 +178,8 @@ class SyncScheduler(
      * invoke it directly, in addition to [runOnce]'s own result-based detection below.
      */
     fun scheduleConflictBackoff() {
-        scope.launch {
+        backoffJob?.cancel()
+        backoffJob = scope.launch {
             delay(SYNC_CONFLICT_BACKOFF_MS)
             requestSync(SyncTrigger.BACKOFF)
         }
@@ -224,7 +228,7 @@ class SyncScheduler(
             // unrecognized SyncResult.Error would.
             null
         }
-        handleResult(result)
+        handleResult(result, trigger)
 
         var again = false
         var next = trigger
@@ -240,7 +244,7 @@ class SyncScheduler(
         if (again) runOnce(next)
     }
 
-    private suspend fun handleResult(result: SyncResult?) {
+    private suspend fun handleResult(result: SyncResult?, trigger: SyncTrigger) {
         when {
             result == SyncResult.Ok || result == SyncResult.NothingToPush -> onSyncSuccess?.invoke()
             result is SyncResult.Error && result.kind == ErrorKind.CONFLICT -> {
@@ -251,6 +255,8 @@ class SyncScheduler(
                 // with the `onConflictExhausted` constructor callback.
                 scheduleConflictBackoff()
             }
+            // Once: a retry that fails too waits for the next trigger.
+            result is SyncResult.Error && result.transient && trigger != SyncTrigger.BACKOFF -> scheduleConflictBackoff()
             else -> Unit
         }
     }

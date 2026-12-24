@@ -54,6 +54,22 @@ class NotLinkedRoundTest : RoundTestBase() {
         assertEquals("it can be temporary", AuthState.LINKED, d.syncDataStore.authState.first())
     }
 
+    @Test fun loginThatCannotBeRenewedNow_saysSo_andIsTransient() = runBlocking {
+        val endpoint = FakeTokenEndpoint() // no answer queued: 500
+        val d = RoundDevice(context, "dev-r", oauth = DropboxOAuth(http = endpoint.client))
+        try {
+            d.link()
+            d.tokens.write(d.tokens.read()!!.copy(expiresAtMs = 0L))
+            val r = d.manager.sync()
+            assertTrue("got $r", r is SyncResult.Error && r.kind == ErrorKind.HTTP && r.transient)
+            assertEquals(1, endpoint.tokenCalls())
+            assertTrue(d.syncDataStore.lastSyncError.first()!!.startsWith("Dropbox login could not be renewed: 500"))
+            assertEquals(AuthState.LINKED, d.syncDataStore.authState.first())
+        } finally {
+            d.close()
+        }
+    }
+
     @Test fun appKeyNotLoadedYet_keepsTheLogin() = runBlocking {
         val d = device()
         d.link()
