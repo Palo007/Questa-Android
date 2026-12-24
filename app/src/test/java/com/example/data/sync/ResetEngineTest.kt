@@ -9,8 +9,12 @@ import com.example.data.sync.backup.AutoBackupEnabled
 import com.example.data.sync.backup.BackupPrefs
 import com.example.data.sync.backup.BkTier
 import com.example.data.sync.backup.TierState
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,6 +58,17 @@ class ResetEngineTest : Wp89TestBase() {
         val s = RecordingSteps(linked = true, purgeFails = true)
         ResetEngine(s).resetEverything()
         assertEquals("tried again at the next connection", listOf("purge:dev-keep", "pending:dev-keep", "events", "watermarks", "disconnect", "base", "data"), s.calls)
+    }
+
+    @Test fun closedInTheMiddle_stillRunsToTheEnd() = runBlocking {
+        val s = RecordingSteps(linked = false)
+        lateinit var job: Job
+        val engine = ResetEngine(object : ResetSteps by s {
+            override suspend fun resetEventWatermarks() { s.resetEventWatermarks(); job.cancel(); yield() }
+        })
+        job = launch(start = CoroutineStart.LAZY) { engine.resetEverything() }
+        job.join()
+        assertEquals(listOf("pending:dev-keep", "events", "watermarks", "disconnect", "base", "data"), s.calls)
     }
 
     @Test fun runsUnderTheSyncLock() = runBlocking {

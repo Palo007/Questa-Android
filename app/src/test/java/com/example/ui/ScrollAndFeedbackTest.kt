@@ -36,6 +36,7 @@ class ScrollAndFeedbackTest {
     private var kept = ScrollPosition(10, 5)
     private var visible by mutableStateOf(true)
     private var rows by mutableStateOf(50)
+    private var header = false
 
     private fun show(saved: suspend () -> ScrollPosition) = rule.setContent {
         if (visible) {
@@ -43,6 +44,8 @@ class ScrollAndFeedbackTest {
             state = list
             KeepScroll(list, saved) { kept = it }
             LazyColumn(Modifier.height(200.dp).testTag("list"), state = list) {
+                if (header) items(4) { Box(Modifier.height(20.dp)) }
+                if (header && rows == 0) item(key = EMPTY_ROW) { Box(Modifier.height(20.dp)) }
                 items(rows) { Box(Modifier.height(40.dp)) }
             }
         }
@@ -62,6 +65,17 @@ class ScrollAndFeedbackTest {
         rule.runOnIdle { visible = false }
         rule.runOnIdle { visible = true }
         rule.runOnIdle { assertEquals(at, position()) }
+    }
+
+    @Test fun `the rewards page waits for its rewards, not only for its headings`() {
+        header = true
+        kept = ScrollPosition(3, 5)
+        rows = 0
+        show { kept }
+        rule.waitForIdle()
+        rule.runOnIdle { rows = 50 }
+        rule.runOnIdle { assertEquals(ScrollPosition(3, 5), position()) }
+        rule.runOnIdle { assertEquals(ScrollPosition(3, 5), kept) }
     }
 
     @Test fun `a position that is read late does not move a list the user has moved`() {

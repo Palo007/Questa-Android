@@ -1045,7 +1045,8 @@ class MainViewModel(
      */
     fun forceCron() {
         viewModelScope.launch {
-            BootGate.dayMutex.withLock { saving { openRyaLocked(BootGate.clock()) } }
+            // Not while the app waits for the first sync: a daily done on the other device would count as missed.
+            BootGate.dayMutex.withLock { if (!BootGate.pending.value) saving { openRyaLocked(BootGate.clock()) } }
         }
     }
 

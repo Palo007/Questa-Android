@@ -216,6 +216,8 @@ class UserWritesTest : RyaTestBase() {
         val db = dev.db.openHelper.writableDatabase
         for (table in listOf("tasks", "rewards"))
             db.execSQL("CREATE TRIGGER only_order_$table BEFORE UPDATE OF title ON $table BEGIN SELECT RAISE(ABORT, 'title'); END")
+        // A reward was saved as a whole row, by INSERT OR REPLACE.
+        db.execSQL("CREATE TRIGGER only_order_insert BEFORE INSERT ON rewards BEGIN SELECT RAISE(ABORT, 'row'); END")
         val vm = newVm()
         vm.persistTaskOrder(listOf("b", "a"))
         vm.persistRewardOrder(listOf("b", "a"))

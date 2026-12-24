@@ -1,11 +1,14 @@
 package com.example.ui.settings
 
 import android.net.Uri
+import androidx.lifecycle.viewModelScope
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -57,6 +60,33 @@ class AppearanceRowsViewModelTest {
         assertFalse(s.card.showStreaks)
         assertEquals(FeedFilters(false, true), s.feed)
         assertTrue(s.hasAvatarImage)
+    }
+
+    /** A drag over the slider while the storage is slow: no jump back, few writes, the last value stays. */
+    @Test fun card_thickness_drag_stores_the_last_value_also_when_closed() {
+        val gate = Channel<Unit>(Channel.UNLIMITED)
+        val vm = SettingsViewModel(object : SettingsBackend by backend {
+            override suspend fun setCardThick(px: Int) { gate.receive(); backend.setCardThick(px) }
+        })
+        val shown = mutableListOf<Int>()
+        val watch = CoroutineScope(dispatcher).launch { vm.state.collect { shown += it.card.cardThick } }
+        for (px in 10..30) vm.setCardThick(px)
+        gate.trySend(Unit) // 10 is stored now, the finger is at 30
+        vm.viewModelScope.cancel()
+        repeat(4) { gate.trySend(Unit) }
+        watch.cancel()
+        assertEquals(listOf("cardThick:10", "cardThick:30"), backend.calls)
+        assertEquals(shown.sorted(), shown)
+        assertEquals(30, backend.cardPrefs.value.cardThick)
+    }
+
+    @Test fun card_thickness_error_shows_the_stored_value() {
+        backend.cardPrefs.value = backend.cardPrefs.value.copy(cardThick = 7)
+        val vm = SettingsViewModel(object : SettingsBackend by backend {
+            override suspend fun setCardThick(px: Int) { throw java.io.IOException("full") }
+        })
+        vm.setCardThick(20)
+        assertEquals(7, vm.state.value.card.cardThick)
     }
 
     @Test fun width_and_notes_choices_write_and_close_every_menu() {

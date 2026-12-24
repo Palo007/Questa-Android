@@ -3,7 +3,10 @@ package com.example.data.sync.backup
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import com.example.data.sync.SyncKeys
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -356,6 +359,18 @@ class ExportIntervalMigrationTest {
         store.edit { it[SyncKeys.EXPORT_INTERVAL_DAYS] = 14 }
         assertEquals(AutoBackupEnabled(monthly = true), prefs.autoBackupEnabled())
         assertTrue(prefs.migratedToastOwed())
+    }
+
+    @Test fun setTier_twoAtOnce_bothCount() = runBlocking {
+        listOf(BkTier.DAILY, BkTier.WEEKLY, BkTier.FOUR_HOUR).map { launch(Dispatchers.Default) { prefs.setTier(it, true) } }.joinAll()
+        prefs.setTier(BkTier.FOUR_HOUR, false)
+        assertEquals(AutoBackupEnabled(daily = true, weekly = true), prefs.autoBackupEnabled())
+    }
+
+    @Test fun setTier_keepsTheOldInterval() = runBlocking {
+        store.edit { it[SyncKeys.EXPORT_INTERVAL_DAYS] = 7 }
+        prefs.setTier(BkTier.DAILY, true)
+        assertEquals(AutoBackupEnabled(daily = true, weekly = true), prefs.autoBackupEnabled())
     }
 
     @Test fun t3_setOneTier_keepsTheOthers() = runBlocking {

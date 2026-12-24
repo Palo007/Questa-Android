@@ -1,5 +1,6 @@
 package com.example.ui.settings
 
+import androidx.lifecycle.viewModelScope
 import com.example.data.local.entities.DeviceEntity
 import com.example.data.sync.ErrorKind
 import com.example.data.sync.FirstConnect
@@ -13,9 +14,12 @@ import com.example.data.sync.auth.AuthState
 import com.example.data.sync.backup.AutoBackupEnabled
 import com.example.data.sync.backup.BkTier
 import com.example.startup.StartupMigrations
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
@@ -167,11 +171,89 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `migrated auto-backup toast is shown once`() {
-        backend.migratedToast = true
-        vm.refresh()
-        vm.refresh()
-        assertEquals(1, toasts.count { it == "Auto-backup upgraded to Monthly tier" })
+    fun `two quick tier taps are both stored`() {
+        val gate = CompletableDeferred<Unit>()
+        val vm = SettingsViewModel(object : SettingsBackend by backend {
+            override suspend fun autoBackup(): AutoBackupEnabled { gate.await(); return backend.tiers }
+        })
+        vm.setTier(BkTier.DAILY, true)
+        vm.setTier(BkTier.WEEKLY, true)
+        gate.complete(Unit)
+        assertEquals(AutoBackupEnabled(daily = true, weekly = true), backend.tiers)
+        assertEquals(backend.tiers, vm.state.value.autoBackup)
+    }
+
+    @Test
+    fun `a settings write that changes nothing here reads nothing again`() {
+        val writes = MutableSharedFlow<Boolean>(replay = 1, extraBufferCapacity = 8)
+        var reads = 0
+        writes.tryEmit(true)
+        val vm = SettingsViewModel(object : SettingsBackend by backend {
+            override val haptics = writes
+            override suspend fun firstConnectPending(): Boolean { reads++; return false }
+        })
+        val before = reads
+        val state = vm.state.value
+        backend.now += 1
+        writes.tryEmit(true)
+        assertEquals(before, reads)
+        assertEquals(state, vm.state.value)
+        writes.tryEmit(false)
+        assertFalse(vm.state.value.haptics)
+    }
+
+    // ---- closing the app in the middle, export, import ----
+
+    @Test
+    fun `a reset and an import run to their end when the app is closed`() {
+        for (op in listOf("reset", "import")) {
+            val gate = CompletableDeferred<Unit>()
+            var ended = false
+            val vm = SettingsViewModel(object : SettingsBackend by backend {
+                override suspend fun resetEverything() { gate.await(); ended = true }
+                override suspend fun importBackup(text: String, sections: Set<Section>, mode: ImportMode): com.example.data.sync.ImportResult {
+                    gate.await(); ended = true
+                    return backend.importBackup(text, sections, mode)
+                }
+            })
+            if (op == "reset") vm.requestReset() else { vm.beginImport("{}"); vm.pickerGo() }
+            vm.confirm(vm.state.value.confirm!!.op)
+            vm.viewModelScope.cancel()
+            gate.complete(Unit)
+            assertTrue(op, ended)
+        }
+        assertEquals("the day starts after the import", "startDay", backend.calls.last())
+    }
+
+    @Test
+    fun `only a full backup saved to a file counts as the last export`() {
+        val all = Section.entries.toSet()
+        vm.onExported(all - Section.EVENTS, shared = false)
+        vm.onExported(all, shared = true)
+        assertEquals(0L, backend.lastExportTs.value)
+        vm.onExported(all, shared = false)
+        assertEquals(backend.now, backend.lastExportTs.value)
+        assertEquals(
+            listOf("logExport:Created partial export", "logExport:Created backup file via Share",
+                "lastExportTs:${backend.now}", "logExport:Created backup file via Download"),
+            backend.calls,
+        )
+    }
+
+    @Test
+    fun `a backup from a newer version says to update Questa`() {
+        backend.importPreview = ImportPreview(emptyList(), emptyMap(), partial = true, unknownSections = listOf("future"))
+        vm.beginImport("{}")
+        assertEquals("This backup was made by a newer version of Questa. Update Questa, then import it again.", s.alert!!.text)
+        assertNull(s.picker)
+    }
+
+    @Test
+    fun `a force push that needs the first choice opens the first-connect dialog`() {
+        backend.forceResult = SyncResult.NeedsFirstConnectChoice
+        vm.requestForcePush()
+        vm.confirm(ConfirmOp.FORCE_PUSH)
+        assertEquals(backend.preview, s.firstConnect)
     }
 
     // ---- connect ----

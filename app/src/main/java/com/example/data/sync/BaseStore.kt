@@ -23,6 +23,9 @@ interface BaseStore {
      */
     suspend fun validFor(appKey: String, accountId: String?): SyncBaseEntity?
 
+    /** Whether [validFor] would find a base, without reading its text (the whole data set). */
+    suspend fun hasValidFor(appKey: String, accountId: String?): Boolean = validFor(appKey, accountId) != null
+
     /** Atomically replaces the single base row. [frozenJson] must already be canonicalized (WP-8.3). */
     suspend fun writeAtomic(appKey: String, accountId: String?, rev: String, frozenJson: String)
 
@@ -37,6 +40,9 @@ class RoomBaseStore(private val dao: SyncBaseDao) : BaseStore {
         val base = dao.read() ?: return null
         return if (base.appKey == appKey && base.accountId == accountId) base else null
     }
+
+    override suspend fun hasValidFor(appKey: String, accountId: String?): Boolean =
+        dao.head()?.let { it.appKey == appKey && it.accountId == accountId } ?: false
 
     override suspend fun writeAtomic(appKey: String, accountId: String?, rev: String, frozenJson: String) {
         dao.writeAtomic(appKey, accountId, rev, frozenJson)

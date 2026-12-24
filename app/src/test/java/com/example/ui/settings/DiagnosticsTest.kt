@@ -82,6 +82,12 @@ class DiagnosticsExportTest {
         assertTrue("newest first", ring[0].contains("\"t\":2"))
     }
 
+    @Test fun anEmptyValue_isADash_notTheWordNull() {
+        val rows = Diagnostics.rows(DiagnosticsCapture(DiagnosticsSnapshot(generatedAt = 1L, lastSyncError = null), emptyList()))
+        assertTrue(rows.toString(), rows.any { it.first.endsWith("lastError") && it.second == "—" })
+        assertTrue(rows.toString(), rows.none { it.second == "null" })
+    }
+
     @Test fun optiBundleShape() {
         val o = Json.parseToJsonElement(Diagnostics.exportText(leaky())).jsonObject
         for (k in listOf("manifest", "meta", "errors", "sync", "room", "events", "pendingTaps", "reminders", "backup")) {

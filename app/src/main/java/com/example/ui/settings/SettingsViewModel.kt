@@ -11,6 +11,7 @@ import com.example.QuestaApplication
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
 import com.example.data.sync.SafetyCopies
+import com.example.data.sync.ExportSections
 import com.example.data.sync.FirstConnect
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
@@ -26,6 +27,8 @@ import com.example.data.sync.backup.BkTier
 import com.example.ui.CardPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,9 +44,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /** A parsed backup file for the import picker (Opti `detectExportSections` + `sec.count`). */
@@ -51,6 +54,8 @@ data class ImportPreview(
     val detected: List<Section>,
     val counts: Map<Section, Int>,
     val partial: Boolean,
+    /** Sections a newer version wrote and this one cannot read. */
+    val unknownSections: List<String> = emptyList(),
 )
 
 /**
@@ -95,8 +100,6 @@ interface SettingsBackend {
     suspend fun blockedEventFiles(): Int
     /** Linked, but no base valid for (APP_KEY, account): the next round stops at NeedsFirstConnectChoice. */
     suspend fun firstConnectPending(): Boolean
-    /** True once after the EXPORT_INTERVAL_DAYS=14 migration (Opti toasts once, app.js:257-259). */
-    suspend fun takeMigratedToast(): Boolean
 
     suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity)
     /** Clears (plain connect) or sets (Connect & Force Push) the pending intent, then the auth URL. */
@@ -110,7 +113,8 @@ interface SettingsBackend {
     suspend fun forcePush(): SyncResult
     suspend fun forcePull(): SyncResult
     suspend fun forcePushEvents(): SyncResult
-    suspend fun setAutoBackup(v: AutoBackupEnabled)
+    /** One tier on or off; the others stay as they are stored. */
+    suspend fun setTier(tier: BkTier, on: Boolean)
     suspend fun setHaptics(on: Boolean)
     suspend fun setSaveBtnTop(on: Boolean)
     suspend fun setNotificationsEnabled(on: Boolean)
@@ -128,6 +132,9 @@ interface SettingsBackend {
     suspend fun exportCounts(): Map<Section, Int?>
     /** The file text for the picked sections (all = the normal full backup). */
     suspend fun exportText(sections: Set<Section>): String
+    suspend fun saveLastExportTs(ts: Long)
+    /** The "Export Data" line in the activity log. */
+    suspend fun logExport(notes: String)
 
     // ---- WP-8.15 (PX-88..90): Appearance, Activity Feed and avatar rows ----
     val cardPrefs: Flow<CardPrefs>
@@ -193,6 +200,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         combine(backend.connected, backend.localEditAt, backend.lastSyncAt, backend.lastSyncError, backend.authState) { c, e, at, err, auth ->
             SyncBadgeInputs(c, e, at, err, auth == AuthState.RECONNECT_REQUIRED)
         }
+            .distinctUntilChanged()
             .transformLatest { i ->
                 while (true) {
                     emit(syncBadgeFrom(i.enabled, i.localEditAt, i.lastSyncAt, i.lastError, backend.syncClockMs(), i.reconnectRequired))
@@ -203,19 +211,28 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             .catch { e -> if (e is CancellationException) throw e }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), SyncBadgeState.HIDDEN)
 
+    private var refreshJob: Job? = null
+
+    // The Card thickness slider ([setCardThick]).
+    private var thickWanted: Int? = null
+    private var thickWriting = false
+    private var thickStored = 0
+
     private var pendingImportText: String? = null
     private var versionTaps = 0
     private var versionTapAt = 0L
 
     init {
         val sync = combine(backend.connected, backend.authState, backend.lastSyncAt, backend.lastSyncError, backend.lastBackupError) { c, a, at, e, be ->
-            arrayOf<Any?>(c, a, at, e, be)
+            listOf<Any?>(c, a, at, e, be)
         }
         val local = combine(backend.character, backend.devices, backend.haptics, backend.saveBtnTop, backend.notificationsEnabled) { ch, d, h, s, n ->
-            arrayOf<Any?>(ch, d, h, s, n)
+            listOf<Any?>(ch, d, h, s, n)
         }
         viewModelScope.launch {
             combine(sync, local, backend.lastExportTs, backend.startupStatus) { s, l, exp, st -> Triple(s, l, exp to st) }
+                // The settings file tells of every write to it, also when these values stay the same.
+                .distinctUntilChanged()
                 // A storage read error must not crash the app from viewModelScope; the rows keep their last values.
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { (s, l, rest) ->
@@ -261,14 +278,19 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         viewModelScope.launch {
             combine(backend.cardPrefs, backend.feedFilters, backend.hasAvatarImage) { c, f, a -> Triple(c, f, a) }
                 .catch { e -> if (e is CancellationException) throw e }
-                .collect { (c, f, a) -> _state.update { it.copy(card = c, feed = f, hasAvatarImage = a) } }
+                .collect { (c, f, a) ->
+                    thickStored = c.cardThick
+                    // While the slider is being saved, a stored value is older than the finger.
+                    _state.update { it.copy(card = if (thickWriting) c.copy(cardThick = it.card.cardThick) else c, feed = f, hasAvatarImage = a) }
+                }
         }
         refresh()
     }
 
     /** Re-reads the one-shot values (on open and after each action), as Opti re-renders the sheet. */
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel() // an older one could end later and show old values
+        refreshJob = viewModelScope.launch {
             val paused = safe(false) { backend.paused() }
             val tiers = safe(AutoBackupEnabled()) { backend.autoBackup() }
             val pending = safe(false) { backend.firstConnectPending() }
@@ -291,7 +313,6 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                     appKey = backend.appKey(),
                 )
             }
-            if (safe(false) { backend.takeMigratedToast() }) _toasts.tryEmit("Auto-backup upgraded to Monthly tier")
         }
     }
 
@@ -354,8 +375,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 
     override fun setTier(tier: BkTier, on: Boolean) = launchSafe {
-        backend.setAutoBackup(_state.value.autoBackup.with(tier, on))
-        refresh()
+        _state.update { it.copy(autoBackup = it.autoBackup.with(tier, on)) }
+        try { backend.setTier(tier, on) } finally { refresh() }
     }
 
     // ---- Interaction / Activity Feed rows ----
@@ -407,7 +428,29 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     override fun setNotesLines(n: Int) = launchSafe { backend.setNotesLines(n); closeMenus() }
 
     /** The inline slider (`oninput`: the value applies at once, the category stays open). Clamped 0..60. */
-    override fun setCardThick(px: Int) = launchSafe { backend.setCardThick(px.coerceIn(0, 60)) }
+    override fun setCardThick(px: Int) {
+        val v = px.coerceIn(0, 60)
+        _state.update { it.copy(card = it.card.copy(cardThick = v)) }
+        // One write at a time: steps that come during a write are skipped, the last one is always stored.
+        thickWanted = v
+        if (thickWriting) return
+        thickWriting = true
+        launchSafe(onError = { e ->
+            thickWanted = null
+            _state.update { it.copy(card = it.card.copy(cardThick = thickStored)) }
+            _toasts.tryEmit("Error: ${e.localizedMessage}")
+        }) {
+            try {
+                while (true) {
+                    val next = thickWanted ?: break
+                    thickWanted = null
+                    backend.setCardThick(next)
+                }
+            } finally {
+                thickWriting = false
+            }
+        }
+    }
 
     /** Toggles re-open their category (`setCatToggle(...); openCat(catKey)`). */
     override fun setShowStreaks(on: Boolean) = launchSafe { backend.setShowStreaks(on) }
@@ -492,6 +535,10 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             _state.update { it.copy(alert = importErrorAlert(text, e)) }
             return@launchSafe
         }
+        if (p.detected.isEmpty() && p.unknownSections.isNotEmpty()) {
+            _state.update { it.copy(alert = SettingsAlert("Import Error", "This backup was made by a newer version of Questa. Update Questa, then import it again.")) }
+            return@launchSafe
+        }
         if (p.detected.isEmpty()) {
             _state.update { it.copy(alert = SettingsAlert("Error", "That file does not look like a valid Questa backup.")) }
             return@launchSafe
@@ -546,6 +593,17 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /** The backup file text for [sections] (all = the normal full backup). */
     suspend fun exportText(sections: Set<Section>): String = backend.exportText(sections)
 
+    /**
+     * The file is out: the activity log line (Opti exportShare / exportSaveDevice), and for a full
+     * backup saved to a file also its time. Android does not say whether a shared file was really
+     * sent, so Share does not count as the last export.
+     */
+    fun onExported(sections: Set<Section>, shared: Boolean) = launchSafe {
+        val full = ExportSections.isFull(sections)
+        if (full && !shared) backend.saveLastExportTs(backend.nowMs())
+        backend.logExport(if (!full) "Created partial export" else if (shared) "Created backup file via Share" else "Created backup file via Download")
+    }
+
     /** Asks the host for the exact-alarm settings screen (API 31+, L14). */
     private val _exactAlarmRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val exactAlarmRequests: SharedFlow<Unit> = _exactAlarmRequests.asSharedFlow()
@@ -586,11 +644,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     // ---- WP-8.14-R1: Diagnostics (Opti showSyncDebugOverlay / downloadFullDiagnostic) ----
 
-    private var diagCapture: DiagnosticsCapture? = null
-
     fun openDiagnostics() = launchSafe {
         val c = backend.diagnostics()
-        diagCapture = c
         _state.update {
             it.copy(diagnostics = DiagnosticsView(
                 Diagnostics.rows(c), Diagnostics.ringNewestFirst(c), Diagnostics.fileName(c.snapshot.generatedAt),
@@ -599,10 +654,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         }
     }
 
-    override fun closeDiagnostics() {
-        diagCapture = null
-        _state.update { it.copy(diagnostics = null) }
-    }
+    override fun closeDiagnostics() = _state.update { it.copy(diagnostics = null) }
 
     /** "Save safety copy": the host asks for a file under this name. */
     private val _safetyRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
@@ -619,7 +671,6 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         backend.safetyCopyText(chosenCopy ?: throw java.io.IOException("Choose the safety copy again"))
 
     /** Asks the host for a Save dialog with Opti's file name; the host then writes [diagnosticsExportText]. */
-
     private val _diagExportRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val diagExportRequests: SharedFlow<String> = _diagExportRequests.asSharedFlow()
 
@@ -629,7 +680,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 
     /** The scrubbed JSON bundle (no tokens, verifier or account id), or null when the screen is closed. */
-    fun diagnosticsExportText(): String? = diagCapture?.let { Diagnostics.exportText(it) }
+    fun diagnosticsExportText(): String? = _state.value.diagnostics?.exportText
 
     // ---- First connect (PX-111) ----
 
@@ -725,7 +776,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                 _toasts.tryEmit("Connecting to Dropbox…")
                 _openUrl.tryEmit(uri)
             }
-            ConfirmOp.RESET -> viewModelScope.launch {
+            ConfirmOp.RESET -> launchSafe {
                 try {
                     backend.resetEverything()
                     _closeRequests.tryEmit(Unit)
@@ -752,7 +803,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val picked = pk.picked
         _state.update { it.copy(picker = null) }
         pendingImportText = null
-        viewModelScope.launch {
+        launchSafe {
             try {
                 val r = backend.importBackup(text, picked.toSet(), pk.mode)
                 if (Section.EVENTS in r.sections) {
@@ -786,7 +837,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     private fun reportForce(r: SyncResult) {
         when (r) {
             is SyncResult.Error -> _toasts.tryEmit("Sync failed: ${r.msg}")
-            SyncResult.InterlockRefused -> _toasts.tryEmit(SyncManager.INTERLOCK_REFUSED_MESSAGE)
+            SyncResult.NeedsFirstConnectChoice, SyncResult.InterlockRefused -> handleRound(r)
             else -> Unit
         }
         refresh()
@@ -796,21 +847,22 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     private fun show(c: SettingsConfirm) = _state.update { it.copy(confirm = c) }
 
+    /** Runs an action of the user. Once begun it is finished also when the app closes in the middle. */
     private fun launchSafe(onError: (Exception) -> Unit = { _toasts.tryEmit("Error: ${it.localizedMessage}") }, block: suspend () -> Unit) {
         viewModelScope.launch {
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onError(e)
+            withContext(NonCancellable) {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onError(e)
+                }
             }
         }
     }
 
     private inline fun <T> safe(default: T, block: () -> T): T = try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { default }
-
-    private suspend fun <T> Flow<T>.firstOrNullValue(): T = first()
 
     companion object {
         /** The [HapticsDiag.type] once the host bound a buzz. */
