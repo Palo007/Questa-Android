@@ -990,6 +990,22 @@ class RpgRepository(
     }
 
     /**
+     * Web `refreshYesterCheck`: what the open question about yesterday still has to ask. The day may
+     * have been closed on another device meanwhile: then only a question with ticks stays ([keep]),
+     * without the dailies that count for yesterday by now. Empty = close it.
+     */
+    internal suspend fun stillAsked(asked: List<String>, keep: Boolean, nowMs: Long): List<TaskEntity> {
+        val inputs = cronInputsOnce()
+        val lastCron = lastCronOf(inputs.character)
+        if (LocalDay.dayStamp(nowMs, zone()) > LocalDay.cronDay(lastCron, nowMs, zone())) {
+            return RpgEngine.missedYesterdayDailies(inputs.tasks, PauseState.of(inputs.prefs), lastCron, nowMs, zone())
+        }
+        if (!keep) return emptyList()
+        val byId = inputs.tasks.associateBy { it.id }
+        return asked.mapNotNull { byId[it] }.filter { !RpgEngine.doneForYesterday(it, nowMs, zone()) }
+    }
+
+    /**
      * §5.0 W1 step 3: the body 8.I binds with `BootGate.bindStartDay(repository.startDayBinding())`
      * on the shared QuestaApplication repository. Runs inside B3's `dayMutex.withLock`.
      */

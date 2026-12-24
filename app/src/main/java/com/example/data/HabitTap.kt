@@ -51,8 +51,8 @@ internal fun localDayKey(ms: Long, zone: ZoneId): java.time.LocalDate = Instant.
  * and [LocalTapQueue] retries it and emits `tapError` after its last attempt. Keeping the event
  * would turn the retry into ALREADY_APPLIED and drop the tap silently.
  *
- * [DEFERRED_OPEN_QUESTION] Opti's `logHistory(t, …, atMs)` backdating and `reps` are not ported:
- * Kotlin's `RpgEngine.scoreHabitUp/Down` (WP-8.10's file) writes no task history point.
+ * F28: a tap before the day is started (the question about yesterday is still open) belongs to the
+ * new period, see [inNewPeriod].
  */
 suspend fun RpgRepository.applyHabitTap(
     rec: TapRecord,
@@ -60,6 +60,17 @@ suspend fun RpgRepository.applyHabitTap(
     zone: ZoneId = ZoneId.systemDefault(),
     gateBlocks: () -> Boolean = { BootGate.blocksInput() },
 ): TapResult = applyHabitTapWith(rec, nowMs, zone, gateBlocks) { t, d, u, ts, s, dv -> scoreHabitTapped(t, d, u, ts, s, dv) }
+
+/**
+ * [t] with the counters of the period that contains [nowMs]: when the cron of the day still has to
+ * run and will set them to 0, that happens here, marked with `cResetOn` so the cron leaves them.
+ */
+private suspend fun RpgRepository.inNewPeriod(t: TaskEntity, nowMs: Long, zone: ZoneId): TaskEntity {
+    val today = LocalDay.dayStamp(nowMs, zone)
+    val cron = LocalDay.cronDay(getCharacterSync().lastCron.trim().toIntOrNull() ?: 0, nowMs, zone)
+    if (today <= cron || t.cResetOn == today || !Week.periodBoundaryCrossed(t.resetFreq ?: "daily", cron, nowMs, zone)) return t
+    return t.copy(cUp = 0, cDown = 0, cResetOn = today)
+}
 
 /** Thrown inside the tap transaction to roll it back when the counters did not rise. */
 private class CountersDidNotRise : RuntimeException()
@@ -82,8 +93,9 @@ internal suspend fun RpgRepository.applyHabitTapWith(
         if (gated) return@inTransaction TapResult.GATED
         t!!
         if (localDayKey(rec.ts, zone) == localDayKey(nowMs, zone)) {
-            val before = t.cUp + t.cDown
-            val after = scoreTap(t, dir, rec.uid, rec.ts, rec.src, deviceId)
+            val fresh = inNewPeriod(t, nowMs, zone)
+            val before = fresh.cUp + fresh.cDown
+            val after = scoreTap(fresh, dir, rec.uid, rec.ts, rec.src, deviceId)
             if (after.cUp + after.cDown <= before) throw CountersDidNotRise() // rollback -> ERROR
             TapResult.APPLIED
         } else {

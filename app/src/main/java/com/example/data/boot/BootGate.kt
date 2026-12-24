@@ -75,11 +75,15 @@ object BootGate {
     val dayMutex: Mutex = Mutex()
 
     @Volatile private var startDay: suspend () -> Unit = {}
+    @Volatile private var dayCheck: suspend () -> Unit = {}
     @Volatile private var sheetOpen: () -> Boolean = { false }
     @Volatile private var tapDrain: suspend (nowMs: Long) -> Unit = {}
 
     /** Binding defaults to a no-op until the W4 bind (W1 step 3). */
     fun bindStartDay(startDay: suspend () -> Unit) { this.startDay = startDay }
+
+    /** The body of [checkDay], which must be idempotent: it asks the state (`lastCron`) what is owed. */
+    fun bindDayCheck(check: suspend () -> Unit) { this.dayCheck = check }
 
     /** Binding defaults to `{ false }` until the W7 bind (B8). */
     fun bindSheetOpen(sheetOpen: () -> Boolean) { this.sheetOpen = sheetOpen }
@@ -139,12 +143,51 @@ object BootGate {
         }
     }
 
-    /** B4 -- app.js:2846 `onQuestaFirstSyncRound`. Any result, including null (lock-skip). No latch. */
+    /**
+     * B4 -- app.js:2846 `onQuestaFirstSyncRound`. Any result, including null (lock-skip). No latch.
+     * F3, F67: every later round may have brought an older day (a force pull), so it checks the day.
+     */
     @Suppress("UNUSED_PARAMETER")
     fun onFirstRoundSettled(result: SyncResult?) {
         synchronized(lock) {
-            if (_pending.value) runDayRolloverLocked()
+            if (_pending.value) runDayRolloverLocked() else checkDay(afterRound = true)
         }
+    }
+
+    /**
+     * F3, F67 (web `checkDay`): after each round and every minute in the foreground. A new calendar
+     * day arms again as [onForeground] does ([afterRound]: the round has just run, so no wait for
+     * one). On the same day the bound check asks the state whether a day is still owed. With a
+     * sheet open, or before the first rollover, nothing happens: the next minute tries again.
+     */
+    fun checkDay(afterRound: Boolean = false) {
+        synchronized(lock) {
+            if (_pending.value || !done) return
+            if (try { sheetOpen() } catch (e: Exception) { false }) return
+            if (dayStamp(clock()) > _loadDayStamp.value) {
+                reArmLocked(waitForRound = !afterRound)
+                return
+            }
+            val check = dayCheck
+            scope.launch {
+                try {
+                    dayMutex.withLock { check() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The step is one transaction, so nothing is half done; the next check tries again.
+                    try { android.util.Log.e("Questa.boot", "The day check failed", e) } catch (_: Throwable) { }
+                }
+            }
+        }
+    }
+
+    /** The first tap after midnight on the old board starts the new day. True = the tap must not count. */
+    fun tapStartsNewDay(): Boolean = synchronized(lock) {
+        val loaded = _loadDayStamp.value
+        if (loaded == 0 || dayStamp(clock()) <= loaded) return@synchronized false
+        checkDay()
+        _loadDayStamp.value != loaded // unchanged: a sheet is open, the tap goes through
     }
 
     /**
@@ -156,11 +199,15 @@ object BootGate {
             if (!(dayStamp(nowMs) > _loadDayStamp.value) && _startDayError.value == null) return
             val sheet = try { sheetOpen() } catch (e: Exception) { false }
             if (sheet) return // the next ON_START retries (app.js:8603-8612)
-            try { lifecycleLog("lifecycle", "reload:newDay") } catch (e: Exception) { }
-            done = false
-            val configured = try { configuredProvider() } catch (e: Exception) { false }
-            bootStartDayLocked(configured, StartupBarrier.done.value)
+            reArmLocked(waitForRound = true)
         }
+    }
+
+    private fun reArmLocked(waitForRound: Boolean) {
+        try { lifecycleLog("lifecycle", "reload:newDay") } catch (e: Exception) { }
+        done = false
+        val configured = waitForRound && try { configuredProvider() } catch (e: Exception) { false }
+        bootStartDayLocked(configured, StartupBarrier.done.value)
     }
 
     /** B6 -- `setTimeout(_runDayRollover, 8000)` (app.js:2865, :2885). */
@@ -225,6 +272,7 @@ object BootGate {
             configuredProvider = { false }
             lifecycleLog = { _, _ -> }
             startDay = {}
+            dayCheck = {}
             sheetOpen = { false }
             tapDrain = {}
             _startDayError.value = null

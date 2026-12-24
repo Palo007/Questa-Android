@@ -123,6 +123,35 @@ class ApplyHabitTapOutcomesTest : TapTestBase() {
     }
 }
 
+/** F28: a tap before the answer to "what about yesterday?" counts for the new period, and the cron keeps it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TapBeforeTheCronTest : TapTestBase() {
+    private suspend fun seed(freq: String?) {
+        repo.insertCharacter(repo.getCharacterSync().copy(lastCron = "20260924"))
+        repo.insertTask(h1().copy(cUp = 4, resetFreq = freq))
+    }
+
+    @Test fun dailyCounter_startsAtTheTap_andSurvivesTheCron() = runBlocking {
+        seed(null)
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("p1"), at(25, 12), ZONE) { false })
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("p2"), at(25, 12), ZONE) { false })
+        assertEquals("yesterday's 4 are not in it", 2, h1().cUp)
+        assertTrue(repo.runCron(at(25, 13)))
+        assertEquals("the cron leaves today's taps", 2, h1().cUp)
+        assertTrue(repo.runCron(at(26, 13)))
+        assertEquals("the next day resets as always", 0, h1().cUp)
+    }
+
+    @Test fun weeklyCounter_inTheSameWeek_goesOn() = runBlocking {
+        seed("weekly") // 24 and 25 September 2026: Thursday, Friday
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("w1"), at(25, 12), ZONE) { false })
+        assertEquals(5, h1().cUp)
+        assertTrue(repo.runCron(at(25, 13)))
+        assertEquals(5, h1().cUp)
+    }
+}
+
 /** WP-8.6 card: NearMidnightTapTest (D23: the day is judged on the PHYSICAL clock, not the HLC). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

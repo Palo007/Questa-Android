@@ -55,6 +55,9 @@ fun ryaToastText(credited: Int): String =
 /** §5.0 B13: Opti's gated-input toast (app.js:2464, :3078, :5828). */
 const val SYNCING_TOAST = "Syncing…"
 
+/** The web app's toast for the first tap after midnight. */
+const val NEW_DAY_TOAST = "New day, loading today's board"
+
 /** Review 35: the MainViewModel that holds BootGate's sheetOpen bind (identity guard). */
 internal object SheetBind { @Volatile var holder: Any? = null }
 
@@ -381,9 +384,15 @@ class MainViewModel(
     val buzzes: SharedFlow<Long> = _buzzes.asSharedFlow()
 
     /** B13: the first statement of every gated card action (Opti app.js:2464, :3078, :5828). */
-    private fun gated(): Boolean {
-        if (!BootGate.blocksInput()) return false
-        _toasts.tryEmit(SYNCING_TOAST)
+    private fun gated(taskId: String): Boolean {
+        if (BootGate.blocksInput()) {
+            _toasts.tryEmit(SYNCING_TOAST)
+            return true
+        }
+        // F3: the first tap after midnight on yesterday's board starts the new day and does not
+        // count for it. A to-do has no day.
+        if (allTasks.value.find { it.id == taskId }?.type == "todo" || !BootGate.tapStartsNewDay()) return false
+        _toasts.tryEmit(NEW_DAY_TOAST)
         return true
     }
 
@@ -397,16 +406,24 @@ class MainViewModel(
 
     /**
      * B11: the ONE opener body; the caller holds [BootGate.dayMutex]. A sheet for the current arm
-     * stays frozen; else `startDay` (the one read) decides, and a non-empty list opens the sheet.
-     * An older-arm sheet with an empty current list is left for caller 2(a) to close (r14, T-10f).
+     * stays, with its ticks, and follows what a round changed; else `startDay` (the one read)
+     * decides: a non-empty list opens the sheet, an empty one closes an old sheet.
      */
     private suspend fun openRyaLocked(nowMs: Long) {
         val armDay = BootGate.loadDayStamp.value
-        if (_rya.value?.armDay == armDay) return
-        val missed = repository.startDay(nowMs)
-        if (missed.isNotEmpty()) {
-            _rya.value = RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay, dayStampOf(nowMs))
+        val cur = _rya.value
+        if (cur != null && cur.armDay == armDay && cur.day == dayStampOf(nowMs)) {
+            val left = repository.stillAsked(cur.items.map { it.id }, cur.ticked.isNotEmpty(), nowMs)
+            val ids = left.map { it.id }
+            if (ids == cur.items.map { it.id }) return
+            if (left.isNotEmpty()) {
+                _rya.update { it?.copy(items = left.map { t -> RyaItem(t.id, t.title) }, ticked = it.ticked.intersect(ids.toSet())) }
+                return
+            }
         }
+        val missed = repository.startDay(nowMs)
+        _rya.value = if (missed.isEmpty()) null
+            else RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay, dayStampOf(nowMs))
     }
 
     /**
@@ -679,7 +696,7 @@ class MainViewModel(
         taskId: String,
         applyDueTodayGate: Boolean = false
     ) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val todayDow = if (applyDueTodayGate) {
@@ -706,7 +723,7 @@ class MainViewModel(
     }
 
     fun uncompleteTask(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             repository.uncompleteTask(taskId)
         }
@@ -803,7 +820,7 @@ class MainViewModel(
     }
 
     fun scoreHabitUp(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val r = RpgEngine.completionReward(task.difficulty, task.value)
@@ -815,7 +832,7 @@ class MainViewModel(
     }
 
     fun scoreHabitDown(taskId: String) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch {
             val task = allTasks.value.find { it.id == taskId } ?: return@launch
             val dmg = RpgEngine.missDamage(task.difficulty, task.value)
@@ -832,7 +849,7 @@ class MainViewModel(
      * 50 when it is now done. [subId] first, [idx] as Opti's fallback.
      */
     fun toggleSubtask(taskId: String, subId: String?, idx: Int) {
-        if (gated()) return
+        if (gated(taskId)) return
         viewModelScope.launch { subtaskLock.withLock { repository.inTransaction<Unit> {
             val t = repository.getTaskByIdSync(taskId) ?: return@inTransaction
             val cl = t.checklist

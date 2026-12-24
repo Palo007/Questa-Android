@@ -650,7 +650,8 @@ object RpgEngine {
         fun resetDaily(t: TaskEntity): TaskEntity =
             if (t.type == "daily") t.copy(done = false, checklist = t.checklist.map { it.copy(done = false) }) else t
         fun resetHabit(t: TaskEntity): TaskEntity =
-            if (t.type == "habit" && Week.periodBoundaryCrossed(t.resetFreq ?: "daily", prevCron, input.nowMs, input.zone)) {
+            // F28: a tap of the new period came before this cron and has started the count already.
+            if (t.type == "habit" && t.cResetOn != today && Week.periodBoundaryCrossed(t.resetFreq ?: "daily", prevCron, input.nowMs, input.zone)) {
                 t.copy(cUp = 0, cDown = 0, cResetOn = today)
             } else t
         val todayStr = today.toString()

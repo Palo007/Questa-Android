@@ -382,3 +382,86 @@ class BootGateForegroundTest {
         assertEquals(listOf("startDay", "drain@${f.now}"), order)
     }
 }
+
+/** F3, F67: the day is checked by the state, after every round and every minute, not once per arm. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BootGateDayCheckTest {
+    private val day1 = at(2026, 9, 25, 22)
+    private val day2 = at(2026, 9, 26, 0, 1)
+
+    @After fun restoreClock() { restoreRealBootClock() }
+
+    @Test fun everyLaterRoundChecksTheDay() = runTest {
+        val f = GateFixture(this, day1)
+        val checks = AtomicInteger()
+        BootGate.bindDayCheck { checks.incrementAndGet() }
+        BootGate.checkDay(); runCurrent()
+        assertEquals("nothing before the first rollover", 0, checks.get())
+        BootGate.bootStartDay(configured = true, barrierDone = true)
+        BootGate.checkDay(); runCurrent()
+        assertEquals("nothing while pending", 0, checks.get())
+        BootGate.onFirstRoundSettled(SyncResult.Ok); runCurrent()
+        assertEquals(1, f.startDays.get()); assertEquals(0, checks.get())
+        BootGate.onFirstRoundSettled(SyncResult.Ok); runCurrent() // for example a force pull
+        assertEquals(1, f.startDays.get()); assertEquals(1, checks.get())
+    }
+
+    @Test fun midnightInTheForeground_armsAgain_andWaitsForTheRound() = runTest {
+        val f = GateFixture(this, day1)
+        BootGate.configuredProvider = { true }
+        BootGate.bootStartDay(false, true); runCurrent()
+        f.now = day2
+        BootGate.checkDay(); runCurrent()
+        assertEquals(20260926, BootGate.loadDayStamp.value)
+        assertTrue(BootGate.pending.value)
+        BootGate.onFirstRoundSettled(SyncResult.Ok); runCurrent()
+        assertEquals(2, f.startDays.get())
+    }
+
+    @Test fun aRoundOverMidnight_startsTheDayAtOnce() = runTest {
+        val f = GateFixture(this, day1)
+        BootGate.configuredProvider = { true }
+        BootGate.bootStartDay(false, true); runCurrent()
+        f.now = day2
+        BootGate.onFirstRoundSettled(SyncResult.Ok)
+        assertFalse(BootGate.pending.value)
+        runCurrent()
+        assertEquals(2, f.startDays.get())
+    }
+
+    @Test fun anOpenSheetWaits_theNextMinuteStartsTheDay() = runTest {
+        val f = GateFixture(this, day1)
+        var sheet = true
+        BootGate.bindSheetOpen { sheet }
+        BootGate.bootStartDay(false, true); runCurrent()
+        f.now = day2
+        BootGate.checkDay(); runCurrent()
+        assertFalse("the tap counts, the sheet stays", BootGate.tapStartsNewDay())
+        assertEquals(1, f.startDays.get())
+        sheet = false
+        BootGate.checkDay(); runCurrent()
+        assertEquals(2, f.startDays.get())
+    }
+
+    @Test fun theFirstTapAfterMidnight_startsTheDay_once() = runTest {
+        val f = GateFixture(this, day1)
+        assertFalse("no board yet", BootGate.tapStartsNewDay())
+        BootGate.bootStartDay(false, true); runCurrent()
+        assertFalse(BootGate.tapStartsNewDay())
+        f.now = day2
+        assertTrue(BootGate.tapStartsNewDay()); runCurrent()
+        assertFalse(BootGate.tapStartsNewDay())
+        assertEquals(2, f.startDays.get())
+    }
+
+    @Test fun aFailingCheck_doesNotStopTheNextOne() = runTest {
+        GateFixture(this, day1)
+        var runs = 0
+        BootGate.bindDayCheck { if (++runs == 1) throw IllegalStateException("disk full") }
+        BootGate.bootStartDay(false, true); runCurrent()
+        BootGate.checkDay(); runCurrent()
+        BootGate.checkDay(); runCurrent()
+        assertEquals(2, runs)
+        assertFalse(BootGate.dayMutex.isLocked)
+    }
+}

@@ -82,6 +82,7 @@ abstract class RyaTestBase {
     protected fun bindRealStartDay() {
         val body = repo.startDayBinding()
         BootGate.bindStartDay { body(); rolled.trySend(Unit) }
+        BootGate.bindDayCheck { body(); rolled.trySend(Unit) }
     }
 
     protected suspend fun awaitRolled() = withTimeout(10_000) { rolled.receive() }

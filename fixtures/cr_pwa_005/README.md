@@ -19,6 +19,7 @@ What changed, in both apps:
   once, not only after the upload. `abs` and `cAbs` are still written for older versions, not read.
 - F22: +30 on one side and -30 on the other is a change on both sides, although the sum is 0.
 - F35: without a base a habit counter takes the higher value, not the sum.
+- F23: when only one side has started the new period, its counter is taken as it is (`random 9`).
 - F21, F63: a stamp from the future on the unchanged local side no longer blocks edits of the others.
 - F9: a row from the future is skipped by the clock ratchet; it used to block the whole call.
 - F86, F90: a damaged row (null, no id) or a list that is none is skipped; it used to stop every round.
