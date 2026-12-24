@@ -959,7 +959,7 @@ class MainViewModel(
 
     fun buyReward(rewardId: String) {
         viewModelScope.launch {
-            repository.buyReward(rewardId)
+            repository.buyReward(rewardId)?.let { _toasts.tryEmit(it) }
         }
     }
 
@@ -967,7 +967,7 @@ class MainViewModel(
         // PX-70 (G14): Opti SHOP_ITEMS (app.js:6466-6480): the Greater Potion restores FULL HP, the
         // gold is rounded, and the event is a 'purchase'. One engine path (RpgRepository.buyPotion).
         viewModelScope.launch {
-            repository.buyPotion(if (isGreater) "bigpotion" else "potion")
+            repository.buyPotion(if (isGreater) "bigpotion" else "potion")?.let { _toasts.tryEmit(it) }
         }
     }
 

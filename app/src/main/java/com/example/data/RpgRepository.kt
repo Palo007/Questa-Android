@@ -680,11 +680,21 @@ class RpgRepository(
         true
     }
 
-    suspend fun buyReward(rewardId: String): Boolean = userEdit {
-        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return@userEdit false
+    /** What to tell the user, the texts of the web app; null = the reward is gone. */
+    suspend fun buyReward(rewardId: String): String? {
+        var said: String? = null
+        userEdit { buyRewardIn(rewardId) { said = it } }
+        return said
+    }
+
+    private suspend fun buyRewardIn(rewardId: String, say: (String) -> Unit): Boolean {
+        val reward = rewardDao.getRewardByIdSync(rewardId) ?: return false
         val char = getCharacterSync()
 
-        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: return@userEdit false
+        val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: run {
+            say(if (reward.cost.isFinite() && reward.cost >= 0) "Not enough gold" else "That reward has an invalid cost")
+            return false
+        }
         insertCharacter(updatedChar)
         
         insertLog(EventLogEntity(
@@ -693,14 +703,24 @@ class RpgRepository(
             taskTitle = reward.title,
             cost = reward.cost
         ))
-        true
+        say("Bought: " + reward.title)
+        return true
     }
 
-    /** PX-70: Opti `buyShopItem` (app.js:6472-6480); the event carries `effect: item.desc`. */
-    suspend fun buyPotion(type: String): Boolean = userEdit {
-        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return@userEdit false
+    /** PX-70: Opti `buyShopItem` (app.js:6472-6480); the event carries `effect: item.desc`. Returns what to tell the user. */
+    suspend fun buyPotion(type: String): String? {
+        var said: String? = null
+        userEdit { buyPotionIn(type) { said = it } }
+        return said
+    }
+
+    private suspend fun buyPotionIn(type: String, say: (String) -> Unit): Boolean {
+        val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return false
         val char = getCharacterSync()
-        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: return@userEdit false
+        val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: run {
+            say(if (char.hp >= char.maxHp) "Already at full HP" else "Not enough gold")
+            return false
+        }
         insertCharacter(updatedChar)
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
@@ -711,7 +731,8 @@ class RpgRepository(
                 put("effect", kotlinx.serialization.json.JsonPrimitive(item.desc))
             }.toString()
         ))
-        true
+        say(if (type == "potion") "+15 HP" else "HP fully restored")
+        return true
     }
 
     /**

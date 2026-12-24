@@ -21,6 +21,7 @@ import com.example.ui.gestures.ReorderStarter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
@@ -516,6 +517,31 @@ class MainViewModelTest {
             assertEquals("rev-keep", ds.dropboxLastRev.first())
             assertEquals("{\"base\":1}", ds.dropboxBaseSnapshot.first())
         }
+    }
+
+    @Test
+    fun `buying answers with the texts of the web app`() = runBlocking {
+        val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val watch = CoroutineScope(Dispatchers.Unconfined)
+        watch.launch { viewModel.toasts.collect { said += it } }
+        try {
+            db.rewardDao().insertReward(reward("r1", 0, 1000, 1000))
+            db.rewardDao().insertReward(reward("bad", 1, 1000, 1000).copy(cost = -1.0))
+            db.characterDao().insertCharacter(CharacterEntity(gold = 95.0, hp = 10.0, maxHp = 50.0, updatedAt = 1L))
+            suspend fun expect(text: String, gold: Double, tap: () -> Unit) {
+                val before = said.size
+                tap()
+                awaitAssert { assertEquals(before + 1, said.size) }
+                assertEquals(text, said.last())
+                assertEquals(gold, repository.getCharacterSync().gold, 0.0)
+            }
+            expect("Bought: reward-r1", 85.0) { viewModel.buyReward("r1") }
+            expect("That reward has an invalid cost", 85.0) { viewModel.buyReward("bad") }
+            expect("+15 HP", 60.0) { viewModel.buyPotion(false) }
+            expect("HP fully restored", 0.0) { viewModel.buyPotion(true) }
+            expect("Already at full HP", 0.0) { viewModel.buyPotion(false) }
+            expect("Not enough gold", 0.0) { viewModel.buyReward("r1") }
+        } finally { watch.cancel() }
     }
 
     private suspend fun <T> awaitAssert(timeoutMs: Long = 2000, pollMs: Long = 10, assertion: suspend () -> T): T {

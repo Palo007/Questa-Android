@@ -851,7 +851,6 @@ fun DashboardScreen(
                                 )
                                 3 -> RewardsTabContent(
                                     rewards = rewardsState,
-                                    characterGold = character.gold,
                                     onBuy = { id ->
                                         viewModel.buyReward(id)
                                     },
@@ -2034,7 +2033,6 @@ fun TodoCardItem(
 @Composable
 fun RewardsTabContent(
     rewards: List<RewardEntity>,
-    characterGold: Double,
     onBuy: (String) -> Unit,
     onBuyPotion: (Boolean) -> Unit,
     onEdit: (RewardEntity) -> Unit,
@@ -2083,7 +2081,6 @@ fun RewardsTabContent(
         item {
             RewardCardItem(
                 reward = RewardEntity(id = "health_potion", title = "Health Potion", notes = "Restore 15 HP.", cost = 25.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
-                canAfford = characterGold >= 25.0,
                 onBuy = { onBuyPotion(false) },
                 onEdit = {},
                 sortMode = "none",
@@ -2093,7 +2090,6 @@ fun RewardsTabContent(
         item {
             RewardCardItem(
                 reward = RewardEntity(id = "big_potion", title = "Greater Potion", notes = "Fully restore HP.", cost = 60.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
-                canAfford = characterGold >= 60.0,
                 onBuy = { onBuyPotion(true) },
                 onEdit = {},
                 sortMode = "none",
@@ -2125,7 +2121,6 @@ fun RewardsTabContent(
                             .moveActions(sortMode) { up -> onMove(reward.id, up) },
                         dragModifier = cardDragPickup(state, sortMode),
                         reward = reward,
-                        canAfford = characterGold >= reward.cost,
                         onBuy = { onBuy(reward.id) },
                         onEdit = { onEdit(reward) },
                         sortMode = sortMode
@@ -2161,14 +2156,12 @@ fun RewardCardItem(
     modifier: Modifier = Modifier,
     dragModifier: Modifier = Modifier,
     reward: RewardEntity,
-    canAfford: Boolean,
     onBuy: () -> Unit,
     onEdit: () -> Unit,
     sortMode: String = "manual",
     shopIcon: String? = null
 ) {
     val prefs = LocalCardPrefs.current
-    val buy = { if (canAfford) onBuy() }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -2185,7 +2178,7 @@ fun RewardCardItem(
                     .width(OptiDims.CHECK_W.dp)
                     .fillMaxHeight()
                     .background(if (shopIcon != null) Color(0x1FF74E52) else Color.Transparent)
-                    .optiPress(label = "Buy", onTap = buy)
+                    .optiPress(label = "Buy", onTap = onBuy)
                     .testTag("buy_reward_button")
                     .drawBehind {
                         val x = size.width - 0.5.dp.toPx()
@@ -2200,7 +2193,7 @@ fun RewardCardItem(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .optiTap(onTap = if (shopIcon != null) buy else onEdit)
+                    .optiTap(onTap = if (shopIcon != null) onBuy else onEdit)
                     .padding(horizontal = OptiDims.BODY_PAD_H.dp, vertical = OptiDims.BODY_PAD_V.dp),
                 verticalArrangement = Arrangement.Center
             ) {
