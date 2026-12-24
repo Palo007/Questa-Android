@@ -13,8 +13,12 @@ import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
 import com.example.saga.data.LanternDatabase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +30,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -366,5 +372,103 @@ class SagaShadeTest {
             file.replace(Regex("\"localDay\":\\d+,\"findId\""), "\"localDay\":7,\"findId\"").also { assertTrue(it != file) },
         ).forEach { assertFalse(it, saga.importSave(it)) }
         assertEquals(file, saga.exportSave())
+    }
+
+    @Test
+    fun `strikes after the last shade fell are not promised to a next one`() = runBlocking {
+        toTheRoad()
+        play("leap")
+        ("abcde").forEach { complete(it.toString()) }
+        assertTrue(saga.collectEmbers().fell)
+        complete("f")
+        val between = saga.collectEmbers()
+        assertTrue(between.forNext)
+        assertEquals(3, between.strikes)
+        assertTrue(view().shade!!.moreToCome)
+
+        play()
+        assertEquals("Tangle", view().shade!!.name)
+        ("ghijk").forEach { complete(it.toString()) }
+        assertTrue(saga.collectEmbers().fell)
+        assertFalse(view().shade!!.moreToCome)
+        complete("l")
+        val after = saga.collectEmbers()
+        assertFalse(after.forNext)
+        assertEquals(0, after.strikes)
+    }
+
+    @Test
+    fun `a chosen task that is gone or cannot strike any more can be replaced`() = runBlocking {
+        toTheRoad()
+        ("123").forEach { daily("d$it", done = false) }
+        saga.vow("d1")
+        core.deleteTaskById("d1")
+        assertNull(view().shade!!.vow)
+        saga.vow("d2")
+        assertEquals("Daily d2", view().shade!!.vow)
+        saga.vow("d3")
+        assertEquals("still one for the stage", "Daily d2", view().shade!!.vow)
+
+        core.insertTask(TaskEntity(id = "d2", type = "habit", title = "Daily d2", difficulty = "log", createdAt = 0L, updatedAt = 0L))
+        assertNull(view().shade!!.vow)
+        saga.vow("d3")
+        assertEquals("Daily d3", view().shade!!.vow)
+        complete("d3", "daily")
+        assertEquals("the new one strikes double", 4, saga.collectEmbers().strikes)
+    }
+
+    @Test
+    fun `an ally who left at midnight is not left out of the roll in silence`() = runBlocking {
+        toTheRoad()
+        daily("d1", done = false)
+        saga.vow("d1")
+        complete("d1", "daily")
+        saga.collectEmbers()
+        saga.openNext()
+        assertEquals("Daily d1", view().scene!!.ally)
+        nowMs += day
+        saga.choose("leap", false, emptyMap(), useAlly = true, shownAlly = "Daily d1")
+        assertNull("the odds were others, nothing is rolled", view().scene!!.result)
+        assertNull(view().scene!!.ally)
+        saga.choose("leap", false, emptyMap())
+        assertTrue(view().scene!!.result != null)
+    }
+
+    @Test
+    fun `the strip is the same as the view, without the story`() = runBlocking {
+        toTheRoad()
+        complete("a")
+        saga.collectEmbers()
+        saga.openNext()
+        val full = view()
+        val strip = saga.strip.first()
+        assertTrue(full.scene != null && full.chronicle.isNotEmpty())
+        assertEquals(
+            listOf(full.ready, full.embers, full.walked, full.roadLength, full.shade),
+            listOf(strip.ready, strip.embers, strip.walked, strip.roadLength, strip.shade),
+        )
+        assertNull(strip.scene)
+        assertEquals(emptyList<ChronicleEntry>(), strip.chronicle)
+    }
+
+    @Test
+    fun `erasing the game waits for a count that is under way`() = runBlocking {
+        toTheRoad()
+        ("abc").forEach { complete(it.toString()) }
+        val reading = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        // The seed is asked for the find, after the tables are read and before anything is written.
+        val slow = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { reading.countDown(); goOn.await(10, TimeUnit.SECONDS); 1L })
+        val count = launch(Dispatchers.IO) { slow.collectEmbers() }
+        val wipe = try {
+            assertTrue(withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) })
+            launch(Dispatchers.IO) { SagaWrites.wipe(sagaDb) }.also { withTimeoutOrNull(500) { it.join() } }
+        } finally {
+            goOn.countDown()
+        }
+        count.join()
+        wipe.join()
+        assertNull(sagaDb.dao().state())
+        assertEquals(0, sagaDb.dao().credits().size + sagaDb.dao().strikes().size + sagaDb.dao().shades().size + sagaDb.dao().finds().size)
     }
 }

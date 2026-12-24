@@ -232,7 +232,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 linked = { try { isConfiguredNow() } catch (e: Exception) { false } },
                 disconnectFn = { syncManager.disconnect() },
                 purge = wiring.purgeOwnEvents(token),
-                wipeGame = { withContext(Dispatchers.IO) { LanternDatabase.getDatabase(this@QuestaApplication).clearAllTables() } },
+                wipeGame = { withContext(Dispatchers.IO) { com.example.saga.SagaWrites.wipe(LanternDatabase.getDatabase(this@QuestaApplication)) } },
                 clearAnalyticsPrefs = { com.example.ui.analytics.SharedPrefsAnPrefsStore.clear(this@QuestaApplication) },
             )
         )

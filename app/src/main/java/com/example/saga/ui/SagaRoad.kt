@@ -69,7 +69,13 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
             if (next.guarded) {
                 SagaNote("${view.shade?.name ?: "A Shade"} stands in the way. Your tasks wear it down.", Modifier.testTag("saga_guarded"))
             } else if (view.embers <= 0) {
-                SagaNote("Finish a habit, daily or to-do to light the lantern.")
+                SagaNote(
+                    when (val n = view.today.toNextEmber) {
+                        null -> "All of today's embers are lit. Your first task tomorrow brings the next."
+                        1 -> "Finish a task you have not done today to light the lantern."
+                        else -> "Finish $n more different tasks today to light the lantern."
+                    },
+                )
             }
         }
         else -> book.scene(book.roadGoesOn)?.let { end ->

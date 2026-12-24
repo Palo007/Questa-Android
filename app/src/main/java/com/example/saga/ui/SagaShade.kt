@@ -144,11 +144,12 @@ internal fun TodayPart(today: TodayView, shade: ShadeView?) {
         today.toNextEmber.let {
             SagaNote(if (it == null) "All of today's embers are lit." else "Next ember: ${count(it, "more task")}.")
         }
-        if (!today.fullLantern && (today.dailiesLeft ?: 0) > 0) {
+        val useful = shade != null && (!shade.fallen || shade.moreToCome)
+        if (useful && !today.fullLantern && (today.dailiesLeft ?: 0) > 0) {
             SagaNote("All of today's dailies done gives 3 more strikes. Still open: ${today.dailiesLeft}.")
         }
         today.toFind?.let { SagaNote("Something to find on the road: ${count(it, "more task")}.") }
-        if (shade?.fallen == true) SagaNote("Strikes you land now help against the next Shade.")
+        if (shade?.fallen == true && shade.moreToCome) SagaNote("Strikes you land now help against the next Shade.")
     }
     today.find?.let {
         SagaCard(Modifier.testTag("saga_find"), border = OptiRootTokens.Gold) {

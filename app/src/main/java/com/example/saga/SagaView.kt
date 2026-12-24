@@ -50,8 +50,10 @@ data class ShadeView(
     /** Strikes landed, at most [health]. */
     val damage: Int,
     val fallen: Boolean,
-    /** Title of the vowed task, or null when no vow is made in this stage. */
+    /** Title of the vowed task, or null when no vow is made in this stage or its task can no longer strike. */
     val vow: String?,
+    /** A later stage has a Shade too, so strikes after this one fell still help. */
+    val moreToCome: Boolean = true,
 )
 
 data class FallenShade(val name: String, val text: String)

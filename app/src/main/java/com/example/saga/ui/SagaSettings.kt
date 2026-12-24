@@ -35,7 +35,7 @@ fun rememberSagaFiles(viewModel: SagaViewModel): SagaFiles {
     val context = LocalContext.current.applicationContext
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) viewModel.exportTo(uri) { say(if (it) "Game saved" else "The game could not be saved") }
+        if (uri != null) viewModel.exportTo(uri)
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importFrom(uri) { say(if (it) "Game loaded" else "The game could not be loaded from that file") }

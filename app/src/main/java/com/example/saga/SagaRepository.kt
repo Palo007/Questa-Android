@@ -3,7 +3,6 @@ package com.example.saga
 import androidx.room.withTransaction
 import com.example.data.RpgEngine
 import com.example.data.RpgRepository
-import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.saga.data.EmberCreditEntity
@@ -18,6 +17,8 @@ import com.example.saga.data.StrikeEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,23 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+
+/** What every write to the game shares, whichever [SagaRepository] it comes from. */
+object SagaWrites {
+    internal val lock = Mutex()
+    private val _replaced = MutableStateFlow(0)
+
+    /** Goes up when the whole game was erased or loaded from a file: what belonged to the old one is void. */
+    val replaced: StateFlow<Int> = _replaced.asStateFlow()
+
+    internal fun noteReplaced() = _replaced.update { it + 1 }
+
+    /** Empties the game. Waits for a write that is under way, which would bring old rows back. Not on the main thread. */
+    suspend fun wipe(db: LanternDatabase) = lock.withLock {
+        db.clearAllTables()
+        noteReplaced()
+    }
+}
 
 /**
  * The game's state: embers counted from the app's event log, the open scene, choices and the save
@@ -45,7 +63,7 @@ class SagaRepository(
     private val dao = db.dao()
 
     /** Every write goes through this, so a double tap cannot pay or play twice. */
-    private val mutex = Mutex()
+    private val mutex = SagaWrites.lock
 
     /** Counted up to read the view again when only the day has changed. */
     private val refresh = MutableStateFlow(0)
@@ -68,9 +86,9 @@ class SagaRepository(
         .map { tasks -> buildView(db.withTransaction { readAll() }, tasks) }
         .flowOn(Dispatchers.Default)
 
-    /** [view] without the tasks, so that ticking one does not read them all again; for the task screen. */
+    /** Only embers, road and Shade of [view]; the task screen always has it on, so the story is not read. */
     val strip: Flow<SagaView> = combine(dao.observeState(), dao.observeCredits(), dao.observeStrikes(), dao.observeShades()) { _, _, _, _ -> }
-        .map { buildView(db.withTransaction { readAll() }, emptyList()) }
+        .map { buildView(db.withTransaction { readStrip() }, emptyList()) }
         .flowOn(Dispatchers.Default)
 
     /** The balance, for the header badge. */
@@ -109,6 +127,8 @@ class SagaRepository(
         val newKeys = struck.mapTo(HashSet()) { it.eventKey } + result.added.map { it.eventKey }
         if (newKeys.isEmpty() && finds.isEmpty()) return@withLock Collected()
 
+        // With no Shade left to come, strikes after the last fall help nothing and are not announced.
+        val forNext = shade?.fellBy != null && moreShades(shade)
         var hit = shade
         db.withTransaction {
             dao.addCredits(result.added.map { EmberCreditEntity(it.localDay, it.taskId, it.eventKey, it.embers, it.virtue) })
@@ -126,12 +146,12 @@ class SagaRepository(
         }
         Collected(
             embers = result.added.sumOf { it.embers },
-            strikes = if (shade == null) 0 else struck.sumOf { it.strikes },
+            strikes = if (shade == null || (shade.fellBy != null && !forNext)) 0 else struck.sumOf { it.strikes },
             shadeName = shade?.let { book.shade(it.stage) }?.let { SagaContent.fill(it.name, words(state)) },
             damage = shade?.let { damage(it, dao.strikes()) } ?: 0,
             health = shade?.health ?: 0,
             fell = shade != null && shade.fellBy == null && hit?.fellBy != null,
-            forNext = shade?.fellBy != null,
+            forNext = forNext,
             fullLantern = lantern != null,
             find = finds.isNotEmpty(),
             newestAt = events.filter { it.key in newKeys }.maxOfOrNull { it.timestamp } ?: 0,
@@ -159,6 +179,9 @@ class SagaRepository(
         logOnly = taskId in tallies || payloadJson?.contains("\"log\":true") == true,
         late = payloadJson?.contains("\"late\":true") == true,
     )
+
+    /** Whether a later stage has a Shade, which left over strikes can help against. */
+    private fun moreShades(shade: ShadeEntity) = book.stages.any { it.number > shade.stage && book.shade(it.number) != null }
 
     /** Strikes count from the day the game first knows them, never for older history. */
     private suspend fun startStrikes(state: SagaStateEntity, z: java.time.ZoneId): SagaStateEntity =
@@ -317,11 +340,13 @@ class SagaRepository(
         )
     }
 
+    /** [shownAlly] = the ally in the odds the user saw. If another one stands there now, nothing is rolled. */
     suspend fun choose(
         choiceId: String,
         useSkill: Boolean,
         inputs: Map<String, String>,
         useAlly: Boolean = false,
+        shownAlly: String? = null,
     ) = mutex.withLock {
         val state = dao.state() ?: return@withLock
         val scene = openScene(state) ?: return@withLock
@@ -340,6 +365,10 @@ class SagaRepository(
             if (useSkill && stage != null && skillReady(state)) skillStage = stage.number
             val (d1, d2) = SagaEngine.dice(state.openSeed)
             val ally = if (useAlly && stage != null) allyOf(state, dao.shades(), dao.strikes(), core.getAllTasksSync()) else null
+            if (useAlly && shownAlly != null && ally != shownAlly) {
+                lookAgain()
+                return@withLock
+            }
             if (ally != null && stage != null) allyStage = stage.number
             val bonus = virtueValue(hero, roll.virtue) + (if (skillStage != 0) SagaEngine.SKILL_BONUS else 0) +
                 if (ally != null) SagaEngine.ALLY_BONUS else 0
@@ -394,7 +423,7 @@ class SagaRepository(
         if (state.classId != null || state.prologueWalked < book.prologue.size) return@withLock
         if (openScene(state) != null || book.classInfo(classId) == null) return@withLock
         // Character first: if this is cut short, the choice is simply asked again.
-        writeCharacter { it.copy(cls = classId) }
+        core.editCharacter { it.copy(cls = classId) }
         dao.putState(state.copy(classId = classId))
     }
 
@@ -415,24 +444,26 @@ class SagaRepository(
         dao.putState(state.copy(taskLinksJson = encodeMap(links)))
     }
 
-    /** One vow per stage, while its Shade stands. */
+    /** One vow per stage, while its Shade stands. A new one only when the chosen task can no longer strike. */
     suspend fun vow(taskId: String) = mutex.withLock {
         val shade = ensureShade(ensureState(), zone()) ?: return@withLock
-        if (shade.vowTaskId != null || shade.fellBy != null) return@withLock
-        val task = core.getAllTasksSync().firstOrNull { it.id == taskId && it.canStrike() } ?: return@withLock
+        val tasks = core.getAllTasksSync()
+        if (vowStands(shade, tasks) || shade.fellBy != null) return@withLock
+        val task = tasks.firstOrNull { it.id == taskId && it.canStrike() } ?: return@withLock
         dao.putShade(shade.copy(vowTaskId = task.id, vowTitle = task.title))
     }
 
-    private suspend fun writeCharacter(change: (CharacterEntity) -> CharacterEntity) = core.inTransaction {
-        core.insertCharacter(change(core.getCharacterSync()).copy(updatedAt = core.hlcClock.now()))
-    }
+    private fun vowStands(shade: ShadeEntity, tasks: List<TaskEntity>) =
+        shade.vowTaskId != null && tasks.any { it.id == shade.vowTaskId && it.canStrike() }
 
     // ------------------------------------------------------------ save file
 
-    suspend fun exportSave(): String = mutex.withLock {
+    suspend fun exportSave(): String = mutex.withLock { saveText() }
+
+    private suspend fun saveText(): String {
         ensureState()
         val all = db.withTransaction { readAll() }
-        saveJson.encodeToString(
+        return saveJson.encodeToString(
             SaveFile.serializer(),
             SaveFile(
                 format = SAVE_FORMAT,
@@ -449,13 +480,17 @@ class SagaRepository(
         )
     }
 
-    /** False = not a valid save file, nothing changed. */
-    suspend fun importSave(json: String): Boolean = mutex.withLock {
+    /**
+     * False = not a valid save file, nothing changed. [keep] gets the present game as a save file
+     * before it is replaced; when it throws, nothing changes either.
+     */
+    suspend fun importSave(json: String, keep: suspend (String) -> Unit = {}): Boolean = mutex.withLock {
         val save = try {
             saveJson.decodeFromString(SaveFile.serializer(), json).takeIf { isValid(it) }
         } catch (e: IllegalArgumentException) { // includes SerializationException
             null
         } ?: return@withLock false
+        keep(saveText())
         db.withTransaction {
             dao.clearState()
             dao.clearCredits()
@@ -474,9 +509,10 @@ class SagaRepository(
             save.shades.forEach { dao.putShade(it) }
             dao.addFinds(save.finds)
         }
+        SagaWrites.noteReplaced()
         // The class belongs to the character row, which is not part of the save file.
         val cls = save.state.classId
-        if (cls != null && core.character.first()?.cls != cls) writeCharacter { it.copy(cls = cls) }
+        if (cls != null && core.character.first()?.cls != cls) core.editCharacter { it.copy(cls = cls) }
         true
     }
 
@@ -547,6 +583,11 @@ class SagaRepository(
 
     private suspend fun readAll() = Tables(
         dao.state(), dao.credits(), dao.choices(), dao.memories(), dao.items(), dao.strikes(), dao.shades(), dao.finds(),
+    )
+
+    /** Without the story: no open scene, choices, memories, items or finds. */
+    private suspend fun readStrip() = Tables(
+        dao.state()?.copy(openSceneId = null), dao.credits(), emptyList(), emptyList(), emptyList(), dao.strikes(), dao.shades(), emptyList(),
     )
 
     private suspend fun ensureState(): SagaStateEntity = dao.state()
@@ -623,7 +664,7 @@ class SagaRepository(
         return tasks.filter { it.type == "daily" && (it.streak ?: 0) >= SagaEngine.STREAK_DAYS }.maxByOrNull { it.streak ?: 0 }?.title
     }
 
-    private fun shadeView(info: ShadeInfo, shade: ShadeEntity, all: Tables, words: Map<String, String>) = ShadeView(
+    private fun shadeView(info: ShadeInfo, shade: ShadeEntity, all: Tables, tasks: List<TaskEntity>, words: Map<String, String>) = ShadeView(
         name = SagaContent.fill(info.name, words),
         picture = info.picture,
         pictureAlt = info.pictureAlt,
@@ -631,7 +672,8 @@ class SagaRepository(
         health = shade.health,
         damage = if (shade.fellBy != null) shade.health else damage(shade, all.strikes),
         fallen = shade.fellBy != null,
-        vow = shade.vowTitle,
+        vow = shade.vowTitle.takeIf { vowStands(shade, tasks) },
+        moreToCome = moreShades(shade),
     )
 
     // The task's title goes in last, so braces in it are left alone.
@@ -727,7 +769,7 @@ class SagaRepository(
         val shownShade = book.road.getOrNull(state.walked)?.let(book::stageOf)?.let { stage ->
             val row = all.shades.firstOrNull { it.stage == stage.number }
             val info = book.shade(stage.number)
-            if (row == null || info == null) null else shadeView(info, row, all, words)
+            if (row == null || info == null) null else shadeView(info, row, all, tasks, words)
         }
 
         return SagaView(

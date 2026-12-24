@@ -2,10 +2,14 @@ package com.example.saga
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -160,5 +164,43 @@ class SagaScreenTest {
         assertEquals("Fog has fallen!", chipText(Collected(0, 3, "Fog", 15, 15, fell = true)))
         assertEquals(null, chipText(Collected()))
         assertEquals("3 strikes for the next Shade", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true)))
+    }
+
+    private val roadStage = Stage(1, "One", listOf("s1"))
+
+    @Test fun `without an ember the road says what really lights the lantern`() {
+        var today by mutableStateOf(TodayView(toNextEmber = 1))
+        rule.setContent {
+            val v = SagaView(ready = true, embers = 0, classId = "Bard", roadLength = 4, next = NextStep.Road("s1", roadStage, 1), today = today)
+            SagaScreen(v, book.copy(stages = listOf(roadStage)), SagaActions(), onClose = {})
+        }
+        rule.onNodeWithText("Finish a task you have not done today to light the lantern.").assertExists()
+        today = TodayView(toNextEmber = 3)
+        rule.waitForIdle()
+        rule.onNodeWithText("Finish 3 more different tasks today to light the lantern.").assertExists()
+        today = TodayView(toNextEmber = null)
+        rule.waitForIdle()
+        rule.onNodeWithText("All of today's embers are lit. Your first task tomorrow brings the next.").assertExists()
+    }
+
+    @Test fun `after the last shade nothing is promised for strikes`() {
+        var last by mutableStateOf<ShadeView?>(shade.copy(fallen = true))
+        rule.setContent {
+            val v = SagaView(
+                ready = true, embers = 1, classId = "Bard", roadLength = 4, next = NextStep.Road("s1", roadStage, 1),
+                shade = last, today = TodayView(dailiesLeft = 2),
+            )
+            SagaScreen(v, book.copy(stages = listOf(roadStage)), SagaActions(), onClose = {})
+        }
+        fun promises() = listOf("next Shade", "gives 3 more strikes").map {
+            rule.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().size
+        }
+        assertEquals(listOf(1, 1), promises())
+        last = shade.copy(fallen = true, moreToCome = false)
+        rule.waitForIdle()
+        assertEquals(listOf(0, 0), promises())
+        last = null
+        rule.waitForIdle()
+        assertEquals("the road is walked", listOf(0, 0), promises())
     }
 }

@@ -11,6 +11,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
+import com.example.data.local.entities.TombstoneEntity
 import com.example.data.sync.SyncDataStore
 import com.example.saga.data.LanternDatabase
 import kotlinx.coroutines.flow.first
@@ -378,5 +379,45 @@ class SagaRepositoryTest {
         bad.forEach { assertFalse(it, saga.importSave(it)) }
         assertEquals(before, view())
         assertNotNull(before.classId)
+    }
+
+    @Test
+    fun `choosing or loading a class keeps the character above a deletion mark that lies ahead`() = runBlocking {
+        val mark = core.hlcClock.now() + 3_600_000L
+        core.insertTombstone(TombstoneEntity("char", mark))
+        core.insertCharacter(character().copy(updatedAt = mark + 1))
+        throughPrologue()
+        assertEquals("Warrior", character().cls)
+        assertTrue("chosen", character().updatedAt > mark)
+
+        val file = saga.exportSave()
+        core.insertCharacter(character().copy(cls = "Mage", updatedAt = mark + 1))
+        assertTrue(saga.importSave(file))
+        assertEquals("Warrior", character().cls)
+        assertTrue("loaded", character().updatedAt > mark)
+    }
+
+    @Test
+    fun `the present game is handed over before a file replaces it`() = runBlocking {
+        val older = saga.exportSave()
+        throughPrologue()
+        val present = saga.exportSave()
+        val kept = mutableListOf<String>()
+        assertFalse(saga.importSave("hello") { kept += it })
+        assertEquals("a wrong file replaces nothing", emptyList<String>(), kept)
+        val replaced = SagaWrites.replaced.value
+        assertTrue(saga.importSave(older) { kept += it })
+        assertEquals(listOf(present), kept)
+        assertEquals("typed lines of the old game are void", replaced + 1, SagaWrites.replaced.value)
+    }
+
+    @Test
+    fun `no copy, no loading`() = runBlocking {
+        val older = saga.exportSave()
+        throughPrologue()
+        val present = saga.exportSave()
+        val failed = runCatching { saga.importSave(older) { throw java.io.IOException("no space") } }
+        assertTrue(failed.isFailure)
+        assertEquals(present, saga.exportSave())
     }
 }

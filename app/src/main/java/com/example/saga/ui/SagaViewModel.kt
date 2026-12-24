@@ -10,13 +10,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
 import com.example.data.local.entities.TagEntity
+import com.example.data.sync.SafetyCopies
 import com.example.saga.Collected
 import com.example.saga.SagaBook
 import com.example.saga.SagaContent
 import com.example.saga.SagaPrefs
 import com.example.saga.SagaRepository
 import com.example.saga.SagaView
+import com.example.saga.SagaWrites
 import com.example.saga.data.LanternDatabase
+import com.example.ui.settings.saveFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -39,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * State and actions of The Lantern Road. While the switch is off nothing is loaded, the game
@@ -82,6 +87,8 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), emptyList())
 
     init {
+        // Lines typed for the old game must not turn up in the new one.
+        viewModelScope.launch { SagaWrites.replaced.drop(1).collect { drafts.clear() } }
         viewModelScope.launch {
             enabled.collectLatest { on ->
                 if (!on) {
@@ -134,8 +141,10 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     fun choose(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) =
         act("choosing") { it.choose(choiceId, useSkill, inputs) }
 
-    fun chooseWithAlly(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) =
-        act("choosing") { it.choose(choiceId, useSkill, inputs, useAlly = true) }
+    fun chooseWithAlly(choiceId: String, useSkill: Boolean, inputs: Map<String, String>) {
+        val shown = view.value.scene?.ally
+        act("choosing") { it.choose(choiceId, useSkill, inputs, useAlly = true, shownAlly = shown) }
+    }
 
     fun linkTask(taskId: String, virtueId: String?) = act("linking a task") { it.linkTask(taskId, virtueId) }
 
@@ -147,19 +156,12 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
 
     fun linkTag(tagId: String, virtueId: String?) = act("linking a tag") { it.linkTag(tagId, virtueId) }
 
-    fun exportTo(uri: Uri, onDone: (Boolean) -> Unit) {
+    fun exportTo(uri: Uri) {
         viewModelScope.launch {
-            var ok = false
-            if (enabled.value) guard("saving the file") {
-                val text = repository().exportSave()
-                withContext(Dispatchers.IO) {
-                    // "wt": an existing longer file must not keep its tail.
-                    val out = app.contentResolver.openOutputStream(uri, "wt") ?: error("no output stream")
-                    out.use { it.write(text.toByteArray()) }
-                }
-                ok = true
+            saveFile(app, uri, "Game saved") {
+                check(enabled.value) { "The game is switched off" }
+                repository().exportSave()
             }
-            onDone(ok)
         }
     }
 
@@ -172,12 +174,16 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
                     input.use { it.bufferedReader().readText() }
                 }
                 ok = withContext(Dispatchers.Default) {
-                    repository().importSave(text).also { if (it) repository().collectEmbers() }
+                    repository().importSave(text) { old -> keepCopy(old) }.also { if (it) repository().collectEmbers() }
                 }
             }
             onDone(ok)
         }
     }
+
+    /** The game that a loaded file replaces, next to the app's own safety copies (so it is in no cloud backup). */
+    private fun keepCopy(save: String) =
+        SafetyCopies(File(app.filesDir, "safety/game"), app.repository::physicalNow).save(ofDropbox = false, save)
 
     private suspend fun repository(): SagaRepository = loading.withLock {
         loaded.value ?: withContext(Dispatchers.IO) {
