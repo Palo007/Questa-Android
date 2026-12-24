@@ -951,7 +951,7 @@ class RpgRepository(
             val char = inputs.character ?: CharacterEntity(updatedAt = hlcClock.now())
             val lastCron = lastCronOf(inputs.character)
             val today = LocalDay.dayStamp(nowMs, z)
-            if (today <= lastCron) return@inTransaction false
+            if (today <= LocalDay.cronDay(lastCron, nowMs, z)) return@inTransaction false
             val pause = PauseState.of(inputs.prefs)
             val out = RpgEngine.runCron(RpgEngine.CronInput(char, inputs.tasks, lastCron, nowMs, z, hlcClock.now()), today, pause)
             if (!out.ran) return@inTransaction false

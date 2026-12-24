@@ -520,23 +520,33 @@ object RpgEngine {
     // ------------------------------------------------------------ RYA (app.js:2636-2691)
 
     /**
+     * F37, web `doneForYesterday(t, nowMs)`: a tick counts for yesterday only if it is of
+     * yesterday or today (or tomorrow: a flight west), not one left from days ago. A tick without
+     * a day (old data) counts, as before.
+     */
+    internal fun doneForYesterday(t: TaskEntity, nowMs: Long, zone: ZoneId): Boolean {
+        val day = t.doneDay?.takeIf { it != 0 } ?: t.doneAt?.takeIf { it != 0L }?.let { LocalDay.dayStamp(it, zone) } ?: return t.done
+        return day in LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, -1, zone), zone)..LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, 1, zone), zone)
+    }
+
+    /**
      * app.js:2640-2653 `missedYesterdayDailies()`, with one [nowMs] snapshot: paused → none;
      * `dayStamp(now) <= lastCron` → none (ordering); yesterday recorded in `pausedDays` → none;
      * else the dailies due yesterday (`repeat[(getDay()+6)%7]`) and not done, in task order.
      */
     fun missedYesterdayDailies(tasks: List<TaskEntity>, pause: PauseState, lastCron: DayStamp, nowMs: Long, zone: ZoneId): List<TaskEntity> {
         if (pause.paused) return emptyList()
-        if (LocalDay.dayStamp(nowMs, zone) <= lastCron) return emptyList()
+        if (LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)) return emptyList()
         val yStamp = LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, -1, zone), zone)
         if (pause.pausedDays.contains(yStamp)) return emptyList()
         val dow = LocalDay.getDay(nowMs, zone)
-        return tasks.filter { t -> t.type == "daily" && isDailyDueOn(t, (dow + 6) % 7) && !t.done }
+        return tasks.filter { t -> t.type == "daily" && isDailyDueOn(t, (dow + 6) % 7) && !(t.done && doneForYesterday(t, nowMs, zone)) }
     }
 
     data class CreditResult(val character: CharacterEntity, val task: TaskEntity, val log: EventLogEntity)
 
     /**
-     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done, already credited for
+     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done for yesterday, already credited for
      * yesterday on another device, or a daily not due yesterday). Reward as completeTask, realized value delta in `_gr`, `doneAt` = LOCAL noon of
      * yesterday, `doneDay` = that day, `missedOn` cleared, streak +1 unless [paused], and a
      * backdated history point (a plain push, as Opti; a synced miss of yesterday gives way).
@@ -546,7 +556,7 @@ object RpgEngine {
     fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId, lastCron: DayStamp = 0): CreditResult? {
         val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
         val yStamp = LocalDay.dayStamp(yMs, zone)
-        if (task.done || (task.doneDay ?: 0) >= yStamp) return null
+        if (doneForYesterday(task, nowMs, zone)) return null
         if (task.type == "daily" && !isDailyDueOn(task, (LocalDay.getDay(nowMs, zone) + 6) % 7)) return null
         val r = completionReward(task.difficulty, task.value)
         val delta = valueDelta(task.value)
@@ -569,7 +579,7 @@ object RpgEngine {
         )
         val last = task.history.lastOrNull()
         val syncedMiss = last != null && last.completed == false && LocalDay.dayStamp(last.date, zone) == yStamp
-        val closed = LocalDay.dayStamp(nowMs, zone) <= lastCron
+        val closed = LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)
         val updated = task.copy(
             value = newValue,
             done = !closed,
@@ -633,10 +643,10 @@ object RpgEngine {
      */
     fun runCron(input: CronInput, today: DayStamp, pause: PauseState): CronOutput {
         val c0 = input.character
-        if (today <= input.lastCron) {
+        val prevCron = LocalDay.cronDay(input.lastCron, input.nowMs, input.zone)
+        if (today <= prevCron) {
             return CronOutput(false, c0, input.tasks, emptyList(), pause, null, 0.0)
         }
-        val prevCron = input.lastCron
         fun resetDaily(t: TaskEntity): TaskEntity =
             if (t.type == "daily") t.copy(done = false, checklist = t.checklist.map { it.copy(done = false) }) else t
         fun resetHabit(t: TaskEntity): TaskEntity =
@@ -662,7 +672,7 @@ object RpgEngine {
                 "habit" -> resetHabit(t0)
                 "daily" -> {
                     var t = t0
-                    if (isDailyDueOn(t, (dow + 6) % 7) && !t.done && !cov) {
+                    if (isDailyDueOn(t, (dow + 6) % 7) && !(t.done && doneForYesterday(t, input.nowMs, input.zone)) && !cov) {
                         val dmg = missDamage(t.difficulty, t.value)
                         totalDmg += dmg
                         val newValue = clamp(t.value - valueDelta(t.value), -47.27, 99.0)

@@ -156,6 +156,48 @@ class CronDayRewindTest {
 }
 
 /** PX-65 (G-PAUSE, G7, G10): app.js:2923-2944, :2644-2647, :2309, :2365, :2680. */
+class OldTickWrongClockTest {
+    private val now = at(2026, 9, 25, 9) // web: old-tick-wrong-clock.test.js
+    private val char = CharacterEntity(hp = 50.0, updatedAt = HLC)
+    private fun daily(id: String, doneDay: Int?, doneAt: Long? = null) =
+        TaskEntity(id = id, type = "daily", title = id, streak = 10, done = true, doneDay = doneDay, doneAt = doneAt, createdAt = HLC, updatedAt = HLC)
+
+    /** F37: only a tick of yesterday or today (or one without a day) is a tick for yesterday. */
+    @Test fun aTickFromDaysAgo_isAMissForYesterday_once() {
+        val tasks = listOf(
+            daily("old", 20260920), daily("yesterday", 20260924), daily("today", 20260925), daily("noDay", null),
+            daily("oldVersion", null, at(2026, 9, 20, 8)), daily("open", null).copy(done = false),
+        )
+        assertEquals(
+            listOf("old", "oldVersion", "open"),
+            RpgEngine.missedYesterdayDailies(tasks, PauseState.NONE, 20260920, now, BRATISLAVA).map { it.id }
+        )
+        val out = RpgEngine.runCron(cronIn(char, tasks, 20260920, now), 20260925, PauseState.NONE)
+        assertEquals(listOf(0, 10, 10, 10, 0, 0), out.tasks.map { it.streak })
+        assertEquals(20260924, out.tasks[0].missedOn)
+        assertEquals(3, out.missLogs.size)
+        assertTrue(out.tasks.none { it.done })
+        assertEquals(11, RpgEngine.creditYesterday(char, tasks[0], false, now, HLC, BRATISLAVA)!!.task.streak)
+        for (i in 1..3) assertNull(RpgEngine.creditYesterday(char, tasks[i], false, now, HLC, BRATISLAVA))
+    }
+
+    /** F43: a lastCron from a clock that was a year ahead does not stop the new day. */
+    @Test fun lastCronFarAhead_startsTheDay_andIsPutRight() {
+        val open = daily("d", null).copy(done = false)
+        val habit = TaskEntity(id = "h", type = "habit", title = "h", cUp = 4, resetFreq = "daily", createdAt = HLC, updatedAt = HLC)
+        assertEquals(1, RpgEngine.missedYesterdayDailies(listOf(open), PauseState.NONE, 20270925, now, BRATISLAVA).size)
+        for (pause in listOf(PauseState.NONE, PauseState(true, emptyList()))) {
+            val out = RpgEngine.runCron(cronIn(char, listOf(open, habit), 20270925, now), 20260925, pause)
+            assertTrue(out.ran)
+            assertEquals("20260925", out.character.lastCron)
+            assertEquals(0, out.tasks[1].cUp)
+        }
+        assertFalse(RpgEngine.runCron(cronIn(char, listOf(open), 20260926, now), 20260925, PauseState.NONE).ran) // flight west
+        assertEquals(20260926, LocalDay.cronDay(20260926, now, BRATISLAVA))
+        assertEquals(20260924, LocalDay.cronDay(20260927, now, BRATISLAVA))
+    }
+}
+
 class PauseFeatureTest {
     private val char = CharacterEntity(hp = 50.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
     private val missed = TaskEntity(id = "d1", type = "daily", title = "Read", streak = 4, checklist = listOf(ChecklistItem("c", "x", true)), createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
