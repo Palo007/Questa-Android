@@ -26,7 +26,6 @@ class ConnectionMarksTest : Wp89TestBase() {
     private val marks: List<Preferences.Key<*>> = listOf(
         SyncDataStore.EVT_LAST_UPLOAD_TS, SyncDataStore.EVT_FILE_REVS, SyncDataStore.EVT_LAST_PULL_AT,
         SyncKeys.EVT_FULL_SCAN_AT, SyncKeys.EVT_BAD_REVS, SyncKeys.EVT_FULL_PUSH_AT,
-        SyncKeys.INBOX_HABITS_HASH, SyncKeys.INBOX_REMINDERS_HASH,
     )
     private val now = 1_790_000_000_000L
 
@@ -38,8 +37,6 @@ class ConnectionMarksTest : Wp89TestBase() {
             it[SyncKeys.EVT_FULL_SCAN_AT] = 7L
             it[SyncKeys.EVT_BAD_REVS] = "{}"
             it[SyncKeys.EVT_FULL_PUSH_AT] = now
-            it[SyncKeys.INBOX_HABITS_HASH] = "h"
-            it[SyncKeys.INBOX_REMINDERS_HASH] = "r"
         }
     }
 
@@ -57,7 +54,7 @@ class ConnectionMarksTest : Wp89TestBase() {
         assertEquals(marks.map { it.name }, d.marksLeft())
     }
 
-    @Test fun disconnect_removesTheInboxHashesToo() = runBlocking {
+    @Test fun disconnect_removesTheMarks() = runBlocking {
         val d = device89(); d.link(); d.setMarks()
         d.syncDataStore.clearForDisconnect()
         assertEquals(emptyList<String>(), d.marksLeft())

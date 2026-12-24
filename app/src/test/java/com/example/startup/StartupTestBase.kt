@@ -60,7 +60,6 @@ abstract class StartupTestBase {
             it[SyncKeys.EVT_FULL_SCAN_AT] = 333L
             it[SyncKeys.EVT_FULL_PUSH_AT] = 444L
             it[SyncKeys.EVT_PUSH_BLOCKED] = true
-            it[SyncKeys.INBOX_REMINDERS_HASH] = "h"
         }
         insertTasks(3)
     }

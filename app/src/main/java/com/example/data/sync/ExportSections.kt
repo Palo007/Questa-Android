@@ -373,6 +373,9 @@ class SectionImporter(
         return JsonObject(s)
     }
 
+    /** A Dropbox `state` as a backup file that Import reads: pause and views stand where `S` has them. */
+    suspend fun asBackupText(state: JsonObject): String = CanonicalJson.stringifyPretty(liveS(state))
+
     suspend fun importBackup(file: JsonObject, sections: Set<Section>, mode: ImportMode): ImportResult {
         val data = decode(file)
         val detected = ExportSections.detect(data)

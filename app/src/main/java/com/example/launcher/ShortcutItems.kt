@@ -1,6 +1,5 @@
 package com.example.launcher
 
-import com.example.data.inbox.QuickLogHabit
 
 /**
  * WP-8.13 (PX-77): one shortcut-worthy (habit, direction) pair, in publish order.
@@ -14,7 +13,7 @@ data class ShortcutItem(val habit: QuickLogHabit, val dir: Int)
  * [cap] ITEMS (a habit with two items counts two toward the cap).
  *
  * The dirs are the Bubblewrap `parseDirs` result (only 1/-1, first-seen, no duplicates); the
- * Kotlin input comes from [com.example.data.inbox.QuickLogMeta.dirs], which already has that shape.
+ * Kotlin input comes from [com.example.launcher.QuickLogMeta.dirs], which already has that shape.
  */
 fun pickShortcutItems(habits: List<QuickLogHabit>, cap: Int): List<ShortcutItem> {
     if (cap <= 0) return emptyList()

@@ -2,7 +2,6 @@ package com.example.data.boot
 
 import com.example.data.TapTestBase
 import com.example.data.clock.PhysicalClock
-import com.example.data.inbox.InboxTestBase
 import com.example.launcher.GatedTapQueuedTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,13 +34,6 @@ class BootClockLeakTest {
         t.tapSetUp()
         t.tapTearDown()
         assertRealClock("TapTestBase")
-    }
-
-    @Test fun inboxTestBase_restoresRealClock() {
-        val t = object : InboxTestBase() {}
-        t.inboxSetUp()
-        t.inboxTearDown()
-        assertRealClock("InboxTestBase")
     }
 
     @Test fun gatedTapQueuedTest_restoresRealClock() {

@@ -72,6 +72,7 @@ import com.example.launcher.QuickLogStatus
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
 import com.example.data.sync.ImportMode
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.Section
 import com.example.data.sync.backup.BkTier
 import com.example.ui.theme.OptiRootTokens
@@ -109,6 +110,7 @@ interface SettingsActions {
     fun openCategory(key: String?) {}
     fun openOption(key: String?) {}
     fun openExportPicker() {}
+    fun saveSafetyCopy(copy: SafetyCopies.Copy) {}
     fun openImportPicker() {}
     fun togglePickerSection(s: Section, on: Boolean) {}
     fun setPickerAll(on: Boolean) {}
@@ -233,6 +235,17 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             "Last export: " + (if (state.lastExportTs > 0) localDateTime(state.lastExportTs) else "None"),
             fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("last_export_row")
         )
+        state.safetyCopies.firstOrNull()?.let { c ->
+            Text(SettingsTexts.safetyCopyLine(localDateTime(c.savedAt), c.ofDropbox), fontSize = 11.sp, color = OptiRootTokens.Muted)
+            OptiButton("Save safety copy", Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+        }
+        if (state.safetyCopies.size > 1) {
+            var showOlder by remember { mutableStateOf(false) }
+            OptiButton(SettingsTexts.OLDER_SAFETY_COPIES, Kind.GHOST, Modifier.testTag("older_safety_copies"), fontSize = RowBtnFont, padding = RowBtnPadding) { showOlder = !showOlder }
+            if (showOlder) state.safetyCopies.drop(1).forEach { c ->
+                OptiButton(SettingsTexts.olderSafetyCopy(localDateTime(c.savedAt), c.ofDropbox), Kind.GHOST, Modifier.testTag("older_safety_copy"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+            }
+        }
         if (state.clockAhead) {
             Text(SettingsTexts.CLOCK_AHEAD, fontSize = 12.sp, color = Red, modifier = Modifier.testTag("clock_ahead_row"))
         }
@@ -546,7 +559,7 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
             Hint(
                 if (p.import) (if (p.partialFile) "This is a partial export. " else "This is a full backup. ") +
                     "Only the parts found in the file are listed. Everything is ticked; untick anything you want to keep as it is now."
-                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out."
+                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file."
             )
             p.rows.forEach { r ->
                 val on = r.section in p.selected

@@ -4,8 +4,6 @@ import android.app.Application
 import android.util.Log
 import com.example.QuestaApplication
 import com.example.data.clock.StartupBarrier
-import com.example.data.inbox.QuickLogHabit
-import com.example.data.inbox.QuickLogMeta
 import com.example.data.local.AppDatabase
 import com.example.data.sync.auth.AuthState
 import com.example.reminders.ReminderRuntime

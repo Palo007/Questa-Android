@@ -259,6 +259,27 @@ class AttachmentRepositoryImpl internal constructor(
         sync.savePicturesLink(link)
     }
 
+    /**
+     * Runs an import, then queues the pictures it brought back that are still on this device:
+     * [uploadPending] drops the row of a picture no task names. Best effort, the import stands.
+     * One that Dropbox already has costs one refused upload (mode add).
+     */
+    internal suspend fun <T> queueingRestored(import: suspend () -> T): T {
+        val before = try { namedShas() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        val result = import()
+        if (before != null) try {
+            val now = repo.physicalNow()
+            for (sha in namedShas() - before) {
+                if (AttachmentJson.isValidSha(sha) && fullFile(sha).exists()) uploads.enqueue(AttachmentUploadEntity(sha, now))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "restored pictures not queued", e)
+        }
+        return result
+    }
+
     override suspend fun onRoundFinished(accessToken: String) {
         for ((name, st) in states) {
             if (st.value !is BlobState.Missing) continue
@@ -306,7 +327,7 @@ class AttachmentRepositoryImpl internal constructor(
         /** The same instance as the sync round's [AttachmentBlobSync]. */
         fun blobSync(context: Context): AttachmentBlobSync = impl(context)
 
-        private fun impl(context: Context): AttachmentRepositoryImpl =
+        internal fun impl(context: Context): AttachmentRepositoryImpl =
             instance ?: synchronized(this) { instance ?: create(context.applicationContext).also { instance = it } }
 
         private fun create(app: Context): AttachmentRepositoryImpl {

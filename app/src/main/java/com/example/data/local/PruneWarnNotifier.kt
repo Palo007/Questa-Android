@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.R
@@ -60,7 +59,6 @@ class AndroidPruneWarner(
         const val NOTIFICATION_ID = 0
 
         fun ensureChannel(ctx: Context) {
-            if (Build.VERSION.SDK_INT < 26) return
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL) != null) return
             nm.createNotificationChannel(
@@ -70,7 +68,6 @@ class AndroidPruneWarner(
 
         /** False when the user blocked only the "Data maintenance" channel (importance NONE). */
         fun channelEnabled(ctx: Context): Boolean {
-            if (Build.VERSION.SDK_INT < 26) return true
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val ch = nm.getNotificationChannel(CHANNEL) ?: return false
             return ch.importance != NotificationManager.IMPORTANCE_NONE

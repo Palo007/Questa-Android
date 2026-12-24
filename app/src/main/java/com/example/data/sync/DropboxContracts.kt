@@ -14,7 +14,7 @@ import kotlinx.serialization.json.contentOrNull
  * captured by G10 (`fixtures/opti/G10/`). [DropboxService] feeds each HTTP response through these.
  *
  * Opti reference: `sync.js` at 7d5d4f3 -- `dbxArgHeader` :326-328, `dbxDownload` :364-413,
- * `dbxUpload` :415-469, `dbxDelete` :471-495, `dbxMove` :501-521, `dbxDownloadRaw` :3218-3238,
+ * `dbxUpload` :415-469, `dbxDelete` :471-495, `dbxDownloadRaw` :3218-3238,
  * `dbxListFolder` :3241-3269.
  */
 
@@ -30,7 +30,10 @@ sealed interface DownloadResult {
      * A 2xx whose body is not a JSON object, or whose `state` is missing, null or not an object.
      * [newer]: a newer app wrote it. Nothing may replace it, a force push neither (F96).
      */
-    data class Corrupt(val reason: String, val rev: String? = null, val newer: Boolean = false) : DownloadResult
+    data class Corrupt(val reason: String, val rev: String? = null, val newer: Boolean = false) : DownloadResult {
+        /** The text as downloaded, for a copy before it is overwritten. Not in [toString]: it is the user's data. */
+        var raw: String? = null
+    }
 }
 
 /** Result of a raw file download (event month files). No wrapper validation (Opti `dbxDownloadRaw`). */
@@ -45,14 +48,6 @@ sealed interface UploadOutcome {
     data class Ok(val rev: String) : UploadOutcome
     object Conflict : UploadOutcome
     data class Http(val status: Int, val summary: String?, val retryAfterMs: Long?) : UploadOutcome
-}
-
-/** Result of `move_v2` (Opti `dbxMove`: `from_lookup/not_found` -> false). */
-sealed interface MoveResult {
-    object Ok : MoveResult
-    object NotFound : MoveResult
-    object Conflict : MoveResult
-    data class Http(val status: Int, val summary: String?) : MoveResult
 }
 
 /** Result of `delete_v2` (Opti `dbxDelete`: an empty or `not_found` 409 means "already gone"). */
@@ -136,12 +131,13 @@ fun classifyDownload(status: Int, body: String?, apiResultHeader: String?, retry
     }
     val rev = revFromApiResult(apiResultHeader)
     val text = body ?: return DownloadResult.Corrupt("remote corrupt: empty body", rev)
+    fun damaged(reason: String) = DownloadResult.Corrupt(reason, rev).also { it.raw = text }
     val json = try {
         Json.parseToJsonElement(text) as? JsonObject
     } catch (e: Exception) {
         null
-    } ?: return DownloadResult.Corrupt("remote corrupt: not a JSON object", rev)
-    if (json["state"] !is JsonObject) return DownloadResult.Corrupt("remote corrupt: state is not an object", rev)
+    } ?: return damaged("remote corrupt: not a JSON object")
+    if (json["state"] !is JsonObject) return damaged("remote corrupt: state is not an object")
     // F96: this version would delete everything it does not know.
     if (Js.num(json["schema"]) > 1) return DownloadResult.Corrupt(NEWER_DATA_MESSAGE, rev, newer = true)
     return DownloadResult.Ok(rev = rev, body = text, json = json)
@@ -180,23 +176,6 @@ fun classifyUpload(status: Int, body: String?, retryAfterHeader: String?, revChe
         null
     }
     return UploadOutcome.Ok(rev ?: "")
-}
-
-/**
- * Move classification (Opti `dbxMove`): `from_lookup/not_found` -> [MoveResult.NotFound].
- * Kotlin adds [MoveResult.Conflict] (card shape) for a non-empty summary with a `conflict`
- * segment (`to/conflict/file/...`); Opti throws an HttpError for it, and callers treat
- * Conflict as a failure the same way. An empty summary is [MoveResult.Http], as in Opti.
- */
-fun classifyMove(status: Int, body: String?): MoveResult {
-    if (status == 409) {
-        val summary = errorSummaryOf(body)
-        if (summary.contains("from_lookup/not_found")) return MoveResult.NotFound
-        if (summary.isNotEmpty() && isConflictSummary(summary)) return MoveResult.Conflict
-        return MoveResult.Http(409, summary.take(200))
-    }
-    if (status !in 200..299) return MoveResult.Http(status, detailOf(body))
-    return MoveResult.Ok
 }
 
 /** Delete classification (Opti `dbxDelete`). */

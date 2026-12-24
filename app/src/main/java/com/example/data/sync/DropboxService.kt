@@ -43,7 +43,6 @@ object DropboxService {
     private const val UPLOAD_URL = "https://content.dropboxapi.com/2/files/upload"
     private const val LIST_URL = "https://api.dropboxapi.com/2/files/list_folder"
     private const val LIST_CONTINUE_URL = "https://api.dropboxapi.com/2/files/list_folder/continue"
-    private const val MOVE_URL = "https://api.dropboxapi.com/2/files/move_v2"
     private const val DELETE_URL = "https://api.dropboxapi.com/2/files/delete_v2"
 
     /** One HTTP exchange, reduced to what the classifiers need. */
@@ -187,17 +186,6 @@ object DropboxService {
             is RawDownloadResult.Http -> BlobDownloadResult.Http(c.status, c.summary)
             is RawDownloadResult.Ok -> BlobDownloadResult.Ok(ByteArray(0)) // unreachable: 2xx handled above
         }
-    }
-
-    /** Opti `dbxMove`. */
-    suspend fun move(accessToken: String, from: String, to: String, autorename: Boolean = false): MoveResult {
-        val arg = buildJsonObject {
-            put("from_path", from)
-            put("to_path", to)
-            put("autorename", autorename)
-        }
-        val r = call(accessToken) { t -> rpcRequest(MOVE_URL, t, arg) }
-        return classifyMove(r.status, r.body)
     }
 
     /** Opti `dbxDelete`: an already-missing path is [DeleteResult.Ok]. */

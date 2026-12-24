@@ -50,6 +50,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import com.example.data.sync.SafetyCopies
+import com.example.data.sync.Section
+import java.io.File
+import com.example.data.sync.CanonicalJson
+import com.example.data.clock.PhysicalClock
 import java.util.concurrent.TimeUnit
 
 /**
@@ -78,6 +83,8 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         private set
 
     // WP-8.9 engines (W4 close). UI consumers are 8.14's; the OAuth return uses [forceOps].
+    lateinit var safetyCopies: SafetyCopies
+        private set
     lateinit var forceOps: ForceOpsEngine
         private set
     lateinit var firstConnect: FirstConnect
@@ -153,6 +160,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             scope = applicationScope,
             localWrites = repository.localWrites
         )
+        BootGate.requestRound = { syncScheduler.requestSync(SyncTrigger.FOREGROUND) }
 
         // WP-8.6 patch 2: the habit-tap queue, drained by the round and by BootGate B3.
         val tapQueue = LocalTapQueue(syncDataStore, repository)
@@ -189,6 +197,9 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         val token: suspend () -> String? = { syncManager.activeAccessTokenChecked() }
         // CR-KT-015: attachment downloads use the same D7-gated token.
         com.example.data.attachments.AttachmentRepositoryImpl.bindTokenProvider(token)
+        val copies = SafetyCopies(File(filesDir, "safety"), { PhysicalClock.nowMs() }) // clock-ok:backup-local-stamp
+        safetyCopies = copies
+        val copyImporter = SectionImporter(repository, syncDataStore, wiring.backupPrefs, wiring.uiPrefs)
         forceOps = ForceOpsEngine(
             internals = syncManager,
             syncDataStore = syncDataStore,
@@ -199,6 +210,14 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             eventsForcePush = wiring.forcePushEvents(token),
             normalSync = { syncManager.sync(SyncTrigger.CONNECT) },
             backupPrefs = wiring.backupPrefs,
+            keepCopy = { dropbox ->
+                if (dropbox != null) copies.save(ofDropbox = true, copyImporter.asBackupText(dropbox))
+                else copies.save(
+                    ofDropbox = false,
+                    CanonicalJson.stringifyPretty(wiring.liveBackup.exporter().export(Section.entries.filter { it != Section.EVENTS }.toSet())),
+                )
+            },
+            keepDamaged = { copies.saveDamaged(it) },
         )
         firstConnect = FirstConnect(
             syncManager, forceOps, { syncManager.buildLocalSnapshot() },

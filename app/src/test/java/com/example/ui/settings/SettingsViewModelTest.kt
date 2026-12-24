@@ -266,7 +266,7 @@ class SettingsViewModelTest {
         vm.requestForcePush()
         assertEquals("Force push — overwrite Dropbox?", s.confirm!!.title)
         assertEquals(
-            "This replaces the data in Dropbox with what's on THIS device. Your other devices take it over at their next sync: tasks that are missing here are deleted there too. This cannot be undone. This device has 1 local event. If that looks low, it may not be the most up-to-date device.",
+            "This replaces the data in Dropbox with what's on THIS device. Your other devices take it over at their next sync: tasks that are missing here are deleted there too. A safety copy of what is in Dropbox is kept on this device first. This device has 1 local event. If that looks low, it may not be the most up-to-date device.",
             s.confirm!!.text
         )
         vm.confirm(ConfirmOp.FORCE_PUSH)
@@ -359,7 +359,7 @@ class SettingsViewModelTest {
         vm.chooseFirstConnect(FirstConnectChoice.PushThisDevice)
         val c = s.confirm!!
         assertEquals(ConfirmOp.FIRST_CONNECT_PUSH, c.op)
-        assertEquals("Replace the Dropbox copy? This cannot be undone from this device.", c.text)
+        assertEquals("Replace the Dropbox copy? A copy of it is kept on this device first.", c.text)
         assertEquals("Replace", c.yes)
         assertEquals("Cancel", c.no)
         assertFalse(backend.calls.any { it.startsWith("resolve") })

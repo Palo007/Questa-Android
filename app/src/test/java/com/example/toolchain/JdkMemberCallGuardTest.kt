@@ -10,8 +10,8 @@ import java.io.File
  *
  * With compileSdk 36, android.jar has the Java 21 `SequencedCollection` members on
  * `java.util.List` (reversed, removeFirst, removeLast, getFirst, getLast). A Kotlin call with
- * that exact name binds to the Java member, not to the Kotlin stdlib extension. minSdk is 24, so
- * on an API 24-34 phone (and on a JDK 17 test JVM) the call throws NoSuchMethodError.
+ * that exact name binds to the Java member, not to the Kotlin stdlib extension. minSdk is 26, so
+ * on an API 26-34 phone (and on a JDK 17 test JVM) the call throws NoSuchMethodError.
  *
  * Use the Kotlin-safe forms instead: `asReversed()` (Kotlin stdlib view; any chain that still
  * calls the member, like `reversed().toList()`, is NOT safe); `removeAt(0)` /

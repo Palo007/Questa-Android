@@ -57,7 +57,7 @@ object ImageMath {
 
 /**
  * Decodes with a power-of-two sample, applies the EXIF orientation (platform ExifInterface,
- * InputStream constructor = API 24, our minSdk), scales the long edge to
+ * InputStream constructor = API 24), scales the long edge to
  * [Attachment.FULL_MAX_EDGE] and re-encodes JPEG q[Attachment.FULL_QUALITY]. A Bitmap re-encode
  * writes no EXIF, so GPS and every other tag are dropped. The thumbnail is made from the full image.
  */

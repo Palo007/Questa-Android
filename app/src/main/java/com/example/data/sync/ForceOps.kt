@@ -48,6 +48,13 @@ class ForceOpsEngine(
     private val normalSync: suspend () -> SyncResult? = { null },
     private val backupPrefs: BackupPrefs? = null,
     private val wrapperClock: () -> Long = SyncClocks.wrapperSavedAt,
+    /**
+     * Keeps a safety copy before data is replaced: of this device's data (argument null), or of the
+     * Dropbox state given. It throws when it cannot, and then nothing is replaced.
+     */
+    private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
+    /** The same for a damaged Dropbox file, which has no state to copy: its raw text. */
+    private val keepDamaged: suspend (raw: String) -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -99,6 +106,7 @@ class ForceOpsEngine(
                             syncDataStore.saveSyncStatus(dl.reason)
                             return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, dl.reason)
                         }
+                        dl.raw?.let { keepDamaged(it) }
                         dl.rev to null
                     }
                     DownloadResult.NotFound -> null to null
@@ -132,6 +140,7 @@ class ForceOpsEngine(
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         try {
             if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            if (was != null) keepCopy(was)
             val sent = localSubset()
             val forced = internals.forcedState(sent, was)
             val body = CanonicalJson.canonicalJsonString(forced)
@@ -184,6 +193,7 @@ class ForceOpsEngine(
                 return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
             }
             try { RoundMath.ratchetFrom(state, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            keepCopy(null)
             internals.applyRemoteAsLocal(state, remote.rev) // local becomes remote's content, unconditionally
             syncDataStore.saveSyncStatus(null, wrapperClock())
             // W6.15: pull events too (force), a failure never fails the state pull.

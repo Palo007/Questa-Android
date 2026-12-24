@@ -109,6 +109,18 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         }
     }
 
+    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                writeFile(context, uri, vm.safetyCopyText())
+                Toast.makeText(context, "Safety copy saved", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // WP-8.14-R1: "Export diagnostics" goes through the same Save dialog as Export.
     val diagSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -125,6 +137,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
 
     LaunchedEffect(vm) {
         launch { vm.diagExportRequests.collect { diagSaveLauncher.launch(it) } }
+        launch { vm.safetyRequests.collect { safetySaveLauncher.launch(it) } }
         launch { vm.toasts.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
         launch { vm.closeRequests.collect { onClose() } }
         launch {

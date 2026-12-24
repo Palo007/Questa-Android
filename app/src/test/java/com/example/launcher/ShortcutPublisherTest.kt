@@ -3,12 +3,10 @@ package com.example.launcher
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
 import com.example.MainActivity
-import com.example.data.inbox.QuickLogHabit
 import com.example.data.sync.auth.AuthState
 import com.example.ui.settings.EXTRA_OPEN_SETTINGS
 import com.example.ui.settings.SettingsRoute
@@ -28,7 +26,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
 
 internal class MemSig : ShortcutPublisher.SigStore {
     var value: String? = null
@@ -218,25 +215,5 @@ internal class OrphanDisableTest : PublisherTestBase() {
         stubPinned("ql-h-gone")
         publish(AuthState.LINKED, null)
         verify(exactly = 0) { ShortcutManagerCompat.disableShortcuts(any(), any(), any<CharSequence>()) }
-    }
-}
-
-/** WP-8.13 card / §6.4 step 1: API 24 has no ShortcutManager: no crash, no items. */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
-internal class Api24NoCrashTest : PublisherTestBase() {
-    private var saved = 0
-
-    @Before fun toApi24() {
-        saved = Build.VERSION.SDK_INT
-        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 24)
-    }
-
-    @After fun restore() = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", saved)
-
-    @Test fun publishEveryState_noCrash_noItems() {
-        for (a in AuthState.values()) publish(a, SCRIPT_HABITS)
-        assertTrue(ShortcutManagerCompat.getDynamicShortcuts(ctx).isEmpty())
-        assertFalse(sig.value.isNullOrEmpty())
     }
 }
