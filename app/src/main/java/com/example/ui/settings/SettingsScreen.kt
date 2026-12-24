@@ -109,6 +109,7 @@ interface SettingsActions {
     fun openCategory(key: String?) {}
     fun openOption(key: String?) {}
     fun openExportPicker() {}
+    fun saveSafetyCopy() {}
     fun openImportPicker() {}
     fun togglePickerSection(s: Section, on: Boolean) {}
     fun setPickerAll(on: Boolean) {}
@@ -233,6 +234,10 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             "Last export: " + (if (state.lastExportTs > 0) localDateTime(state.lastExportTs) else "None"),
             fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("last_export_row")
         )
+        state.safetyCopy?.let { c ->
+            Text(SettingsTexts.safetyCopyLine(localDateTime(c.savedAt), c.ofDropbox), fontSize = 11.sp, color = OptiRootTokens.Muted)
+            OptiButton("Save safety copy", Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy() }
+        }
         if (state.clockAhead) {
             Text(SettingsTexts.CLOCK_AHEAD, fontSize = 12.sp, color = Red, modifier = Modifier.testTag("clock_ahead_row"))
         }

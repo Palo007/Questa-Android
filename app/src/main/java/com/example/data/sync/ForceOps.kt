@@ -48,6 +48,11 @@ class ForceOpsEngine(
     private val normalSync: suspend () -> SyncResult? = { null },
     private val backupPrefs: BackupPrefs? = null,
     private val wrapperClock: () -> Long = SyncClocks.wrapperSavedAt,
+    /**
+     * Keeps a safety copy before data is replaced: of this device's data (argument null), or of the
+     * Dropbox state given. It throws when it cannot, and then nothing is replaced.
+     */
+    private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -132,6 +137,7 @@ class ForceOpsEngine(
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         try {
             if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            if (was != null) keepCopy(was)
             internals.holdForced(was)
             val body = CanonicalJson.canonicalJsonString(localSubset())
             return when (val up = internals.uploadFrozen(body, rev)) {
@@ -183,6 +189,7 @@ class ForceOpsEngine(
                 return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
             }
             try { RoundMath.ratchetFrom(state, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            keepCopy(null)
             internals.applyRemoteAsLocal(state, remote.rev) // local becomes remote's content, unconditionally
             syncDataStore.saveSyncStatus(null, wrapperClock())
             // W6.15: pull events too (force), a failure never fails the state pull.

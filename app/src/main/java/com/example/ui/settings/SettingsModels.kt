@@ -1,5 +1,6 @@
 package com.example.ui.settings
 
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.FirstConnectPreview
 import com.example.data.sync.ImportMode
 import com.example.data.sync.Section
@@ -97,6 +98,7 @@ data class SettingsUiState(
     val exactAlarmsAllowed: Boolean? = null,
     val paused: Boolean = false,
     val lastExportTs: Long = 0L,
+    val safetyCopy: SafetyCopies.Copy? = null,
     /** Opti `hlcSkewMs() > HLC_RATCHET_TOLERANCE_MS`. */
     val clockAhead: Boolean = false,
     /** The start-up migrations failed on this launch (8.I W3 review): data may be missing. */
@@ -154,9 +156,9 @@ object SettingsTexts {
     const val DISCONNECT_TITLE = "Disconnect Dropbox"
     const val DISCONNECT_TEXT = "Stop syncing this device? Local data is kept; other devices keep their own copy."
     const val FORCE_PUSH_TITLE = "Force push — overwrite Dropbox?"
-    const val FORCE_PUSH_TEXT = "This replaces the data in Dropbox with what's on THIS device. Your other devices take it over at their next sync: tasks that are missing here are deleted there too. This cannot be undone."
+    const val FORCE_PUSH_TEXT = "This replaces the data in Dropbox with what's on THIS device. Your other devices take it over at their next sync: tasks that are missing here are deleted there too. A safety copy of what is in Dropbox is kept on this device first."
     const val FORCE_PULL_TITLE = "Force pull — overwrite this device?"
-    const val FORCE_PULL_TEXT = "This replaces what's on THIS device with whatever is in Dropbox. Anything on this device that hasn't synced yet will be permanently lost. This cannot be undone.\n\nNote: a Force Push from another device reaches this one at its next normal sync, so you rarely need this. Only what was changed here after that push stays."
+    const val FORCE_PULL_TEXT = "This replaces what's on THIS device with whatever is in Dropbox. Anything on this device that hasn't synced yet will be lost. A safety copy of this device's data is kept first (Settings, Backup & transfer).\n\nNote: a Force Push from another device reaches this one at its next normal sync, so you rarely need this. Only what was changed here after that push stays."
     const val EVENTS_PUSH_TITLE = "Force Push Events?"
     const val EVENTS_PUSH_TEXT = "This re-uploads this device's event history to Dropbox, overriding a blocked push. Event files only ever get added together, so nothing on your other device can be deleted by this."
     const val CONNECT_PUSH_TITLE = "Connect and overwrite Dropbox?"
@@ -171,7 +173,11 @@ object SettingsTexts {
     /** Kotlin wording (Opti has no first-connect choice): SyncManager.FIRST_CONNECT_MESSAGE. */
     const val FC_PENDING = "Dropbox already has data: choose Pull or Push first"
     const val FC_OPEN = "Choose Pull or Push"
-    const val FC_PUSH_CONFIRM = "Replace the Dropbox copy? This cannot be undone from this device."
+    const val FC_PUSH_CONFIRM = "Replace the Dropbox copy? A copy of it is kept on this device first."
+
+    fun safetyCopyLine(savedAt: String, ofDropbox: Boolean): String =
+        "Safety copy of " + (if (ofDropbox) "what was in Dropbox" else "this device") + " from " + savedAt +
+            ", kept before it was replaced. Save it to a file and Import that to go back."
 
     /** Opti confirmForcePush's event-count sentence. */
     fun forcePushText(events: Int?): String {

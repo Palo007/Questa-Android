@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.FirstConnect
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
@@ -68,6 +69,9 @@ interface SettingsBackend {
     val saveBtnTop: Flow<Boolean>
     val notificationsEnabled: Flow<Boolean>
     val lastExportTs: Flow<Long>
+    /** The newest safety copy ([com.example.data.sync.SafetyCopies]), and its text. */
+    val safetyCopy: Flow<SafetyCopies.Copy?> get() = flowOf(null)
+    suspend fun safetyCopyText(): String = ""
     /** [com.example.startup.StartupMigrations.status]. */
     val startupStatus: Flow<String?>
     /** CR-KT-018: [com.example.data.sync.SyncDataStore.localEditAt]. */
@@ -241,6 +245,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                         )
                     }
                 }
+        }
+        viewModelScope.launch {
+            backend.safetyCopy
+                .catch { e -> if (e is CancellationException) throw e }
+                .collect { c -> _state.update { it.copy(safetyCopy = c) } }
         }
         viewModelScope.launch {
             combine(backend.cardPrefs, backend.feedFilters, backend.hasAvatarImage) { c, f, a -> Triple(c, f, a) }
@@ -589,6 +598,15 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 
     /** Asks the host for a Save dialog with Opti's file name; the host then writes [diagnosticsExportText]. */
+    /** "Save safety copy": the host asks for a file under this name. */
+    private val _safetyRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val safetyRequests: SharedFlow<String> = _safetyRequests.asSharedFlow()
+    override fun saveSafetyCopy() {
+        val c = _state.value.safetyCopy ?: return
+        _safetyRequests.tryEmit("questa-safety-" + c.savedAt + ".json")
+    }
+    suspend fun safetyCopyText(): String = backend.safetyCopyText()
+
     private val _diagExportRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val diagExportRequests: SharedFlow<String> = _diagExportRequests.asSharedFlow()
 
