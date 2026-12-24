@@ -266,7 +266,7 @@ class SettingsViewModelTest {
         vm.requestForcePush()
         assertEquals("Force push — overwrite Dropbox?", s.confirm!!.title)
         assertEquals(
-            "This replaces the data in Dropbox with what's on THIS device. Anything saved on other devices that hasn't synced yet will be permanently lost. This cannot be undone. This device has 1 local event. If that looks low, it may not be the most up-to-date device.",
+            "This replaces the data in Dropbox with what's on THIS device. Your other devices take it over at their next sync: tasks that are missing here are deleted there too. This cannot be undone. This device has 1 local event. If that looks low, it may not be the most up-to-date device.",
             s.confirm!!.text
         )
         vm.confirm(ConfirmOp.FORCE_PUSH)
@@ -285,7 +285,7 @@ class SettingsViewModelTest {
         vm.requestForcePull()
         assertEquals("Force pull — overwrite this device?", s.confirm!!.title)
         assertTrue(s.confirm!!.text.startsWith("This replaces what's on THIS device with whatever is in Dropbox."))
-        assertTrue(s.confirm!!.text.contains("\n\nNote: normal sync now protects newer edits on each device"))
+        assertTrue(s.confirm!!.text.contains("\n\nNote: a Force Push from another device reaches this one"))
         vm.confirm(ConfirmOp.FORCE_PULL)
         assertEquals(listOf("forcePull"), backend.calls)
         assertTrue("Pulling Dropbox's data onto this device…" in toasts)

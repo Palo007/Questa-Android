@@ -15,8 +15,8 @@ import kotlinx.serialization.json.buildJsonObject
 object EvtPullHealer {
     /** Opti `EVT_PULL_MIN_INTERVAL_MS`: list_folder at most once a minute. */
     const val EVT_PULL_MIN_INTERVAL_MS = 60_000L
-    /** Opti `EVT_FULL_SCAN_INTERVAL_MS`: the daily rev-cache-ignoring re-scan. */
-    const val EVT_FULL_SCAN_INTERVAL_MS = 24L * 3_600_000L
+    /** Opti `EVT_FULL_SCAN_INTERVAL_MS`: the rev-cache-ignoring re-scan, once in 7 days. */
+    const val EVT_FULL_SCAN_INTERVAL_MS = 7L * 24L * 3_600_000L
     /** Opti `EVT_BAD_REV_RETRY_MS`: a corrupt / failed file is retried after 15 min. */
     const val BAD_REV_RETRY_MS = 900_000L
     /** Opti `EVT_BAD_REVS_MAX`. */
@@ -45,7 +45,7 @@ object EvtPullHealer {
 
 /**
  * WP-8.7 (PX-53, PX-54) -- Opti `syncEventsPull(opts)` (sync.js:3470-3613), line for line: the
- * 60 s throttle, the daily full scan, the 15 min bad-rev backoff (capped at 200), the strict
+ * 60 s throttle, the weekly full scan, the 15 min bad-rev backoff (capped at 200), the strict
  * prior-rows read, the signature dedup, and a rev cached only after a committed insert.
  * A list failure throws before anything is saved; a failed download is reported after the other
  * files were read and saved.
@@ -145,7 +145,9 @@ class EventPuller(
         EvtPullHealer.boundBadRevs(badRevs)
         // A scan that was cut short is done again; the files already read are kept.
         val scanAt = if (isFullScan && failed == null || lastFullScanAt == 0L) now else minOf(lastFullScanAt, now)
-        cfg.savePull(revs, badRevs, now, scanAt)
+        // F115: an own file that is gone from Dropbox goes up again with the next full upload.
+        val listed = entries.map { it.name }.toHashSet()
+        cfg.savePull(revs, badRevs, now, scanAt, c.fileCounts.filterKeys { it in listed })
         failed?.let { throw it }
     }
 }

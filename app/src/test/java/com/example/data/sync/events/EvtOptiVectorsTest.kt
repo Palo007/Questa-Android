@@ -23,13 +23,12 @@ import org.junit.Test
 
 /**
  * WP-8.7 -- replays `events/evt_vectors.json`, produced by `tools/gen_evt_vectors.mjs` from Opti's
- * REAL syncEventsPush / syncEventsPull / syncEventsDeleteDevice and evt helpers at 7d5d4f3
+ * REAL syncEventsPush / syncEventsPull / syncEventsDeleteDevice and evt helpers at e687574
  * (guard vectors, `evtpush-shrink-guard`, `evtpull-selfhealing`, `uid-collision` shapes).
  * Every scenario compares: uploads (path + records), the saved evt cfg and watermark, the
  * inserted records, the diag ring, the Dropbox call counts, and whether the op threw.
  */
 class EvtOptiVectorsTest {
-    private val OWN_FILE_IS_READ = setOf("push_shrink_blocked_uids", "push_grow_with_known", "push_shrink_blocked_force", "push_blocked_one_of_two_months")
 
 
     private val root: JsonObject by lazy {
@@ -153,7 +152,7 @@ class EvtOptiVectorsTest {
                 "push" -> EventPusher(w, cfg, store, { myDev }, { now }, diag).push(remote,
                     PushOpts(force = Js.truthy(opts["force"]), forceFullPush = Js.truthy(opts["forceFullPush"])))
                 "pull" -> EventPuller(cfg, store, { myDev }, { now }, diag).pull(remote, force = Js.truthy(opts["force"]))
-                "purge" -> purgeOwnEventFiles(remote, s["devId"]!!.jsonPrimitive.content)
+                "purge" -> if (!purgeOwnEventFiles(remote, s["devId"]!!.jsonPrimitive.content)) threw = "delete failed" // the web throws
             }
         } catch (e: EventsHttpException) {
             threw = e.message
@@ -172,9 +171,7 @@ class EvtOptiVectorsTest {
 
         val calls = x["calls"]!!.jsonObject
         assertEquals("$name list calls", calls["list"]!!.jsonPrimitive.long.toInt(), remote.listCalls)
-        // F68: where an event of the last upload is gone, or with force, this device's own file is read first. Opti did not.
-        val reads = if (name in OWN_FILE_IS_READ) 1 else 0
-        assertEquals("$name download calls", calls["download"]!!.jsonPrimitive.long.toInt() + reads, remote.downloadCalls)
+        assertEquals("$name download calls", calls["download"]!!.jsonPrimitive.long.toInt(), remote.downloadCalls)
         assertEquals("$name upload calls", calls["upload"]!!.jsonPrimitive.long.toInt(), remote.uploadCalls)
 
         val c = x["cfg"]!!.jsonObject
