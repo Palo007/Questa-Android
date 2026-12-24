@@ -8,9 +8,11 @@ import com.example.data.boot.BootGate
 import com.example.data.clock.DefaultHlcClock
 import com.example.data.local.AppDatabase
 import com.example.data.local.entities.CharacterEntity
+import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,5 +117,29 @@ class UncompleteGuardTest {
         }
         assertEquals(1, events("complete").size)
         assertEquals(1, events("uncomplete").size)
+    }
+
+    /** The web's logEvent objects for the same actions (app.js completeTask, uncompleteDaily). */
+    @Test
+    fun `complete and uncomplete events say what was given and taken back`() {
+        runBlocking {
+            repository.insertTask(daily("d1").copy(value = 0.0, checklist = listOf(ChecklistItem("s1", "one", true), ChecklistItem("s2", "two", false))))
+            repository.insertTask(todo("t1").copy(value = 0.0, createdAt = 5L))
+            repository.completeTask("d1")
+            repository.completeTask("t1")
+            repository.uncompleteTask("d1")
+        }
+        val reward = """"reward":{"xp":7,"gold":1.2,"mp":1,"delta":1}"""
+        val complete = events("complete").associate { it.taskId to Json.parseToJsonElement(it.payloadJson!!) }
+        assertEquals(
+            Json.parseToJsonElement("""{$reward,"repeat":[true,true,true,true,true,true,true],
+                "checklist":[{"id":"s1","text":"one","done":true},{"id":"s2","text":"two","done":false}]}"""),
+            complete["d1"]
+        )
+        assertEquals(Json.parseToJsonElement("""{$reward,"createdAt":5,"completedAt":$nowMs}"""), complete["t1"])
+        assertEquals(
+            Json.parseToJsonElement("""{"clawback":{"xp":7,"gold":1.2,"mp":1}}"""),
+            Json.parseToJsonElement(events("uncomplete").single().payloadJson!!)
+        )
     }
 }

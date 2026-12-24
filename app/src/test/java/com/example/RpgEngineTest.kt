@@ -218,6 +218,20 @@ class RpgEngineTest {
     }
 
     @Test
+    fun aRewardWithAnInvalidCost_isRefused() {
+        val char = CharacterEntity(gold = 10.0, updatedAt = 1L)
+        for (cost in listOf(-50.0, Double.NaN, Double.POSITIVE_INFINITY)) assertNull("$cost", RpgEngine.buyReward(char, cost, now = NOW))
+        assertEquals("free is allowed", 10.0, RpgEngine.buyReward(char, 0.0, now = NOW)!!.gold, 0.0)
+    }
+
+    /** 0.62 * 0.75 is a hair under 0.465: the web's toFixed(2) gives 0.46, Math.round(x * 100) gave 0.47. */
+    @Test
+    fun goldAtDeath_isRoundedAsInTheWeb() {
+        val dead = RpgEngine.takeDamage(CharacterEntity(lvl = 3, hp = 1.0, gold = 0.62, updatedAt = 1L), 5.0, now = NOW)
+        assertEquals(0.46, dead.gold, 0.0)
+    }
+
+    @Test
     fun testBuyPotion() {
         val char = CharacterEntity(hp = 20.0, maxHp = 50.0, gold = 100.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         
