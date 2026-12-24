@@ -11,8 +11,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Why the class skill is free in phase 1. The existing merge (which the game does not change) keeps
- * spent MP spent, but after an old watermark it takes off more than was spent: see the last test.
+ * The merge keeps spent MP spent, also after an old watermark (which took off too much until the
+ * merge rules of December 2026; the class skill is free in phase 1 for that reason).
  */
 class SagaMpMergeTest {
 
@@ -51,16 +51,13 @@ class SagaMpMergeTest {
         assertEquals(20.0, num(out.char, "mp"), 0.0)
     }
 
-    /**
-     * Existing merge behaviour, documented: with an absorption watermark (`abs`) above the base mp,
-     * a two-sided merge takes off more than was spent: 10 of 20 were spent, and nothing is left.
-     */
+    /** An absorption watermark (`abs`) above the base mp once took off more than was spent (0 left). */
     @Test
-    fun `an old watermark takes more mp than was spent`() {
+    fun `an old watermark takes only the mp that was spent`() {
         val abs = """"abs":{"devA":{"ua":50,"xp":0,"gold":0,"mp":30},"devB":{"ua":50,"xp":0,"gold":0,"mp":30}}"""
         val b = """{"id":1,"lvl":2,"xp":5,"gold":20,"mp":20,"updatedAt":100,$abs}"""
         val mine = """{"id":1,"lvl":2,"xp":5,"gold":20,"mp":10,"updatedAt":200,$abs}"""
         val other = """{"id":1,"lvl":2,"xp":15,"gold":22,"mp":20,"updatedAt":300,$abs}"""
-        assertEquals(listOf(0.0, 0.0), mergedMp(b, mine, other))
+        assertEquals(listOf(10.0, 10.0), mergedMp(b, mine, other))
     }
 }
