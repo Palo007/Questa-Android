@@ -460,6 +460,12 @@ class SyncDataStore(
 
     suspend fun getAccountId(): String? = dataStore.data.map { it[SyncKeys.ACCOUNT_ID] }.first()
 
+    suspend fun picturesLink(): String? = dataStore.data.first()[SyncKeys.PICTURES_LINK]
+
+    suspend fun savePicturesLink(link: String) {
+        dataStore.edit { it[SyncKeys.PICTURES_LINK] = link }
+    }
+
     suspend fun saveAccountId(id: String?) {
         dataStore.edit { prefs ->
             if (id.isNullOrEmpty()) prefs.remove(SyncKeys.ACCOUNT_ID) else prefs[SyncKeys.ACCOUNT_ID] = id

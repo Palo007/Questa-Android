@@ -17,7 +17,6 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -70,13 +69,13 @@ class DropboxBlobTransportTest {
         assertTrue(DropboxService.uploadBlob("t", "/attachments/s.jpg", jpegish) is UploadOutcome.Ok)
         assertEquals(UploadOutcome.Conflict, DropboxService.uploadBlob("t", "/attachments/s.jpg", jpegish))
         assertEquals(listOf("add", "add"), modes)
-        assertTrue(DropboxBlobRemote.upload("t", "/attachments/s.jpg", jpegish))
+        assertEquals(UploadOutcome.Conflict, DropboxBlobRemote.upload("t", "/attachments/s.jpg", jpegish))
         assertTrue(stored["/attachments/s.jpg"]!!.contentEquals(jpegish))
     }
 
-    @Test fun upload_httpFailure_isFalse() = runBlocking {
+    @Test fun upload_httpFailure_keepsTheStatus() = runBlocking {
         nextStatus = 500
-        assertFalse(DropboxBlobRemote.upload("t", "/attachments/s.jpg", jpegish))
+        assertEquals(500, (DropboxBlobRemote.upload("t", "/attachments/s.jpg", jpegish) as UploadOutcome.Http).status)
     }
 
     @Test fun download_isByteExact_andMissingIsNotFound() = runBlocking {

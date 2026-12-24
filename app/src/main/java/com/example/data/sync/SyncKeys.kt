@@ -55,6 +55,9 @@ object SyncKeys {
     val ACCOUNT_ID = stringPreferencesKey("account_id")
     val AUTH_STATE = stringPreferencesKey("auth_state")
 
+    /** App key and account whose folder the pictures were last queued for. Survives a disconnect. */
+    val PICTURES_LINK = stringPreferencesKey("pictures_link")
+
     // WP-8.6: LocalTapQueue (JSON list of TapRecord).
     val PENDING_TAPS = stringPreferencesKey("pending_taps")
 

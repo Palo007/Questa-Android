@@ -26,18 +26,15 @@ sealed interface BlobFetch {
 
 /** The remote blob store (Dropbox in production). */
 interface BlobRemote {
-    /** True when the file is stored, or was already there (a 409 path conflict). */
-    suspend fun upload(accessToken: String, path: String, bytes: ByteArray): Boolean
+    /** Ok = stored, Conflict = it was already there (a 409 path conflict). */
+    suspend fun upload(accessToken: String, path: String, bytes: ByteArray): UploadOutcome
     suspend fun download(accessToken: String, path: String): BlobFetch
 }
 
 /** [BlobRemote] over [DropboxService] (D7 interlock and 401 refresh included). */
 object DropboxBlobRemote : BlobRemote {
-    override suspend fun upload(accessToken: String, path: String, bytes: ByteArray): Boolean =
-        when (DropboxService.uploadBlob(accessToken, path, bytes)) {
-            is UploadOutcome.Ok, UploadOutcome.Conflict -> true
-            is UploadOutcome.Http -> false
-        }
+    override suspend fun upload(accessToken: String, path: String, bytes: ByteArray): UploadOutcome =
+        DropboxService.uploadBlob(accessToken, path, bytes)
 
     override suspend fun download(accessToken: String, path: String): BlobFetch =
         when (val r = DropboxService.downloadBlob(accessToken, path)) {
