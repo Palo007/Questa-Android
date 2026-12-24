@@ -50,6 +50,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class EventSyncPushPullTest {
 
+    @get:org.junit.Rule val config = com.example.data.sync.auth.DropboxConfigRule()
+
     private lateinit var db: AppDatabase
     private lateinit var repository: RpgRepository
     private lateinit var syncDataStore: SyncDataStore
@@ -137,7 +139,7 @@ class EventSyncPushPullTest {
         repository.insertLog(EventLogEntity(timestamp = now - 5000L, kind = "complete", taskTitle = "A did X"))
 
         val result = syncManager.syncNow()
-        assertTrue("syncNow must succeed against a fresh (no state.json yet) fake Dropbox", result is SyncManager.SyncResult.Success)
+        assertTrue("syncNow must succeed against a fresh (no state.json yet) fake Dropbox: $result", result is SyncManager.SyncResult.Success)
 
         // B's file must be BIT-FOR-BIT untouched by A's push.
         val foreignAfter = fakeServer.eventFiles[foreignFileName]
@@ -176,7 +178,7 @@ class EventSyncPushPullTest {
         val path = "/events/$foreignFileName"
 
         val firstResult = syncManager.syncNow()
-        assertTrue(firstResult is SyncManager.SyncResult.Success)
+        assertTrue("$firstResult", firstResult is SyncManager.SyncResult.Success)
         assertEquals(1, fakeServer.downloadFileCallCounts[path])
         assertEquals(1, repository.allLogs.first().count { it.uid == foreignUid })
 
@@ -185,7 +187,7 @@ class EventSyncPushPullTest {
         syncDataStore.saveEvtLastPullAt(0L)
 
         val secondResult = syncManager.syncNow()
-        assertTrue(secondResult is SyncManager.SyncResult.Success)
+        assertTrue("$secondResult", secondResult is SyncManager.SyncResult.Success)
 
         assertEquals(
             "an unchanged rev must skip the re-download entirely (rule 13)",
@@ -213,7 +215,7 @@ class EventSyncPushPullTest {
         fakeServer.seedEventFile(foreignFileName, foreignEventFileJson(foreignDev, foreignUid, now - 4000L))
 
         val firstResult = syncManager.syncNow()
-        assertTrue(firstResult is SyncManager.SyncResult.Success)
+        assertTrue("$firstResult", firstResult is SyncManager.SyncResult.Success)
         assertEquals(1, repository.allLogs.first().count { it.uid == foreignUid })
 
         syncDataStore.saveEvtLastPullAt(0L)
@@ -223,7 +225,7 @@ class EventSyncPushPullTest {
         fakeServer.seedEventFile(foreignFileName, foreignEventFileJson(foreignDev, foreignUid, now - 4000L))
 
         val secondResult = syncManager.syncNow()
-        assertTrue(secondResult is SyncManager.SyncResult.Success)
+        assertTrue("$secondResult", secondResult is SyncManager.SyncResult.Success)
 
         assertEquals(
             "the existing-uid dedup layer (rule 16-18) must prevent a second insert of the same uid",
@@ -244,7 +246,7 @@ class EventSyncPushPullTest {
         val corruptRev = fakeServer.seedEventFile(corruptFileName, "{ this is not a valid JSON array")
 
         val result = syncManager.syncNow()
-        assertTrue("a corrupt foreign event file must never fail the whole sync", result is SyncManager.SyncResult.Success)
+        assertTrue("a corrupt foreign event file must never fail the whole sync: $result", result is SyncManager.SyncResult.Success)
 
         val revs = syncDataStore.evtFileRevs.first()
         assertEquals(
