@@ -162,7 +162,7 @@ class BaseStoreMigrationTest {
         // The base/rev pair still migrates and its keys still clear (independent concern)...
         assertEquals("rev-x", baseStore.read()?.rev)
         assertNull(syncDataStore.dropboxLastRev.first())
-        // ...but LOCAL_DELETIONS itself must survive, unparsed and unlost: localDeletionsOrNull()
+        // ...but LOCAL_DELETIONS itself must survive, unparsed and unlost: localDeletionsRecovery()
         // returns null for an unparseable value BOTH before and after runIfNeeded, which would
         // also be true if the key had been cleared -- so additionally assert via the raw
         // DataStore-backed rawLocalDeletions() accessor that the ORIGINAL bytes are still there,
@@ -185,7 +185,7 @@ class BaseStoreMigrationTest {
 }
 
 /**
- * Test-only helper: [SyncDataStore.recordDeletion] always stamps `PhysicalClock.nowMs()`, but
+ * Test-only helper: old installs may still hold LOCAL_DELETIONS, and
  * BaseStoreMigrationTest's keep-max-`at` assertions need a precise, caller-chosen timestamp. Writes
  * LOCAL_DELETIONS directly in the same JSON-array-of-`{id,ts}` shape `SyncDataStore` itself uses.
  */

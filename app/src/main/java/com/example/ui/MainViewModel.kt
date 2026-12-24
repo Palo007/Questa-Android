@@ -1039,7 +1039,6 @@ class MainViewModel(
     fun deleteTask(taskId: String) {
         viewModelScope.launch {
             repository.deleteTaskById(taskId)
-            syncDataStore.recordDeletion(taskId)
         }
     }
 
@@ -1113,15 +1112,13 @@ class MainViewModel(
     }
 
     /**
-     * Tombstones every selected task ([RpgRepository.bulkDelete]), records each id in the local
-     * deletions (as [deleteTask] does per id) and exits selection mode on success. A failed batch
-     * keeps the selection so the user can retry.
+     * Tombstones every selected task ([RpgRepository.bulkDelete]) and exits selection mode on
+     * success. A failed batch keeps the selection so the user can retry.
      */
     fun bulkDeleteSelected() {
         viewModelScope.launch {
             val ids = _selectedIds.value.toList()
             repository.bulkDelete(ids)
-            ids.forEach { syncDataStore.recordDeletion(it) }
             exitSelectionMode()
         }
     }
@@ -1165,7 +1162,6 @@ class MainViewModel(
     fun deleteReward(rewardId: String) {
         viewModelScope.launch {
             repository.deleteRewardById(rewardId)
-            syncDataStore.recordDeletion(rewardId)
         }
     }
 

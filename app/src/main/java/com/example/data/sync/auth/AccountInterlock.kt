@@ -34,11 +34,6 @@ object InterlockPolicy {
 
     fun parseIds(raw: String): Set<String> =
         raw.split(',', ';', ' ').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-
-    internal fun resetToBuildConfig() {
-        unlocked = BuildConfig.REAL_ACCOUNT_UNLOCKED
-        allowlist = parseIds(BuildConfig.SCRATCH_ACCOUNT_IDS)
-    }
 }
 
 /**

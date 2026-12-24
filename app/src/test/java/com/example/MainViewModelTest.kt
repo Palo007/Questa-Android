@@ -14,6 +14,7 @@ import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SerializationEngine
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveSyncMetadata
 import com.example.data.sync.SyncManager
 import com.example.ui.MainViewModel
 import com.example.ui.gestures.ReorderStarter

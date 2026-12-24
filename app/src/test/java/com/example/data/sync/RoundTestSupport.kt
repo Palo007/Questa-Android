@@ -10,6 +10,7 @@ import com.example.data.clock.HlcClock
 import com.example.data.clock.StartupBarrier
 import com.example.data.local.AppDatabase
 import com.example.data.sync.auth.DropboxConfigRule
+import com.example.data.sync.auth.DropboxOAuth
 import com.example.data.sync.auth.InMemorySecureTokenStore
 import com.example.data.sync.merge.SnapshotMerger
 import com.example.data.sync.merge.FakeStableMerger
@@ -31,6 +32,7 @@ class RoundDevice(
     baseStoreOverride: BaseStore? = null,
     /** Like on a phone: a file and WAL, so a read does not wait for an open transaction. */
     dbFile: File? = null,
+    oauth: DropboxOAuth = DropboxOAuth(),
 ) {
     val tempFile: File = File.createTempFile("ds_$deviceId", ".preferences_pb").also { it.delete() }
     val syncDataStore = SyncDataStore(context, PreferenceDataStoreFactory.create(produceFile = { tempFile }))
@@ -47,7 +49,7 @@ class RoundDevice(
     )
     val tokens = InMemorySecureTokenStore()
     val manager: SyncManager = SyncManager(
-        context, repository, syncDataStore, null, tokens,
+        context, repository, syncDataStore, tokens, oauth,
         merger = merger, baseStore = baseStoreOverride, hlcClock = hlc, roundSteps = roundSteps, sleeper = sleeper, mergeClock = mergeClock,
     )
 

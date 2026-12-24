@@ -155,18 +155,49 @@ class SyncSchedulerTest {
     }
 
     @Test
-    fun successfulSync_invokesOnSyncSuccessHook() = runTest {
-        var successHookCalls = 0
+    fun aRound_takesThePendingWriteWithIt() = runTest {
+        val writes = newWritesFlow()
+        val rounds = mutableListOf<SyncTrigger>()
+        val scheduler = SyncScheduler(
+            scope = backgroundScope,
+            localWrites = writes,
+            syncFn = { rounds += it; SyncResult.Ok }
+        )
+        scheduler.startDebounceCollector()
+        runCurrent()
+
+        writes.tryEmit(Unit)
+        runCurrent()
+        scheduler.requestSync(SyncTrigger.BACKGROUND)
+        advanceTimeBy(SyncScheduler.SYNC_DEBOUNCE_MS + 500)
+        runCurrent()
+        assertEquals(listOf(SyncTrigger.BACKGROUND), rounds)
+
+        writes.tryEmit(Unit)
+        advanceTimeBy(SyncScheduler.SYNC_DEBOUNCE_MS + 500)
+        runCurrent()
+        assertEquals("a later write has its own round", listOf(SyncTrigger.BACKGROUND, SyncTrigger.DEBOUNCE), rounds)
+    }
+
+    @Test
+    fun transientError_isTriedOnceMore_notForEver() = runTest {
+        var callCount = 0
         val scheduler = SyncScheduler(
             scope = backgroundScope,
             localWrites = newWritesFlow(),
-            onSyncSuccess = { successHookCalls++ },
-            syncFn = { SyncResult.Ok }
+            syncFn = { callCount++; SyncResult.Error(ErrorKind.HTTP, "download failed: 0", transient = true) }
         )
 
         scheduler.requestSync()
         runCurrent()
+        assertEquals(1, callCount)
 
-        assertEquals(1, successHookCalls)
+        advanceTimeBy(SyncScheduler.SYNC_CONFLICT_BACKOFF_MS + 1000)
+        runCurrent()
+        assertEquals(2, callCount)
+
+        advanceTimeBy(10 * SyncScheduler.SYNC_CONFLICT_BACKOFF_MS)
+        runCurrent()
+        assertEquals(2, callCount)
     }
 }

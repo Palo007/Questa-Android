@@ -30,13 +30,6 @@ class SyncManager(
     private val context: Context,
     private val repository: RpgRepository,
     private val syncDataStore: SyncDataStore,
-    // WP-5.1 (spec §7 D10) -- invoked at pushStateWithConflictRetry's exhaustion branch, BEFORE
-    // returning SyncResult.Error, so a caller that has a scheduler (SyncScheduler) can react to the
-    // exhaustion by arming its own conflict-backoff retry (mirrors PWA's
-    // `setTimeout(syncNow, SYNC_CONFLICT_BACKOFF_MS)`, sync.js:1162) instead of treating the
-    // returned Error as terminal. `syncNow()` itself still returns the Error either way -- see
-    // pushStateWithConflictRetry's doc for why this callback does not change that return value.
-    private val onConflictExhausted: (() -> Unit)? = null,
     // WP-8.1 (PX-09): the only token home. Tests pass an InMemorySecureTokenStore.
     internal val tokenStore: SecureTokenStore = AndroidKeystoreTokenStore(context),
     private val dropboxOAuth: DropboxOAuth = DropboxOAuth(),
@@ -85,7 +78,7 @@ class SyncManager(
 
     init {
         // D7: the one production binding of DropboxService's gate and its 401 refresher.
-        DropboxService.bindAuth(accountInterlock) { forceRefreshAccessToken() }
+        DropboxService.bindAuth(accountInterlock) { forceRefreshAccessToken(it) }
     }
 
     val authState: kotlinx.coroutines.flow.Flow<AuthState> get() = syncDataStore.authState
@@ -198,8 +191,9 @@ class SyncManager(
         // WP-8.21: before TokenMigration has run, the grant is still the legacy plaintext one;
         // capture it too, so it is revoked and not only deleted locally.
         val captured = tokenStore.read() ?: legacyPlaintextTokens()
-        tokenStore.clear()
+        // "Off" first: an app that dies in between is disconnected, not on without a login.
         syncDataStore.clearForDisconnect()
+        tokenStore.clear()
         clearPendingForcePush?.invoke()
         return dropboxOAuth.revokeGrant(captured)
     }
@@ -208,12 +202,17 @@ class SyncManager(
      * Opti `syncToken()`: the stored access token while it is fresh, else a refresh. null means
      * "not usable now" (not linked, disabled, reconnect required, or refresh failed). The caller
      * ([syncNowUnchecked]) has already passed the D7 interlock, so the refresh is gated too.
+     * [onRefreshFailed] gets the reason when Dropbox could not be asked or gave no usable answer.
      */
-    private suspend fun getActiveAccessToken(): String? {
+    private suspend fun getActiveAccessToken(onRefreshFailed: (RefreshResult) -> Unit = {}): String? {
         if (!syncDataStore.isDropboxEnabled.first()) return null
+        // Read before the token: if the login changes in between, its refresh is refused, never mixed up.
+        val link = currentLink()
         val current = usableTokens() ?: return null
-        if (current.accessToken.isNotEmpty() && transportClock() < current.expiresAtMs) return current.accessToken
-        return refreshFrom(current)
+        val token = if (current.accessToken.isNotEmpty() && transportClock() < current.expiresAtMs) current.accessToken
+        else refreshFrom(current, onRefreshFailed)
+        if (token != null) issuedFor[token] = link
+        return token
     }
 
     /**
@@ -227,9 +226,14 @@ class SyncManager(
         return getActiveAccessToken()
     }
 
-    /** DropboxService's 401 hook (Opti `syncToken(true)`); DropboxService ran `assertAllowed()` first. */
-    private suspend fun forceRefreshAccessToken(): String? {
+    /**
+     * DropboxService's 401 hook (Opti `syncToken(true)`); DropboxService ran `assertAllowed()` first.
+     * [deadToken] of another login than the current one stays dead: with a token of the new login
+     * the work begun for the old account would go to the new one.
+     */
+    private suspend fun forceRefreshAccessToken(deadToken: String): String? {
         if (!syncDataStore.isDropboxEnabled.first()) return null
+        issuedFor[deadToken]?.let { if (it != currentLink()) return null }
         return refreshFrom(usableTokens() ?: return null)
     }
 
@@ -239,11 +243,13 @@ class SyncManager(
      * - a token minted under [DropboxConfig.LEGACY_SENTINEL] (a grant from before the app key was
      *   recorded): it points at the old app's `Apps/` folder and its refresh would need the old key, so
      *   it is RECONNECT_REQUIRED at once, without a network call.
+     * While the app key is not loaded yet, nothing is known about the grant: null, no state change.
      */
     private suspend fun usableTokens(): TokenSet? {
         val current = currentTokens() ?: return null
         val linked = syncDataStore.getAccountId()
         if (!linked.isNullOrEmpty() && !current.accountId.isNullOrEmpty() && current.accountId != linked) return null
+        if (DropboxConfig.appKey().isEmpty() && current.appKey != DropboxConfig.LEGACY_SENTINEL) return null
         if (current.isLegacyAppKey) {
             syncDataStore.markReconnectRequired()
             return null
@@ -279,7 +285,7 @@ class SyncManager(
         )
     }
 
-    private suspend fun refreshFrom(current: TokenSet): String? {
+    private suspend fun refreshFrom(current: TokenSet, onRefreshFailed: (RefreshResult) -> Unit = {}): String? {
         val result = dropboxOAuth.refresh(current.refreshToken, current.appKey)
         // F51: the user may have disconnected or connected anew meanwhile. The answer belongs to the
         // old login then: writing it would bring that back, or end the new one.
@@ -294,11 +300,17 @@ class SyncManager(
                 syncDataStore.markReconnectRequired()
                 null
             }
-            else -> null
+            else -> {
+                onRefreshFailed(result)
+                null
+            }
         }
     }
 
     companion object {
+        /** Access token -> its login. For the process: the app and [SyncWorker] each have a SyncManager. */
+        private val issuedFor = java.util.concurrent.ConcurrentHashMap<String, Link>()
+
         /**
          * D7 (spec §7 D7; PWA `legacy_pwa/sync.js:22`, `SYNC_CONFLICT_RETRY_LIMIT = 3`) -- max
          * number of RETRY attempts after an initial conflicted `/state.json` upload (i.e. up to
@@ -317,6 +329,7 @@ class SyncManager(
         /** WP-8.6: the legacy [syncNow] text for [RoundResult.NeedsFirstConnectChoice]. */
         const val FIRST_CONNECT_MESSAGE = "Dropbox already has data: choose Pull or Push first"
         const val STARTUP_FAILED_MESSAGE = "Questa could not finish starting. Close the app and open it again."
+        const val LOGIN_UNREADABLE_MESSAGE = "The Dropbox login can't be read. Disconnect and connect Dropbox again."
         const val LINK_CHANGED_MESSAGE = "Dropbox was disconnected during the sync"
 
         /** sync.js:2455-2458. */
@@ -425,7 +438,26 @@ class SyncManager(
 
     private fun httpFailure(status: Int, retryAfterMs: Long?, text: String): Attempt =
         if (RetryPolicy.isTransient(status)) Attempt.Transient(status, retryAfterMs, text)
-        else Attempt.Done(RoundResult.Error(ErrorKind.HTTP, text))
+        else Attempt.Done(RoundResult.Error(ErrorKind.HTTP, text, transient = status == 0))
+
+    /** The login is fine, it only could not be renewed now. null = not that kind of failure. */
+    private fun refreshError(r: RefreshResult): RoundResult? = when (r) {
+        is RefreshResult.NetworkError ->
+            RoundResult.Error(ErrorKind.HTTP, httpErrorText("Dropbox login could not be renewed", 0, r.message), transient = true)
+        is RefreshResult.Http ->
+            RoundResult.Error(ErrorKind.HTTP, httpErrorText("Dropbox login could not be renewed", r.status, r.summary), RetryPolicy.isTransient(r.status))
+        else -> null
+    }
+
+    /**
+     * Sync is on, but there is no token. A login that can't be read must not stop sync without a
+     * word. Not RECONNECT_REQUIRED: a Keystore error can be temporary, the next round tries again.
+     */
+    private suspend fun noTokenResult(): RoundResult {
+        val on = syncDataStore.isDropboxEnabled.first() && DropboxConfig.appKey().isNotEmpty() && currentLink() == roundLink
+        return if (on && usableTokens() == null) RoundResult.Error(ErrorKind.INTERNAL, LOGIN_UNREADABLE_MESSAGE)
+        else RoundResult.Error(ErrorKind.NOT_LINKED, "Dropbox is not linked or token is invalid")
+    }
 
     private suspend fun syncNowUnchecked(): RoundResult {
         // REWORK R-3: Opti `syncNow` returns silently when `!cfg.enabled || !cfg.refreshToken`
@@ -440,8 +472,9 @@ class SyncManager(
         roundLink = currentLink()
         // D7 next: before the token read and the pre-round refresh (a refresh is a network call).
         accountInterlock.assertAllowed()
-        val accessToken = getActiveAccessToken()
-            ?: return RoundResult.Error(ErrorKind.NOT_LINKED, "Dropbox is not linked or token is invalid")
+        var refreshFailed: RefreshResult? = null
+        val accessToken = getActiveAccessToken { refreshFailed = it }
+            ?: return refreshFailed?.let { refreshError(it) } ?: noTokenResult()
         // Opti clears _conflictLogThrottle once per syncNow() (sync.js:2368): shared by the retries.
         val throttle = ConflictThrottle()
         var transientRetries = 0
@@ -451,7 +484,7 @@ class SyncManager(
                 is Attempt.Transient -> when (val d = RetryPolicy.decide(a.status, a.retryAfterMs, transientRetries)) {
                     is RetryPolicy.Decision.Retry -> { sleeper(d.waitMs); transientRetries++ }
                     is RetryPolicy.Decision.Abort -> return RoundResult.Error(ErrorKind.RATE_LIMITED, d.message)
-                    RetryPolicy.Decision.GiveUp -> return RoundResult.Error(ErrorKind.HTTP, a.text)
+                    RetryPolicy.Decision.GiveUp -> return RoundResult.Error(ErrorKind.HTTP, a.text, transient = true)
                 }
             }
         }
@@ -649,7 +682,6 @@ class SyncManager(
                     if (attempt >= SYNC_CONFLICT_RETRY_LIMIT) {
                         // sync.js:2542-2548: soft lastError and a delayed retry (the scheduler arms it).
                         syncDataStore.saveSyncStatus(CONFLICT_MESSAGE)
-                        onConflictExhausted?.invoke()
                         return Attempt.Done(RoundResult.Error(ErrorKind.CONFLICT, CONFLICT_MESSAGE))
                     }
                     val fresh: DownloadResult.Ok? = when (val dl = DropboxService.downloadState(accessToken)) {
@@ -687,6 +719,7 @@ class SyncManager(
 
     private suspend fun runSteps(slot: StepSlot, round: RoundContext) {
         for (step in steps.filter { it.slot == slot }.sortedBy { it.order }) {
+            requireSameLink()
             try {
                 step.run(round)
             } catch (e: CancellationException) {
@@ -702,6 +735,7 @@ class SyncManager(
         requireSameLink()
         runSteps(StepSlot.EVENTS, round)
         runSteps(StepSlot.BACKUPS, round)
+        requireSameLink()
         // CR-KT-015: retry the attachment blobs that were missing.
         blobSync?.let { b -> bestEffort { b.onRoundFinished(round.accessToken) } }
     }

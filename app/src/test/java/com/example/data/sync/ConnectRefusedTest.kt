@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import android.content.Context
+import com.example.data.sync.auth.resetToBuildConfig
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.sync.auth.AuthTestSupport
@@ -51,7 +52,7 @@ class ConnectRefusedTest {
         endpoint = FakeTokenEndpoint()
         InterlockPolicy.unlocked = false
         InterlockPolicy.allowlist = setOf(scratch)
-        manager = SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = endpoint.client))
+        manager = SyncManager(context, repo, ds, tokens, DropboxOAuth(http = endpoint.client))
     }
 
     @After fun tearDown() {

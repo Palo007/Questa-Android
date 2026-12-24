@@ -8,6 +8,8 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.dao.AttachmentUploadDao
 import com.example.data.local.entities.AttachmentUploadEntity
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.UploadOutcome
+import com.example.data.sync.auth.DropboxConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -51,6 +54,7 @@ class AttachmentRepositoryImpl internal constructor(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val random: Random = Random.Default,
+    private val sync: SyncDataStore? = null,
 ) : AttachmentRepository, AttachmentBlobSync {
 
     private val editLock = Mutex()
@@ -195,19 +199,64 @@ class AttachmentRepositoryImpl internal constructor(
     // ---- AttachmentBlobSync --------------------------------------------------------------------
 
     override suspend fun uploadPending(accessToken: String) = withContext(io) {
-        for (p in uploads.pending()) {
+        val link = currentLink()
+        queueForNewLink(link)
+        val pending = uploads.pending()
+        if (pending.isEmpty()) return@withContext
+        val named = namedShas()
+        for (p in pending) {
             // Only a local add queues a row (its sha is computed here), so an invalid sha is a
             // corrupt row: it can never upload and names no file -> drop it.
             if (!AttachmentJson.isValidSha(p.sha)) { uploads.done(p.sha); continue }
+            // Removed from its task before the upload: nobody needs it in Dropbox.
+            if (p.sha !in named) { uploads.done(p.sha); continue }
             val full = fullFile(p.sha)
             val thumb = thumbFile(p.sha)
             // The full file is the only copy of a not-yet-uploaded image. If it is not there (now),
             // keep the row (never drop an upload silently) and go on with the next one.
             if (!full.exists()) { Log.w(TAG, "upload waits: no local file for ${p.sha}"); continue }
-            if (!remote.upload(accessToken, Attachment.fullPath(p.sha), full.readBytes())) break
-            if (thumb.exists() && !remote.upload(accessToken, Attachment.thumbPath(p.sha), thumb.readBytes())) break
+            val bytes = full.readBytes()
+            // Mode add: a bad copy could never be replaced in Dropbox.
+            if (sha256Hex(bytes) != p.sha) { Log.w(TAG, "upload waits: damaged local file for ${p.sha}"); continue }
+            val sent = remote.upload(accessToken, Attachment.fullPath(p.sha), bytes)
+            if (stopsAll(sent)) break
+            if (sent is UploadOutcome.Http) continue // only this picture is refused
+            if (thumb.exists()) {
+                val thumbSent = remote.upload(accessToken, Attachment.thumbPath(p.sha), thumb.readBytes())
+                if (stopsAll(thumbSent)) break
+                if (thumbSent is UploadOutcome.Http) continue
+            }
+            // The account changed meanwhile: this went to the old one, the row is for the new one.
+            if (currentLink() != link) break
             uploads.done(p.sha)
         }
+    }
+
+    /** No network, no login, too many requests or a server error: the next picture fails too. */
+    private fun stopsAll(o: UploadOutcome): Boolean =
+        o is UploadOutcome.Http && (o.status !in 400..499 || o.status == 401 || o.status == 429)
+
+    private suspend fun namedShas(): Set<String> =
+        repo.getAllTasksSync().flatMapTo(HashSet<String>()) { t -> t.attachments.map { it.sha } }
+
+    /** The Dropbox folder of now: app key and account. Null while no account is linked. */
+    private suspend fun currentLink(): String? = sync?.getAccountId()?.let { DropboxConfig.appKey() + "|" + it }
+
+    /**
+     * Another account or app key is an empty folder: every local picture a task names goes up again.
+     * The first round only remembers the link: until then each picture was queued by [add].
+     */
+    private suspend fun queueForNewLink(link: String?) {
+        if (sync == null || link == null) return
+        val last = sync.picturesLink()
+        if (last == link) return
+        if (last != null) {
+            val now = repo.physicalNow()
+            for (sha in namedShas()) {
+                if (AttachmentJson.isValidSha(sha) && fullFile(sha).exists()) uploads.enqueue(AttachmentUploadEntity(sha, now))
+            }
+        }
+        sync.savePicturesLink(link)
     }
 
     override suspend fun onRoundFinished(accessToken: String) {
@@ -234,7 +283,8 @@ class AttachmentRepositoryImpl internal constructor(
         dir.mkdirs()
         val tmp = File.createTempFile(target.name + ".", ".tmp", dir)
         try {
-            tmp.writeBytes(bytes)
+            // On the disk before the rename, or a power loss leaves an empty file under this name.
+            FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
             if (!tmp.renameTo(target) && !target.exists()) throw java.io.IOException("rename failed: ${target.name}")
         } finally {
             if (tmp.exists()) tmp.delete()
@@ -268,6 +318,7 @@ class AttachmentRepositoryImpl internal constructor(
                 encoder = AndroidImageEncoder(app.contentResolver),
                 remote = DropboxBlobRemote,
                 token = { tokenProvider?.invoke() },
+                sync = SyncDataStore(app),
             )
         }
 

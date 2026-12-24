@@ -38,7 +38,7 @@ class DebugClockOffsetTest {
         assertTrue(PhysicalClock.nowMs() - real in (day - 1_000)..(day + 1_000))
         assertTrue(PhysicalClock.realNowMs() - real in -1_000L..1_000L)
         assertTrue(SyncClocks.transport() - real in -1_000L..1_000L)
-        for (c in listOf(SyncClocks.mergeNow, SyncClocks.tap, SyncClocks.tombstone, SyncClocks.wrapperSavedAt, SyncClocks.backupLocal)) {
+        for (c in listOf(SyncClocks.mergeNow, SyncClocks.tap, SyncClocks.wrapperSavedAt, SyncClocks.backupLocal)) {
             assertTrue(c() - real in (day - 1_000)..(day + 1_000))
         }
     }

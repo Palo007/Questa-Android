@@ -29,7 +29,8 @@ import kotlinx.coroutines.sync.withLock
  *   immediately, via [ConnectivityManager.NetworkCallback.onAvailable].
  * - **Conflict backoff** (PWA's `_pushWithConflictRetry` exhaustion, sync.js:1158-1163): a
  *   conflict-retry-exhausted sync attempt re-fires [SYNC_CONFLICT_BACKOFF_MS] later instead of
- *   dead-ending -- see [scheduleConflictBackoff].
+ *   dead-ending -- see [scheduleConflictBackoff]. A transient error (no network, 429, 5xx) gets
+ *   the same, but only once.
  *
  * All four (plus any other direct caller of [requestSync]) funnel through the SAME single-flight
  * gate (PWA's `_syncInFlight`/`_syncRerunQueued`, sync.js:1009-1020, 1017-1020, 1037-1040): at most
@@ -54,10 +55,6 @@ class SyncScheduler(
     // `repository.localWrites` in production; SyncSchedulerTest injects a bare
     // `MutableSharedFlow<Unit>` instead.
     private val localWrites: Flow<Unit>,
-    // WP-5.1 "Interconnections" -- WP-5.2 needs a "sync just completed" signal to decide whether
-    // to run auto-backup. Invoked after a successful [syncFn] call that went through the
-    // single-flight gate. Coordinate this signature with WP-5.2 rather than modifying this class.
-    private val onSyncSuccess: (suspend () -> Unit)? = null,
     // Test seam (deviation, documented per this WP's "Additional implementation notes" -- design
     // SyncScheduler so its syncNow dependency is injectable/fakeable): production code always uses
     // the default, which delegates to `syncManager.syncNow()`. SyncSchedulerTest injects a fake
@@ -97,7 +94,8 @@ class SyncScheduler(
     private var rerunRequested = false
     private var rerunTrigger = SyncTrigger.FOREGROUND
 
-    private var debounceJob: Job? = null
+    @Volatile private var debounceJob: Job? = null
+    private var backoffJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val lifecycleObserver = object : DefaultLifecycleObserver {
@@ -133,8 +131,14 @@ class SyncScheduler(
 
     private fun registerConnectivityTrigger() {
         val connectivityManager = context?.getSystemService(ConnectivityManager::class.java) ?: return
+        // Registering reports the network that is already there at once. That is no change, and the
+        // start has its own round.
+        var atStart = connectivityManager.activeNetwork
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val known = network == atStart
+                atStart = null
+                if (known) return
                 requestSync(SyncTrigger.NETWORK)
             }
         }
@@ -165,17 +169,18 @@ class SyncScheduler(
             context?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
         }
         debounceJob?.cancel()
+        backoffJob?.cancel()
     }
 
     /**
      * PWA's `_pushWithConflictRetry` exhaustion self-heal (`sync.js:1158-1163`,
      * `setTimeout(syncNow, SYNC_CONFLICT_BACKOFF_MS)`): schedules exactly one more sync attempt
      * [SYNC_CONFLICT_BACKOFF_MS] from now, through the same [requestSync] single-flight gate as
-     * every other trigger. Public so [SyncManager]'s `onConflictExhausted` callback (or a test) can
-     * invoke it directly, in addition to [runOnce]'s own result-based detection below.
+     * every other trigger. Public so a test can invoke it directly; [handleResult] calls it.
      */
     fun scheduleConflictBackoff() {
-        scope.launch {
+        backoffJob?.cancel()
+        backoffJob = scope.launch {
             delay(SYNC_CONFLICT_BACKOFF_MS)
             requestSync(SyncTrigger.BACKOFF)
         }
@@ -214,6 +219,8 @@ class SyncScheduler(
      * re-acquiring the gate, which would let a third concurrent caller sneak in an extra run.
      */
     private suspend fun runOnce(trigger: SyncTrigger) {
+        // This round takes every write so far with it. A later write starts a new wait.
+        debounceJob?.cancel()
         val result = try {
             syncFn(trigger)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -224,7 +231,7 @@ class SyncScheduler(
             // unrecognized SyncResult.Error would.
             null
         }
-        handleResult(result)
+        handleResult(result, trigger)
 
         var again = false
         var next = trigger
@@ -240,17 +247,16 @@ class SyncScheduler(
         if (again) runOnce(next)
     }
 
-    private suspend fun handleResult(result: SyncResult?) {
+    private fun handleResult(result: SyncResult?, trigger: SyncTrigger) {
         when {
-            result == SyncResult.Ok || result == SyncResult.NothingToPush -> onSyncSuccess?.invoke()
             result is SyncResult.Error && result.kind == ErrorKind.CONFLICT -> {
                 // Mirrors PWA: a conflict-retry-exhausted attempt is NOT a terminal failure to this
                 // scheduler -- it self-schedules a backoff retry instead (see
-                // scheduleConflictBackoff's doc). This inspects syncFn()'s own return value, so it
-                // fires regardless of whether the underlying SyncManager was additionally wired
-                // with the `onConflictExhausted` constructor callback.
+                // scheduleConflictBackoff's doc).
                 scheduleConflictBackoff()
             }
+            // Once: a retry that fails too waits for the next trigger.
+            result is SyncResult.Error && result.transient && trigger != SyncTrigger.BACKOFF -> scheduleConflictBackoff()
             else -> Unit
         }
     }

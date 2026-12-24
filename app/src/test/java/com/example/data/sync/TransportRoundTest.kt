@@ -55,7 +55,7 @@ class TransportRoundTest {
         db = d
         tokens = InMemorySecureTokenStore()
         endpoint = FakeTokenEndpoint()
-        manager = SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = endpoint.client), sleeper = {})
+        manager = SyncManager(context, repo, ds, tokens, DropboxOAuth(http = endpoint.client), sleeper = {})
         fake = FakeDropboxServer()
         originalClient = DropboxService.client
         DropboxService.client = fake.asClient()

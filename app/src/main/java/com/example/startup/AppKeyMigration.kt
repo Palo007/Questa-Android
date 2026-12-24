@@ -7,6 +7,7 @@ import com.example.data.sync.BackupExporter
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.SyncDataStore
 import com.example.data.sync.SyncKeys
+import com.example.data.sync.clearConnectionMarks
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.auth.DropboxConfig
 import com.example.data.sync.auth.SecureTokenStore
@@ -24,8 +25,7 @@ import java.io.File
  *  2. a grant minted under any key other than the current one (including the legacy sentinel) is
  *     handed to [onLegacyGrantCleared] for a best-effort revoke that never holds startup; a grant
  *     under the current key is never revoked. Then `tokens.clear()`;
- *  3. one DataStore edit: EVT_FILE_COUNTS, EVT_FILE_REVS, EVT_LAST_UPLOAD_TS, EVT_LAST_PULL_AT and
- *     EVT_BAD_REVS reset, DROPBOX_ENABLED := false, AUTH_STATE := NOT_LINKED, MONTHLY_BACKUPS := []
+ *  3. one DataStore edit: the marks of the old folder removed ([clearConnectionMarks]), DROPBOX_ENABLED := false, AUTH_STATE := NOT_LINKED, MONTHLY_BACKUPS := []
  *     (the list names months of the old folder);
  *  4. APP_KEY_OF_DATA := the current key, last, so a crash anywhere before it re-runs every step
  *     safely.
@@ -34,7 +34,7 @@ import java.io.File
  * is null and the next connect asks the user to make the first-connect choice.
  *
  * Takes the raw `DataStore<Preferences>` instead of SyncDataStore, which has no accessor for
- * APP_KEY_OF_DATA, EVT_FILE_COUNTS or EVT_BAD_REVS, and no BaseStore (it would be unused).
+ * APP_KEY_OF_DATA, and no BaseStore (it would be unused).
  */
 class AppKeyMigration(
     private val prefs: DataStore<Preferences>,
@@ -78,11 +78,7 @@ class AppKeyMigration(
         tokens.clear()
 
         prefs.edit { p ->
-            p.remove(SyncKeys.EVT_FILE_COUNTS)
-            p.remove(SyncDataStore.EVT_FILE_REVS)
-            p.remove(SyncDataStore.EVT_LAST_UPLOAD_TS)
-            p.remove(SyncDataStore.EVT_LAST_PULL_AT)
-            p.remove(SyncKeys.EVT_BAD_REVS)
+            clearConnectionMarks(p)
             p[SyncDataStore.DROPBOX_ENABLED] = false
             p[SyncKeys.AUTH_STATE] = AuthState.NOT_LINKED.name
             p[SyncDataStore.MONTHLY_BACKUPS] = "[]"

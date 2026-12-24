@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import android.content.Context
+import com.example.data.sync.auth.resetToBuildConfig
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.RpgRepository
 import com.example.data.local.AppDatabase
@@ -60,7 +61,7 @@ class ConnectFailedTest {
     }
 
     private fun manager(http: OkHttpClient, tokens: SecureTokenStore = InMemorySecureTokenStore()) =
-        SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = http))
+        SyncManager(context, repo, ds, tokens, DropboxOAuth(http = http))
 
     @Test fun networkError_setsFailureMessage() = runBlocking {
         val offline = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()

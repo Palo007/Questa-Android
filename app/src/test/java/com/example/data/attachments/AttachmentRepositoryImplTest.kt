@@ -10,6 +10,7 @@ import com.example.data.clock.DefaultHlcClock
 import com.example.data.local.AppDatabase
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.UploadOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +44,7 @@ class AttachmentRepositoryImplTest {
     private lateinit var repo: RpgRepository
     private lateinit var root: File
     private lateinit var dsFile: File
+    private lateinit var ds: SyncDataStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** A fake Dropbox: path -> bytes, plus a call log. */
@@ -50,12 +52,15 @@ class AttachmentRepositoryImplTest {
         val files = Collections.synchronizedMap(LinkedHashMap<String, ByteArray>())
         val log = Collections.synchronizedList(mutableListOf<String>())
         var failUploads = false
+        /** Paths that Dropbox refuses, with the status. */
+        val refused = mutableMapOf<String, Int>()
         var failDownloads = false
-        override suspend fun upload(accessToken: String, path: String, bytes: ByteArray): Boolean {
+        override suspend fun upload(accessToken: String, path: String, bytes: ByteArray): UploadOutcome {
             log += "up $path"
-            if (failUploads) return false
-            files.putIfAbsent(path, bytes) // mode add: an existing file is a conflict = success
-            return true
+            if (failUploads) return UploadOutcome.Http(500, null, null)
+            refused[path]?.let { return UploadOutcome.Http(it, null, null) }
+            // mode add: an existing file is a conflict = success
+            return if (files.putIfAbsent(path, bytes) == null) UploadOutcome.Ok("r") else UploadOutcome.Conflict
         }
         override suspend fun download(accessToken: String, path: String): BlobFetch {
             log += "down $path"
@@ -69,7 +74,7 @@ class AttachmentRepositoryImplTest {
     private var token: String? = "tok"
 
     private fun impl(encoder: ImageEncoder = ImageEncoder { encoded }) = AttachmentRepositoryImpl(
-        root, repo, db.attachmentUploadDao(), encoder, remote, { token }, scope, Dispatchers.IO, Random(7),
+        root, repo, db.attachmentUploadDao(), encoder, remote, { token }, scope, Dispatchers.IO, Random(7), ds,
     )
 
     /** A well-formed sha that no local add produced (thumbs are not sha-checked). */
@@ -80,7 +85,7 @@ class AttachmentRepositoryImplTest {
 
     @Before fun setUp() = runBlocking {
         dsFile = File.createTempFile("att_ds", ".preferences_pb").also { it.delete() }
-        val ds = SyncDataStore(context, PreferenceDataStoreFactory.create(produceFile = { dsFile }))
+        ds = SyncDataStore(context, PreferenceDataStoreFactory.create(produceFile = { dsFile }))
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         repo = RpgRepository(
             db.characterDao(), db.taskDao(), db.rewardDao(), db.eventLogDao(), db.tagDao(), db.deviceDao(),
@@ -281,10 +286,77 @@ class AttachmentRepositoryImplTest {
     @Test fun uploadPending_missingLocalFile_keepsTheRow_andGoesOn() = runBlocking {
         val repoImpl = impl()
         db.attachmentUploadDao().enqueue(com.example.data.local.entities.AttachmentUploadEntity(otherSha, 0))
+        nameOn("t0", otherSha)
         repoImpl.add("t1", uri)
         repoImpl.uploadPending("tok")
         assertEquals(listOf(otherSha), db.attachmentUploadDao().pending().map { it.sha })
         assertEquals(listOf("up /attachments/$fullSha.jpg", "up /attachments/${fullSha}_t.jpg"), remote.log)
+    }
+
+    /** A task that names [sha], as a merge would store it. */
+    private suspend fun nameOn(taskId: String, sha: String) {
+        val a = Attachment(id = "a-$taskId", sha = sha, w = 1, h = 1, bytes = 1, addedAt = 1)
+        repo.insertTask(TaskEntity(id = taskId, type = "todo", title = taskId, createdAt = 1, updatedAt = 1, attachments = listOf(a)))
+    }
+
+    @Test fun uploadPending_oneRefusedPicture_doesNotStopTheOthers() = runBlocking {
+        val repoImpl = impl()
+        val first = (repoImpl.add("t1", uri) as AddResult.Added).attachment.sha
+        encoded = EncodedImage(byteArrayOf(4, 5, 6), byteArrayOf(8), 10, 10)
+        val second = (repoImpl.add("t1", uri) as AddResult.Added).attachment.sha
+        // The rows go up by time, then by sha: refuse the one that is first in the queue.
+        val order = db.attachmentUploadDao().pending().map { it.sha }
+        assertEquals(setOf(first, second), order.toSet())
+        remote.refused[Attachment.fullPath(order[0])] = 400
+        repoImpl.uploadPending("tok")
+        assertEquals("the refused one waits", listOf(order[0]), db.attachmentUploadDao().pending().map { it.sha })
+        assertTrue(Attachment.fullPath(order[1]) in remote.files.keys)
+        // A refused login is no matter of one picture: stop.
+        remote.refused[Attachment.fullPath(order[0])] = 401
+        db.attachmentUploadDao().enqueue(com.example.data.local.entities.AttachmentUploadEntity(order[1], Long.MAX_VALUE))
+        remote.log.clear()
+        repoImpl.uploadPending("tok")
+        assertEquals(listOf("up " + Attachment.fullPath(order[0])), remote.log.toList())
+    }
+
+    @Test fun uploadPending_pictureNoTaskNames_isDropped() = runBlocking {
+        val repoImpl = impl()
+        val a = (repoImpl.add("t1", uri) as AddResult.Added).attachment
+        repoImpl.remove("t1", a.id)
+        repoImpl.uploadPending("tok")
+        assertTrue(remote.log.toString(), remote.log.isEmpty())
+        assertTrue(db.attachmentUploadDao().pending().isEmpty())
+    }
+
+    @Test fun uploadPending_damagedLocalFile_isNotUploaded() = runBlocking {
+        val repoImpl = impl()
+        repoImpl.add("t1", uri)
+        File(root, "$fullSha.jpg").writeBytes(ByteArray(0))
+        repoImpl.uploadPending("tok")
+        assertTrue(remote.log.toString(), remote.log.isEmpty())
+        assertEquals(listOf(fullSha), db.attachmentUploadDao().pending().map { it.sha })
+    }
+
+    @Test fun anotherAccount_getsThePicturesAgain_theSameOneDoesNot() = runBlocking {
+        val repoImpl = impl()
+        repoImpl.add("t1", uri)
+        ds.markLinked("dbid:a")
+        repoImpl.uploadPending("tok-a")
+        val both = listOf("up /attachments/$fullSha.jpg", "up /attachments/${fullSha}_t.jpg")
+        assertEquals(both, remote.log.toList())
+
+        remote.log.clear()
+        ds.clearForDisconnect()
+        ds.markLinked("dbid:a")
+        repoImpl.uploadPending("tok-a")
+        assertTrue(remote.log.toString(), remote.log.isEmpty())
+
+        remote.files.clear() // the folder of the other account
+        ds.markLinked("dbid:b")
+        repoImpl.uploadPending("tok-b")
+        assertEquals(both, remote.log.toList())
+        repoImpl.uploadPending("tok-b")
+        assertEquals("only once", both, remote.log.toList())
     }
 
     @Test fun roundThatSeesMissingBeforeInFlightIsCleared_stillDownloads() = runBlocking {
