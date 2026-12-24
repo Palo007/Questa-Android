@@ -9,6 +9,7 @@ import com.example.data.boot.BootGate
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.RoundDevice
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.SyncKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -198,11 +199,35 @@ class LocalTapQueueTest : TapTestBase() {
         val bad = rec("x")
         assertEquals(TapResult.ERROR, q.enqueue(bad))
         assertEquals(1, q.pending().size)
-        assertEquals(TapResult.ERROR, q.drain(at(25, 12)).single().second)
+        assertEquals(TapResult.ERROR, q.drain(at(25, 12, 10)).single().second)
         assertEquals(1, q.pending().size)
-        assertEquals(TapResult.ERROR, q.drain(at(25, 12)).single().second)
+        assertEquals(TapResult.ERROR, q.drain(at(25, 12, 20)).single().second)
         assertTrue("dropped after 3 attempts", q.pending().isEmpty())
         assertEquals(1, repo.allLogs.first().count { it.kind == "tapError" && it.synthetic })
+    }
+
+    /** Every tap and every round drains: with a full storage three tries passed in a second. */
+    @Test fun triesInQuickSuccession_countAsOne() = runBlocking {
+        var storageFull = true
+        val q = LocalTapQueue(dev.syncDataStore, repo, { ZONE }, { at(25, 12) },
+            apply = { r, n -> if (storageFull) TapResult.ERROR else repo.applyHabitTap(r, n, ZONE) { false } })
+        q.enqueue(rec("x"), at(25, 12))
+        for (s in 1..4) q.drain(at(25, 12, 0, s))
+        assertEquals("still waiting", 1, q.pending().size)
+        storageFull = false
+        assertEquals(TapResult.APPLIED, q.drain(at(25, 12, 1)).single().second)
+        assertEquals(1, h1().cUp)
+    }
+
+    @Test fun anUnreadableList_isKeptAside_andTheNextTapCounts() = runBlocking {
+        val broken = "[{\"rec\":{\"id\":\"old\""
+        dev.syncDataStore.updatePendingTaps { broken }
+        val q = LocalTapQueue(dev.syncDataStore, repo, { ZONE }, { at(25, 12) }, apply = { r, n -> repo.applyHabitTap(r, n, ZONE) { false } })
+        assertEquals(TapResult.APPLIED, q.enqueue(rec("new")))
+        assertEquals(1, h1().cUp)
+        assertEquals(broken, dev.syncDataStore.dataStore.data.first()[SyncKeys.PENDING_TAPS_UNREADABLE])
+        q.drain(at(25, 12))
+        assertEquals("told once", 1, repo.allLogs.first().count { it.kind == "tapError" && it.synthetic })
     }
 
     @Test fun appliedEventOnlyUnknownAlreadyApplied_areDropped() = runBlocking {

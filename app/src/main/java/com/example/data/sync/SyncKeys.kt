@@ -50,6 +50,9 @@ object SyncKeys {
     // WP-8.6: LocalTapQueue (JSON list of TapRecord).
     val PENDING_TAPS = stringPreferencesKey("pending_taps")
 
+    /** A PENDING_TAPS text that could not be read, kept as it was (the last one). */
+    val PENDING_TAPS_UNREADABLE = stringPreferencesKey("pending_taps_unreadable")
+
     // WP-8.7 (8.9 sets purge): Opti syncCfg equivalents.
     val EVT_FILE_COUNTS = stringPreferencesKey("evt_file_counts")
     val EVT_BAD_REVS = stringPreferencesKey("evt_bad_revs")
