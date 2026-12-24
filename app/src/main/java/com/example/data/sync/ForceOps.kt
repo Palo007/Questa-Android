@@ -89,13 +89,19 @@ class ForceOpsEngine(
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         var attempt = 0
         while (true) {
-            // Only the current rev: the content is overwritten unconditionally, also a damaged one (F6:
-            // this is the way out of it). Without the rev every upload was refused, the file exists.
-            val rev: String? = try {
+            // The content is overwritten unconditionally, also a damaged one (F6: this is the way out
+            // of it). Without the rev every upload was refused, the file exists.
+            val (rev: String?, was: JsonObject?) = try {
                 when (val dl = internals.download()) {
-                    is DownloadResult.Ok -> dl.rev
-                    is DownloadResult.Corrupt -> dl.rev
-                    DownloadResult.NotFound -> null
+                    is DownloadResult.Ok -> dl.rev to dl.json["state"] as? JsonObject
+                    is DownloadResult.Corrupt -> {
+                        if (dl.newer) {
+                            syncDataStore.saveSyncStatus(dl.reason)
+                            return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, dl.reason)
+                        }
+                        dl.rev to null
+                    }
+                    DownloadResult.NotFound -> null to null
                     is DownloadResult.Http -> {
                         val msg = "force push failed: " + SyncManager.httpErrorText("download failed", dl.status, dl.summary)
                         syncDataStore.saveSyncStatus(msg)
@@ -103,7 +109,7 @@ class ForceOpsEngine(
                     }
                 }
             } catch (e: CancellationException) { throw e } catch (e: InterlockRefused) { throw e } catch (e: Exception) { return fail("force push failed: ", e) }
-            val r = pushOnceAgainst(rev)
+            val r = pushOnceAgainst(rev, was)
             if (r != null) return r
             if (attempt < CONFLICT_RETRY_LIMIT) { attempt++; continue }
             return conflictExhausted()
@@ -118,12 +124,15 @@ class ForceOpsEngine(
     }
 
     /**
-     * One upload of the local subset against exactly [rev] (null = add mode), then the base.
+     * One upload of the local subset against exactly [rev] (null = add mode), then the base. It is
+     * stamped first to hold against [was], the state in Dropbox (F73).
      * Returns null on a rev conflict (the caller decides whether to retry). Caller holds the lock.
      */
-    internal suspend fun pushOnceAgainst(rev: String?): SyncResult? {
+    internal suspend fun pushOnceAgainst(rev: String?, was: JsonObject?): SyncResult? {
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         try {
+            if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            internals.holdForced(was)
             val body = CanonicalJson.canonicalJsonString(localSubset())
             return when (val up = internals.uploadFrozen(body, rev)) {
                 is UploadOutcome.Ok -> {
@@ -158,8 +167,9 @@ class ForceOpsEngine(
                     return SyncResult.Error(ErrorKind.INTERNAL, NOTHING_TO_PULL)
                 }
                 is DownloadResult.Corrupt -> {
-                    syncDataStore.saveSyncStatus(PULL_CORRUPT)
-                    return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
+                    val msg = if (dl.newer) dl.reason else PULL_CORRUPT
+                    syncDataStore.saveSyncStatus(msg)
+                    return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, msg)
                 }
                 is DownloadResult.Http -> {
                     val msg = "force pull failed: " + SyncManager.httpErrorText("download failed", dl.status, dl.summary)

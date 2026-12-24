@@ -795,6 +795,13 @@ class SyncManager(
         }
     }
 
+    override suspend fun holdForced(was: JsonObject?) {
+        repository.inTransaction {
+            val local = localState.subset(readBase()?.second)
+            if (localState.applyDiff(local, ForcedStamper.stamp(local, was) { repository.hlcClock.now() })) repository.stampLocalSaved()
+        }
+    }
+
     override suspend fun writeBase(rev: String, body: String) = writeBase(rev, body, null)
 
     private suspend fun writeBase(rev: String, body: String, link: Link?) {

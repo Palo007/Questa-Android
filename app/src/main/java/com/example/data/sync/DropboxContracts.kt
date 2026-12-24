@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.data.sync.merge.Js
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,8 +26,11 @@ sealed interface DownloadResult {
     object NotFound : DownloadResult
     /** Any other HTTP failure. status 0 = network/IO failure (no HTTP status at all). */
     data class Http(val status: Int, val summary: String?, val retryAfterMs: Long?) : DownloadResult
-    /** A 2xx whose body is not a JSON object, or whose `state` is missing, null or not an object. */
-    data class Corrupt(val reason: String, val rev: String? = null) : DownloadResult
+    /**
+     * A 2xx whose body is not a JSON object, or whose `state` is missing, null or not an object.
+     * [newer]: a newer app wrote it. Nothing may replace it, a force push neither (F96).
+     */
+    data class Corrupt(val reason: String, val rev: String? = null, val newer: Boolean = false) : DownloadResult
 }
 
 /** Result of a raw file download (event month files). No wrapper validation (Opti `dbxDownloadRaw`). */
@@ -111,6 +115,8 @@ fun revFromApiResult(header: String?): String {
 /** Opti's error detail: the first 200 characters of the body text. */
 private fun detailOf(body: String?): String? = body?.take(200)?.takeIf { it.isNotEmpty() }
 
+const val NEWER_DATA_MESSAGE = "Dropbox data was written by a newer Questa. Update this device."
+
 /**
  * `/state.json` download classification (Opti `dbxDownload`, after the 401 retry):
  * - 409 with an empty summary or one containing `not_found` -> [DownloadResult.NotFound];
@@ -136,6 +142,8 @@ fun classifyDownload(status: Int, body: String?, apiResultHeader: String?, retry
         null
     } ?: return DownloadResult.Corrupt("remote corrupt: not a JSON object", rev)
     if (json["state"] !is JsonObject) return DownloadResult.Corrupt("remote corrupt: state is not an object", rev)
+    // F96: this version would delete everything it does not know.
+    if (Js.num(json["schema"]) > 1) return DownloadResult.Corrupt(NEWER_DATA_MESSAGE, rev, newer = true)
     return DownloadResult.Ok(rev = rev, body = text, json = json)
 }
 

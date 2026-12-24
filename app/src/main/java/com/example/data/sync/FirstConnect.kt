@@ -105,20 +105,18 @@ class FirstConnect(
         }
     }
 
-    /** The preview and the rev it was read at (null = no remote file). */
-    private suspend fun readPreviewAt(): Pair<FirstConnectPreview, String?> {
+    /** The preview with the rev and the state it was read at (null = no remote file). */
+    private suspend fun readPreviewAt(): Triple<FirstConnectPreview, String?, JsonObject?> {
         val local = localSubset()
-        val (p, rev) = when (val dl = internals.download()) {
-            is DownloadResult.Ok -> previewOf(
-                local, dl.json["state"] as? JsonObject,
-                ((dl.json["savedAt"] as? JsonPrimitive)?.doubleOrNull ?: 0.0).toLong(),
-            ) to dl.rev
-            DownloadResult.NotFound -> previewOf(local, null, 0L) to null
+        val remote = when (val dl = internals.download()) {
+            is DownloadResult.Ok -> dl
+            DownloadResult.NotFound -> null
             is DownloadResult.Http -> throw IllegalStateException(SyncManager.httpErrorText("download failed", dl.status, dl.summary))
             is DownloadResult.Corrupt -> throw IllegalStateException(dl.reason)
         }
-        val empty = isLocalEmpty()
-        return p.copy(localEmpty = empty) to rev
+        val was = remote?.json?.get("state") as? JsonObject
+        val savedAt = ((remote?.json?.get("savedAt") as? JsonPrimitive)?.doubleOrNull ?: 0.0).toLong()
+        return Triple(previewOf(local, was, savedAt).copy(localEmpty = isLocalEmpty()), remote?.rev, was)
     }
 
     private suspend fun readPreview(): FirstConnectPreview = readPreviewAt().first
@@ -131,11 +129,11 @@ class FirstConnect(
     private suspend fun pushGuarded(): SyncResult {
         var attempt = 0
         while (true) {
-            val (p, rev) = try { readPreviewAt() } catch (e: InterlockRefused) { throw e } catch (e: Exception) {
+            val (p, rev, was) = try { readPreviewAt() } catch (e: InterlockRefused) { throw e } catch (e: Exception) {
                 return SyncResult.Error(ErrorKind.HTTP, "first connect failed: could not read Dropbox")
             }
             if (!p.pushAllowed) return SyncResult.Error(ErrorKind.INTERNAL, EMPTY_LOCAL)
-            val r = forceOps.pushOnceAgainst(rev)
+            val r = forceOps.pushOnceAgainst(rev, was)
             if (r != null) return r
             if (attempt < ForceOpsEngine.CONFLICT_RETRY_LIMIT) { attempt++; continue }
             return forceOps.conflictExhausted()

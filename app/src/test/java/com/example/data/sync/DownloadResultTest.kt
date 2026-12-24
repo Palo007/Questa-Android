@@ -64,6 +64,13 @@ class DownloadResultTest {
         assertTrue(classifyDownload(200, """{"schema":1,"state":"x"}""", null, null) is DownloadResult.Corrupt)
     }
 
+    @Test fun ok_aNewerSchema_isNeverReplaced() {
+        val r = classifyDownload(200, wrapper.replace("\"schema\":1", "\"schema\":2"), null, null) as DownloadResult.Corrupt
+        assertTrue(r.newer)
+        assertEquals(NEWER_DATA_MESSAGE, r.reason)
+        assertTrue(classifyDownload(200, """{"state":{"tasks":[]}}""", null, null) is DownloadResult.Ok)
+    }
+
     @Test fun ok_validWrapper_carriesRevBodyJson() {
         val r = classifyDownload(200, wrapper, """{"rev":"015f","name":"state.json"}""", null) as DownloadResult.Ok
         assertEquals("015f", r.rev)
