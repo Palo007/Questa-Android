@@ -1,6 +1,5 @@
 package com.example.launcher
 
-import com.example.data.inbox.QuickLogHabit
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

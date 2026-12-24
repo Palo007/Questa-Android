@@ -49,9 +49,6 @@ data class DiagnosticsSnapshot(
     val evtLastPullAt: Long = 0L,
     val evtFullScanAt: Long = 0L,
     val evtFullPushAt: Long = 0L,
-    val inboxLastRunAt: Long = 0L,
-    val inboxHabitsHash: String? = null,
-    val inboxRemindersHash: String? = null,
     val pendingTaps: Int = 0,
     val armedReminders: List<String> = emptyList(),
     val autoBackupTiers: String = "Off",
@@ -146,11 +143,6 @@ object Diagnostics {
             put("evtLastPullAt", iso(s.evtLastPullAt))
             put("evtFullScanAt", iso(s.evtFullScanAt))
             put("evtFullPushAt", iso(s.evtFullPushAt))
-        }
-        putJsonObject("inbox") {
-            put("lastRunAt", iso(s.inboxLastRunAt))
-            put("habitsHash", s.inboxHabitsHash?.let(::JsonPrimitive) ?: JsonNull)
-            put("remindersHash", s.inboxRemindersHash?.let(::JsonPrimitive) ?: JsonNull)
         }
         put("pendingTaps", s.pendingTaps)
         putJsonObject("reminders") {

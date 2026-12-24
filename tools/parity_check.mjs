@@ -56,7 +56,7 @@ const DEFAULT_BASELINE = join(os.tmpdir(), 'questa-parity-baseline.md');
 const ALLOW_PATH = join(__dirname, 'parity_allow.json');
 const EXIT_OK = 0, EXIT_FAIL = 1, EXIT_NEED_SUITE = 2, EXIT_TOOL = 3;
 
-const GENERATORS = ['gen_opti_fixtures.mjs', 'gen_golden_fixtures.mjs', 'gen_evt_vectors.mjs', 'gen_wp88_inbox_golden.mjs'];
+const GENERATORS = ['gen_opti_fixtures.mjs', 'gen_golden_fixtures.mjs', 'gen_evt_vectors.mjs'];
 const OPTIONAL_GENERATORS = ['gen_kt51_fixture.mjs', 'gen_kt38_fixture.mjs'];
 
 function parseArgs(argv) {
@@ -121,7 +121,7 @@ function runGenerators(tmp, optiRoot) {
       throw new Error('generator missing: tools/' + g);
     }
     const args = g === 'gen_opti_fixtures.mjs' ? ['--opti-root', optiRoot]
-      : (g === 'gen_evt_vectors.mjs' || g === 'gen_wp88_inbox_golden.mjs') ? [optiRoot] : [];
+      : g === 'gen_evt_vectors.mjs' ? [optiRoot] : [];
     const r = spawnSync(process.execPath, [p, ...args], {
       cwd: tmp, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, OPTI_ROOT: optiRoot },

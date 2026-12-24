@@ -7,7 +7,6 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.test.core.app.ApplicationProvider
 import com.example.MainActivity
-import com.example.data.inbox.QuickLogHabit
 import com.example.data.sync.auth.AuthState
 import com.example.ui.settings.EXTRA_OPEN_SETTINGS
 import com.example.ui.settings.SettingsRoute

@@ -2,8 +2,6 @@ package com.example.data.sync
 
 import android.content.Context
 import com.example.data.RpgRepository
-import com.example.data.inbox.DataStoreInboxPrefs
-import com.example.data.inbox.InboxSteps
 import com.example.data.local.AppDatabase
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.sync.backup.AutoBackupStep
@@ -28,7 +26,6 @@ import kotlinx.serialization.json.buildJsonObject
  *  - 8.9 [AutoBackupStep] replaces the private BackupsStep / legacy `maybeAutoExport`. Both must
  *    never run together: every due backup would upload twice, and the lazy EXPORT_INTERVAL_DAYS
  *    migration in [BackupPrefs] deletes the key the legacy step reads;
- *  - 8.8 [InboxSteps.of] (AFTER_RATCHET, POST_UPLOAD, BACKUPS order 100).
  */
 class AppSyncWiring(
     context: Context,
@@ -69,8 +66,7 @@ class AppSyncWiring(
         pause = BACKUP_PAUSE,
     )
 
-    val steps: List<SyncRoundStep> = listOf(eventsStep, AutoBackupStep(tieredBackup)) +
-        InboxSteps.of(repository, DataStoreEventWatermark(syncDataStore), DataStoreInboxPrefs(prefs))
+    val steps: List<SyncRoundStep> = listOf(eventsStep, AutoBackupStep(tieredBackup))
 
     // ---- Token-bound event ops (8.9 ForceOps / ResetEngine bindings, 8.7 hand-off) ----
     // [token] is `SyncManager.activeAccessTokenChecked` (D7 first). No token = "not linked", thrown

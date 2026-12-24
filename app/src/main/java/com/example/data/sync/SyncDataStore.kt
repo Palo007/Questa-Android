@@ -24,8 +24,6 @@ internal fun clearConnectionMarks(prefs: MutablePreferences, keepFileCounts: Boo
     prefs.remove(SyncKeys.EVT_FULL_SCAN_AT)
     prefs.remove(SyncKeys.EVT_BAD_REVS)
     prefs.remove(SyncKeys.EVT_FULL_PUSH_AT)
-    prefs.remove(SyncKeys.INBOX_HABITS_HASH)
-    prefs.remove(SyncKeys.INBOX_REMINDERS_HASH)
     if (!keepFileCounts) {
         prefs.remove(SyncKeys.EVT_FILE_COUNTS)
         prefs.remove(SyncKeys.EVT_PUSH_BLOCKED)

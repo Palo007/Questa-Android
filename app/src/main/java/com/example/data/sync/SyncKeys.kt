@@ -61,11 +61,6 @@ object SyncKeys {
     val EVT_PUSH_BLOCKED = booleanPreferencesKey("evt_push_blocked")
     val PENDING_PURGE_DEV = stringPreferencesKey("pending_purge_dev")
 
-    // WP-8.8: sync.js:711-714.
-    val INBOX_HABITS_HASH = stringPreferencesKey("inbox_habits_hash")
-    val INBOX_REMINDERS_HASH = stringPreferencesKey("inbox_reminders_hash")
-    val INBOX_LAST_RUN_AT = longPreferencesKey("inbox_last_run_at")
-
     // WP-8.6: round status.
     val SYNC_LAST_AT = longPreferencesKey("sync_last_at")
     val SYNC_LAST_ERROR = stringPreferencesKey("sync_last_error")

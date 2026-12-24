@@ -156,16 +156,7 @@ class G10CaptureTest {
             DropboxService.listFolder(at, PROBE)
             save(dir, "list_present", "list", "Ok", req("endpoint" to "list_folder", "path" to PROBE))
 
-            DropboxService.move(at, "$PROBE/missing.json", "$PROBE/x.json")
-            save(dir, "move_from_missing", "move", "NotFound", req("endpoint" to "move_v2", "from" to "$PROBE/missing.json"))
-
-            DropboxService.uploadChecked(at, "$PROBE/b.json", "{\"g10\":5}", null)
-            last = null
-            DropboxService.move(at, "$PROBE/b.json", "$PROBE/a.json")
-            save(dir, "move_onto_existing", "move", "Conflict", req("endpoint" to "move_v2", "from" to "$PROBE/b.json", "to" to "$PROBE/a.json"))
-
-            DropboxService.move(at, "$PROBE/b.json", "$PROBE/c.json")
-            save(dir, "move_ok", "move", "Ok", req("endpoint" to "move_v2", "from" to "$PROBE/b.json", "to" to "$PROBE/c.json"))
+            DropboxService.uploadChecked(at, "$PROBE/c.json", "{\"g10\":5}", null)
 
             DropboxService.delete(at, "$PROBE/missing.json")
             save(dir, "delete_missing", "delete", "Ok", req("endpoint" to "delete_v2", "path" to "$PROBE/missing.json"))

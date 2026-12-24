@@ -8,7 +8,6 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.datastore.preferences.core.edit
 import com.example.MainActivity
 import com.example.R
-import com.example.data.inbox.QuickLogHabit
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.syncDataStore
