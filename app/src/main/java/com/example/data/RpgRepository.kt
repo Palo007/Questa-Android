@@ -29,6 +29,7 @@ import com.example.data.local.entities.SyncPrefsEntity
 import com.example.data.sync.BaseStore
 import com.example.data.sync.RoomBaseStore
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.merge.CharTiebreak
 import androidx.room.withTransaction
 import com.example.data.clock.DayStamp
 import com.example.data.local.dao.CronInputs
@@ -199,9 +200,19 @@ class RpgRepository(
         markLocalSaved()
     }
 
+    /**
+     * [c] after a change of the user. A forced fresh start on a device whose clock is ahead leaves a deletion
+     * mark in the future, and the merge deletes a character that is not newer than it: all play until then
+     * would be lost. What a sync writes goes through [insertCharacter] as it is.
+     */
+    private suspend fun newerThanMark(c: CharacterEntity): CharacterEntity {
+        val goneAt = tombstoneDao.getTombstoneById(CharTiebreak.CHAR_MARK)?.at ?: return c
+        return if (goneAt >= c.updatedAt) c.copy(updatedAt = goneAt + 1) else c
+    }
+
     /** Name or face: only these change, and the change is stamped, else the next sync takes it back. */
     suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) {
-        userEdit { characterDao.insertCharacter(change(getCharacterSync()).copy(updatedAt = hlcClock.now())); true }
+        userEdit { characterDao.insertCharacter(newerThanMark(change(getCharacterSync()).copy(updatedAt = hlcClock.now()))); true }
     }
 
     // Stage 3 / T3.5 (D12, opus-review finding #3): the ordinal a genuinely NEW, locally-created
@@ -461,7 +472,7 @@ class RpgRepository(
         )
         
         if (updatedTask.done && !task.done) {
-            insertCharacter(updatedChar)
+            insertCharacter(newerThanMark(updatedChar))
             insertTask(updatedTask)
             
             insertLog(EventLogEntity(
@@ -488,7 +499,7 @@ class RpgRepository(
         val char = getCharacterSync()
 
         val (updatedChar, updatedTask) = RpgEngine.uncompleteTask(char, task, pauseState().paused, hlcClock.now())
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         insertTask(updatedTask)
         
         insertLog(EventLogEntity(
@@ -638,7 +649,7 @@ class RpgRepository(
         
         val atMs = physicalNow()
         val (updatedChar, updatedTask) = RpgEngine.scoreHabitUp(char, task, hlcClock.now(), atMs, zone())
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         insertTask(updatedTask)
 
         insertLog(EventLogEntity(
@@ -661,7 +672,7 @@ class RpgRepository(
         
         val atMs = physicalNow()
         val (updatedChar, updatedTask) = RpgEngine.scoreHabitDown(char, task, hlcClock.now(), atMs, zone())
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         insertTask(updatedTask)
 
         val isLog = task.difficulty.lowercase() == "log"
@@ -685,7 +696,7 @@ class RpgRepository(
         val char = getCharacterSync()
 
         val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: return@userEdit false
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
@@ -701,7 +712,7 @@ class RpgRepository(
         val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return@userEdit false
         val char = getCharacterSync()
         val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: return@userEdit false
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
             kind = "purchase",
@@ -873,7 +884,7 @@ class RpgRepository(
         // Opti meta.atMs = the real tap ts (app.js:2468): the history point is dated [ts].
         val hlcNow = hlcClock.now()
         val (updatedChar, updatedTask) = if (dir > 0) RpgEngine.scoreHabitUp(char, task, hlcNow, ts, zone()) else RpgEngine.scoreHabitDown(char, task, hlcNow, ts, zone())
-        insertCharacter(updatedChar)
+        insertCharacter(newerThanMark(updatedChar))
         insertTask(updatedTask)
         val isLog = task.difficulty.lowercase() == "log"
         val dmg = if (dir < 0 && !isLog) RpgEngine.missDamage(task.difficulty, task.value) else null
@@ -935,7 +946,7 @@ class RpgRepository(
             val char = characterDao.getCharacterSync() ?: CharacterEntity(updatedAt = hlcClock.now())
             val out = RpgEngine.creditYesterday(char, live, pauseState().paused, nowMs, hlcClock.now(), zone(), lastCronOf(char))
                 ?: return@inTransaction false
-            characterDao.insertCharacter(out.character)
+            characterDao.insertCharacter(newerThanMark(out.character))
             taskDao.insertTask(out.task)
             insertLog(out.log)
             true
@@ -962,7 +973,7 @@ class RpgRepository(
             val out = RpgEngine.runCron(RpgEngine.CronInput(char, inputs.tasks, lastCron, nowMs, z, hlcClock.now()), today, pause)
             if (!out.ran) return@inTransaction false
             testHookInCron?.invoke()
-            characterDao.insertCharacter(out.character)
+            characterDao.insertCharacter(if (out.character.updatedAt != char.updatedAt) newerThanMark(out.character) else out.character)
             val before = inputs.tasks.associateBy { it.id }
             out.tasks.forEach { if (before[it.id] != it) taskDao.insertTask(it) }
             if (pause.paused && inputs.prefs != null && out.pause.pausedDays != inputs.prefs.pausedDays) {

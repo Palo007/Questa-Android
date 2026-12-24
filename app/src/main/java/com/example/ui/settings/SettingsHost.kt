@@ -109,9 +109,8 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         }
     }
 
-    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+    val writeSafetyCopy: (Uri?) -> Unit = { uri ->
+        if (uri != null) scope.launch {
             try {
                 writeFile(context, uri, vm.safetyCopyText())
                 Toast.makeText(context, "Safety copy saved", Toast.LENGTH_SHORT).show()
@@ -120,6 +119,10 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             }
         }
     }
+
+    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), writeSafetyCopy)
+    // The damaged file is plain text; as JSON the system could add .json to its name.
+    val damagedSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain"), writeSafetyCopy)
 
     // WP-8.14-R1: "Export diagnostics" goes through the same Save dialog as Export.
     val diagSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -137,7 +140,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
 
     LaunchedEffect(vm) {
         launch { vm.diagExportRequests.collect { diagSaveLauncher.launch(it) } }
-        launch { vm.safetyRequests.collect { safetySaveLauncher.launch(it) } }
+        launch { vm.safetyRequests.collect { (if (it.endsWith(".txt")) damagedSaveLauncher else safetySaveLauncher).launch(it) } }
         launch { vm.toasts.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
         launch { vm.closeRequests.collect { onClose() } }
         launch {

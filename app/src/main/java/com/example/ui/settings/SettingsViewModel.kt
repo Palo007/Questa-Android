@@ -72,6 +72,8 @@ interface SettingsBackend {
     /** The safety copies ([com.example.data.sync.SafetyCopies]), newest first, and the text of one. */
     val safetyCopies: Flow<List<SafetyCopies.Copy>> get() = flowOf(emptyList())
     suspend fun safetyCopyText(copy: SafetyCopies.Copy): String = ""
+    /** [SafetyCopies.damaged]. */
+    val damagedCopy: Flow<SafetyCopies.Copy?> get() = flowOf(null)
     /** [com.example.startup.StartupMigrations.status]. */
     val startupStatus: Flow<String?>
     /** CR-KT-018: [com.example.data.sync.SyncDataStore.localEditAt]. */
@@ -250,6 +252,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             backend.safetyCopies
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { c -> _state.update { it.copy(safetyCopies = c) } }
+        }
+        viewModelScope.launch {
+            backend.damagedCopy
+                .catch { e -> if (e is CancellationException) throw e }
+                .collect { c -> _state.update { it.copy(damagedCopy = c) } }
         }
         viewModelScope.launch {
             combine(backend.cardPrefs, backend.feedFilters, backend.hasAvatarImage) { c, f, a -> Triple(c, f, a) }
@@ -604,7 +611,9 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     private var chosenCopy: SafetyCopies.Copy? = null
     override fun saveSafetyCopy(copy: SafetyCopies.Copy) {
         chosenCopy = copy
-        _safetyRequests.tryEmit("questa-safety-" + copy.savedAt + ".json")
+        // The damaged file is a .txt: nobody should take it for a backup.
+        val kind = if (copy.file.extension == "txt") "damaged" else "safety"
+        _safetyRequests.tryEmit("questa-" + kind + "-" + copy.savedAt + "." + copy.file.extension)
     }
     suspend fun safetyCopyText(): String =
         backend.safetyCopyText(chosenCopy ?: throw java.io.IOException("Choose the safety copy again"))

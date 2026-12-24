@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** WP-8.14: a recording [SettingsBackend] for the ViewModel and screen tests. */
 class FakeSettingsBackend : SettingsBackend {
     val calls = mutableListOf<String>()
+    override val damagedCopy = MutableStateFlow<com.example.data.sync.SafetyCopies.Copy?>(null)
+    override suspend fun safetyCopyText(copy: com.example.data.sync.SafetyCopies.Copy): String = "text of " + copy.file.name
 
     override val character = MutableStateFlow<CharacterEntity?>(CharacterEntity(name = "Hero", face = "🐉", updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
     override val connected = MutableStateFlow(false)

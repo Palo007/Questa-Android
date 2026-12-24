@@ -246,6 +246,10 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
                 OptiButton(SettingsTexts.olderSafetyCopy(localDateTime(c.savedAt), c.ofDropbox), Kind.GHOST, Modifier.testTag("older_safety_copy"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
             }
         }
+        state.damagedCopy?.let { c ->
+            Text(SettingsTexts.damagedLine(localDateTime(c.savedAt)), fontSize = 11.sp, color = OptiRootTokens.Muted)
+            OptiButton(SettingsTexts.SAVE_DAMAGED, Kind.GHOST, Modifier.testTag("damaged_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+        }
         if (state.clockAhead) {
             Text(SettingsTexts.CLOCK_AHEAD, fontSize = 12.sp, color = Red, modifier = Modifier.testTag("clock_ahead_row"))
         }

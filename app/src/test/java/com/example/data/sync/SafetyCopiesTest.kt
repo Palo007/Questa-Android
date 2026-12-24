@@ -98,4 +98,40 @@ class SafetyCopiesTest : Wp89TestBase() {
         assertEquals(listOf("mine"), d.repository.getAllTasksSync().map { it.id })
         assertEquals(before, fake.stateFile!!.content)
     }
+
+    @Test fun theSameTextAgainDoesNotPushOutOlderCopies() {
+        val c = copies()
+        c.save(ofDropbox = true, "old")
+        repeat(SafetyCopies.KEEP + 1) { c.save(ofDropbox = true, "now"); c.saveDamaged("bad") }
+        assertEquals(listOf("now", "old"), c.all().map { it.file.readText() })
+        assertEquals("one damaged file", 1, c.damaged.value!!.file.parentFile!!.listFiles()!!.count { it.name.endsWith(".txt") })
+        c.save(ofDropbox = false, "now")
+        assertEquals("the other kind has its own copy", 3, c.all().size)
+        c.save(ofDropbox = true, "old")
+        assertEquals("an older text is saved again", 4, c.all().size)
+    }
+
+    @Test fun noPartsOfFilesStay() {
+        val dir = createTempDirectory("safety").toFile()
+        java.io.File(dir, "5-device.json.tmp").writeText("half")
+        var t = 10L
+        val c = SafetyCopies(dir) { t }
+        c.save(ofDropbox = false, "a")
+        assertEquals(listOf("10-device.json"), dir.list()!!.toList())
+        t = 11L
+        // A folder with something in it stands in the way, so the rename fails.
+        java.io.File(dir, "11-damaged.txt/x").mkdirs()
+        assertTrue(runCatching { c.saveDamaged("b") }.exceptionOrNull() is java.io.IOException)
+        assertEquals(listOf("10-device.json", "11-damaged.txt"), dir.list()!!.sorted())
+    }
+
+    @Test fun theDamagedFileIsOfferedOnItsOwn_alsoAfterARestart() {
+        val dir = createTempDirectory("safety").toFile()
+        val c = SafetyCopies(dir) { ++at }
+        c.saveDamaged("first"); c.saveDamaged("second")
+        for (x in listOf(c, SafetyCopies(dir) { ++at })) {
+            assertEquals("second", x.damaged.value!!.file.readText())
+            assertTrue(x.kept.value.isEmpty() && x.latest.value == null)
+        }
+    }
 }

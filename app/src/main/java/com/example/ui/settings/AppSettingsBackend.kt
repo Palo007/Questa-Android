@@ -73,6 +73,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override val notificationsEnabled: Flow<Boolean> = prefs.data.map { it[SyncKeys.NOTIFICATIONS_ENABLED] ?: false }
     override val lastExportTs: Flow<Long> = store.lastExportTs
     override val safetyCopies: Flow<List<SafetyCopies.Copy>> get() = app.safetyCopies.kept
+    override val damagedCopy: Flow<SafetyCopies.Copy?> get() = app.safetyCopies.damaged
     override suspend fun safetyCopyText(copy: SafetyCopies.Copy): String = withContext(Dispatchers.IO) { copy.file.readText() }
     override val startupStatus: Flow<String?> = StartupMigrations.status
     override val localEditAt: Flow<Long?> = store.localEditAt

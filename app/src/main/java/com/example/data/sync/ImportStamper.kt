@@ -80,7 +80,9 @@ internal object ImportStamper {
             }
         }
         if (Section.CHAR in keys) (next["char"] as? JsonObject)?.let {
-            if (wins || gone[CharTiebreak.CHAR_MARK].let { at -> at != null && at >= Js.num(it["updatedAt"]) }) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now())))
+            val goneAt = gone[CharTiebreak.CHAR_MARK]
+            // Newer than the mark: that can be ahead of this clock.
+            if (wins || (goneAt != null && goneAt >= Js.num(it["updatedAt"]))) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), (goneAt ?: 0.0).toLong() + 1))))
         }
         return JsonObject(out)
     }
@@ -106,8 +108,8 @@ internal object ForcedStamper {
         val out = LinkedHashMap<String, JsonElement>(mine)
         val gone = LinkedHashMap<String, JsonObject>()
         rows(mine["deletions"]).forEach { d -> idOf(d)?.let { gone[it] = d } }
-        fun mark(id: String) {
-            val at = maxOf(now(), Js.num(gone[id]?.get("at")).toLong())
+        fun mark(id: String, min: Long = 0L) {
+            val at = maxOf(now(), Js.num(gone[id]?.get("at")).toLong(), min)
             gone[id] = buildJsonObject { put("id", JsonPrimitive(id)); put("at", JsonPrimitive(at)) }
         }
         fun list(new: JsonElement?, old: JsonElement?): JsonArray {
@@ -123,10 +125,18 @@ internal object ForcedStamper {
         }
         (mine["char"] as? JsonObject)?.let {
             val old = was?.get("char") as? JsonObject
-            if (same(it, old)) return@let
+            val fresh = CharTiebreak.untouched(it)
+            val changed = !same(it, old)
             // A fresh character yields to a real one in the merge, unless the real one is marked as deleted.
-            if (old != null && CharTiebreak.untouched(it) && !CharTiebreak.untouched(old)) mark(CharTiebreak.CHAR_MARK)
-            out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now())))
+            // The stamp of the real one can be ahead of the clock here, the mark must not be older.
+            if (changed && old != null && fresh && !CharTiebreak.untouched(old)) mark(CharTiebreak.CHAR_MARK, Js.num(old["updatedAt"]).toLong())
+            // The other way round: a real character that is pushed must be newer than the mark of an earlier fresh
+            // start, also when Dropbox has the same one already (from an older app version).
+            val goneAt = (gone.values + rows(was?.get("deletions"))).filter { d -> idOf(d) == CharTiebreak.CHAR_MARK }
+                .maxOfOrNull { d -> Js.num(d["at"]).toLong() } ?: 0L
+            if (changed || (!fresh && goneAt > 0L && goneAt >= Js.num(it["updatedAt"]).toLong())) {
+                out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), goneAt + 1))))
+            }
         }
         (mine["pause"] as? JsonObject)?.let {
             val old = was?.get("pause") as? JsonObject

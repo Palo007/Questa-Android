@@ -100,6 +100,8 @@ data class SettingsUiState(
     val lastExportTs: Long = 0L,
     /** Newest first. */
     val safetyCopies: List<SafetyCopies.Copy> = emptyList(),
+    /** The damaged Dropbox file a forced push replaced. Only to save, not to import. */
+    val damagedCopy: SafetyCopies.Copy? = null,
     /** Opti `hlcSkewMs() > HLC_RATCHET_TOLERANCE_MS`. */
     val clockAhead: Boolean = false,
     /** The start-up migrations failed on this launch (8.I W3 review): data may be missing. */
@@ -177,6 +179,10 @@ object SettingsTexts {
     const val FC_PUSH_CONFIRM = "Replace the Dropbox copy? A copy of it is kept on this device first."
 
     const val OLDER_SAFETY_COPIES = "Older safety copies"
+
+    const val SAVE_DAMAGED = "Save damaged Dropbox file"
+    fun damagedLine(savedAt: String): String =
+        "The file in Dropbox was damaged and was replaced " + savedAt + ". Its text is kept here. It cannot be imported."
 
     /** The button of one older copy. */
     fun olderSafetyCopy(savedAt: String, ofDropbox: Boolean): String =

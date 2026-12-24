@@ -189,4 +189,42 @@ class ForcePushHoldsTest : Wp89TestBase() {
         assertEquals(listOf("vtheirs"), s["deletions"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content })
         assertEquals("the same state gives the same state", st("mine", false), ForcedStamper.stamp(st("mine", false), st("mine", false)) { ++t })
     }
+
+    /** A device whose clock was ahead left the mark. Web: force-push-holds.test.js. */
+    @Test fun playIsKept_whenTheMarkOfAFreshStartIsAheadOfTheClock() = runBlocking {
+        val (a, b) = pair()
+        val ahead = a.hlc.now() + 30 * 60_000L
+        a.repository.insertTombstone(com.example.data.local.entities.TombstoneEntity("char", ahead))
+        a.repository.insertTask(TaskEntity(id = "h", type = "habit", title = "h", updatedAt = a.hlc.now(), createdAt = 1L))
+        a.manager.sync(); b.manager.sync(); a.manager.sync()
+        assertTrue(a.repository.scoreHabitUp("h"))
+        val xp = a.repository.getCharacterSync().xp
+        assertTrue("the tap gives xp", xp > 0)
+        assertEquals(ahead + 1, a.repository.getCharacterSync().updatedAt)
+        a.manager.sync(); b.manager.sync(); a.manager.sync()
+        assertEquals("on both devices", listOf(xp, xp), listOf(a, b).map { it.repository.getCharacterSync().xp })
+        b.repository.editCharacter { it.copy(name = "New name") }
+        assertEquals(ahead + 1, b.repository.getCharacterSync().updatedAt)
+    }
+
+    @Test fun theStampOfTheCharacterAndTheMark() {
+        fun st(char: String, mark: Long? = null) = Json.parseToJsonElement(
+            """{"char":$char,"deletions":${if (mark != null) """[{"id":"char","at":$mark}]""" else "[]"}}""").jsonObject
+        fun real(t: Long) = """{"lvl":9,"xp":5,"gold":3,"updatedAt":$t}"""
+        val fresh = """{"lvl":1,"xp":0,"gold":0,"updatedAt":1}"""
+        fun charAt(s: JsonObject) = s["char"]!!.jsonObject["updatedAt"]!!.jsonPrimitive.content.toLong()
+        fun markAt(s: JsonObject) = s["deletions"]!!.jsonArray.single().jsonObject["at"]!!.jsonPrimitive.content.toLong()
+        val now = { 100L }
+        assertEquals("pushed over a fresh start", 501L, charAt(ForcedStamper.stamp(st(real(1)), st(fresh, 500), now)))
+        assertEquals("the mark is only here", 501L, charAt(ForcedStamper.stamp(st(real(1), 500), st(fresh), now)))
+        assertEquals("Dropbox has the same one", 501L, charAt(ForcedStamper.stamp(st(real(1), 500), st(real(1), 500), now)))
+        assertEquals("newer than the mark already", 600L, charAt(ForcedStamper.stamp(st(real(600), 500), st(real(600), 500), now)))
+        assertEquals("no mark", 100L, charAt(ForcedStamper.stamp(st(real(1)), st(fresh), now)))
+        assertEquals("another fresh start", 700L, markAt(ForcedStamper.stamp(st(fresh, 500), st(real(700), 500), now)))
+        fun imported(mark: Long?, mode: ImportMode, connected: Boolean) =
+            charAt(ImportStamper.stamp(st(fresh, mark), st(real(1)), setOf(Section.CHAR), mode, connected, now))
+        assertEquals("imported", 501L, imported(500, ImportMode.MERGE, false))
+        assertEquals("imported, Replace", 501L, imported(500, ImportMode.REPLACE, true))
+        assertEquals("imported without a mark", 1L, imported(null, ImportMode.MERGE, true))
+    }
 }

@@ -620,4 +620,19 @@ class SettingsViewModelTest {
         assertEquals(1, closes.size)
         assertNotNull(vm)
     }
+
+    @Test
+    fun `the damaged Dropbox file is saved as text and is no safety copy`() {
+        val c = com.example.data.sync.SafetyCopies.Copy(java.io.File("5-damaged.txt"), 5L, true)
+        val names = mutableListOf<String>()
+        val job = CoroutineScope(dispatcher).launch { vm.safetyRequests.toList(names) }
+        backend.damagedCopy.value = c
+        assertEquals(c, s.damagedCopy)
+        assertTrue(s.safetyCopies.isEmpty())
+        vm.saveSafetyCopy(c)
+        vm.saveSafetyCopy(c.copy(file = java.io.File("6-dropbox.json"), savedAt = 6L))
+        assertEquals(listOf("questa-damaged-5.txt", "questa-safety-6.json"), names)
+        assertEquals("text of 6-dropbox.json", kotlinx.coroutines.runBlocking { vm.safetyCopyText() })
+        job.cancel()
+    }
 }

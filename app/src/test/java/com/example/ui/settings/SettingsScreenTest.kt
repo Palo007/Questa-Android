@@ -344,4 +344,18 @@ class FirstConnectDialogTest {
         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         assertEquals("{\"manifest\":1}", cm.primaryClip?.getItemAt(0)?.text?.toString())
     }
+
+    @Test
+    fun `a damaged Dropbox file has a button that saves it`() {
+        val c = com.example.data.sync.SafetyCopies.Copy(java.io.File("5-damaged.txt"), 5L, true)
+        val saved = mutableListOf<Any>()
+        val st = mutableStateOf(SettingsUiState(appVersion = "v1.0"))
+        rule.setContent { SettingsScreen(st.value, object : SettingsActions {
+            override fun saveSafetyCopy(copy: com.example.data.sync.SafetyCopies.Copy) { saved += copy }
+        }) }
+        rule.onNodeWithTag("damaged_copy_button").assertDoesNotExist()
+        st.value = st.value.copy(damagedCopy = c)
+        rule.onNodeWithText("Save damaged Dropbox file").performScrollTo().performClick()
+        assertEquals(listOf<Any>(c), saved)
+    }
 }
