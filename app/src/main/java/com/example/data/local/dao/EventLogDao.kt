@@ -15,9 +15,6 @@ interface EventLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: EventLogEntity)
 
-    @Query("SELECT * FROM event_logs WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp DESC")
-    fun getLogsBetween(from: Long, to: Long): Flow<List<EventLogEntity>>
-
     // Stage 4 / T4.2 (spec §3 addendum rule 1, evtUploadable's watermark: `e.ts > sinceTs`).
     // One-shot query (mirrors the `...Sync()` naming/suspend convention used by
     // TombstoneDao.getAllTombstonesSync()/DeviceDao.getAllDevicesSync() etc.) for events newer
@@ -65,10 +62,6 @@ interface EventLogDao {
 
     @Query("SELECT COUNT(*) FROM event_logs")
     suspend fun countAll(): Int
-
-    // CR-KT-014: the prune-warning window (oldest event vs the age cutoff). null = empty table.
-    @Query("SELECT MIN(timestamp) FROM event_logs")
-    suspend fun oldestTimestamp(): Long?
 
     // CR-KT-014 batching: the oldest row not covered by the current age warning (ts >= boundary).
     @Query("SELECT MIN(timestamp) FROM event_logs WHERE timestamp >= :from")
