@@ -85,7 +85,7 @@ class SyncManager(
 
     init {
         // D7: the one production binding of DropboxService's gate and its 401 refresher.
-        DropboxService.bindAuth(accountInterlock) { forceRefreshAccessToken() }
+        DropboxService.bindAuth(accountInterlock) { forceRefreshAccessToken(it) }
     }
 
     val authState: kotlinx.coroutines.flow.Flow<AuthState> get() = syncDataStore.authState
@@ -211,9 +211,13 @@ class SyncManager(
      */
     private suspend fun getActiveAccessToken(): String? {
         if (!syncDataStore.isDropboxEnabled.first()) return null
+        // Read before the token: if the login changes in between, its refresh is refused, never mixed up.
+        val link = currentLink()
         val current = usableTokens() ?: return null
-        if (current.accessToken.isNotEmpty() && transportClock() < current.expiresAtMs) return current.accessToken
-        return refreshFrom(current)
+        val token = if (current.accessToken.isNotEmpty() && transportClock() < current.expiresAtMs) current.accessToken
+        else refreshFrom(current)
+        if (token != null) issuedFor[token] = link
+        return token
     }
 
     /**
@@ -227,9 +231,14 @@ class SyncManager(
         return getActiveAccessToken()
     }
 
-    /** DropboxService's 401 hook (Opti `syncToken(true)`); DropboxService ran `assertAllowed()` first. */
-    private suspend fun forceRefreshAccessToken(): String? {
+    /**
+     * DropboxService's 401 hook (Opti `syncToken(true)`); DropboxService ran `assertAllowed()` first.
+     * [deadToken] of another login than the current one stays dead: with a token of the new login
+     * the work begun for the old account would go to the new one.
+     */
+    private suspend fun forceRefreshAccessToken(deadToken: String): String? {
         if (!syncDataStore.isDropboxEnabled.first()) return null
+        issuedFor[deadToken]?.let { if (it != currentLink()) return null }
         return refreshFrom(usableTokens() ?: return null)
     }
 
@@ -299,6 +308,9 @@ class SyncManager(
     }
 
     companion object {
+        /** Access token -> its login. For the process: the app and [SyncWorker] each have a SyncManager. */
+        private val issuedFor = java.util.concurrent.ConcurrentHashMap<String, Link>()
+
         /**
          * D7 (spec §7 D7; PWA `legacy_pwa/sync.js:22`, `SYNC_CONFLICT_RETRY_LIMIT = 3`) -- max
          * number of RETRY attempts after an initial conflicted `/state.json` upload (i.e. up to
@@ -687,6 +699,7 @@ class SyncManager(
 
     private suspend fun runSteps(slot: StepSlot, round: RoundContext) {
         for (step in steps.filter { it.slot == slot }.sortedBy { it.order }) {
+            requireSameLink()
             try {
                 step.run(round)
             } catch (e: CancellationException) {
@@ -702,6 +715,7 @@ class SyncManager(
         requireSameLink()
         runSteps(StepSlot.EVENTS, round)
         runSteps(StepSlot.BACKUPS, round)
+        requireSameLink()
         // CR-KT-015: retry the attachment blobs that were missing.
         blobSync?.let { b -> bestEffort { b.onRoundFinished(round.accessToken) } }
     }
