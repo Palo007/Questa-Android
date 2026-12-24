@@ -536,13 +536,17 @@ object RpgEngine {
     data class CreditResult(val character: CharacterEntity, val task: TaskEntity, val log: EventLogEntity)
 
     /**
-     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done, or a daily not due
-     * yesterday). Reward as completeTask, realized value delta in `_gr`, `doneAt` = LOCAL noon of
+     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done, already credited for
+     * yesterday on another device, or a daily not due yesterday). Reward as completeTask, realized value delta in `_gr`, `doneAt` = LOCAL noon of
      * yesterday, `doneDay` = that day, `missedOn` cleared, streak +1 unless [paused], and a
-     * backdated history point (a plain push, as Opti). [nowMs] = the commit-time clock (§5.0 B12).
+     * backdated history point (a plain push, as Opti; a synced miss of yesterday gives way).
+     * [nowMs] = the commit-time clock (§5.0 B12). F54: when [lastCron] says the day was closed
+     * meanwhile, no cron takes the tick off any more, so the daily is stored open for today.
      */
-    fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId): CreditResult? {
-        if (task.done) return null
+    fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId, lastCron: DayStamp = 0): CreditResult? {
+        val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
+        val yStamp = LocalDay.dayStamp(yMs, zone)
+        if (task.done || (task.doneDay ?: 0) >= yStamp) return null
         if (task.type == "daily" && !isDailyDueOn(task, (LocalDay.getDay(nowMs, zone) + 6) % 7)) return null
         val r = completionReward(task.difficulty, task.value)
         val delta = valueDelta(task.value)
@@ -551,7 +555,6 @@ object RpgEngine {
         }
         val newValue = clamp(task.value + delta, -47.27, 99.0)
         val realized = newValue - task.value
-        val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
         val gr = GrantedReward(r.xp, r.gold, r.mp, realized)
         val streak = if (!paused) (task.streak ?: 0) + 1 else task.streak
         val cl = task.checklist
@@ -564,16 +567,20 @@ object RpgEngine {
             repeat = task.repeat ?: emptyList(),
             checklist = if (cl.isNotEmpty()) cl.map { snapItem(it, true) } else null,
         )
+        val last = task.history.lastOrNull()
+        val syncedMiss = last != null && last.completed == false && LocalDay.dayStamp(last.date, zone) == yStamp
+        val closed = LocalDay.dayStamp(nowMs, zone) <= lastCron
         val updated = task.copy(
             value = newValue,
-            done = true,
+            done = !closed,
+            checklist = if (closed) cl.map { it.copy(done = false) } else cl,
             updatedAt = now,
             doneAt = yMs,
-            doneDay = LocalDay.dayStamp(yMs, zone),
+            doneDay = yStamp,
             missedOn = null,
             gr = gr.copy(st = if (paused) 0 else 1), // F32, as in [completeTask]
             streak = streak,
-            history = task.history + point,
+            history = (if (syncedMiss) task.history.dropLast(1) else task.history) + point,
         )
         val log = EventLogEntity(
             timestamp = nowMs,

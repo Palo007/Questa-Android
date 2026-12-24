@@ -920,14 +920,14 @@ class RpgRepository(
     /**
      * §5.0 B12 / app.js:2667-2691: credit one ticked daily for yesterday, judged at [nowMs] (the
      * commit-time clock). ONE transaction that re-reads the row (r14, T-9): false when it is now
-     * missing or tombstoned, done, or a daily not due yesterday. True = credited and committed.
+     * missing or tombstoned, done, already credited (F54), or a daily not due yesterday. True = credited and committed.
      */
     suspend fun creditYesterday(taskId: String, nowMs: Long): Boolean {
         testHookBeforeCredit?.invoke(taskId)
         val ok = inTransaction {
             val live = taskOnce(taskId) ?: return@inTransaction false
             val char = characterDao.getCharacterSync() ?: CharacterEntity(updatedAt = hlcClock.now())
-            val out = RpgEngine.creditYesterday(char, live, pauseState().paused, nowMs, hlcClock.now(), zone())
+            val out = RpgEngine.creditYesterday(char, live, pauseState().paused, nowMs, hlcClock.now(), zone(), lastCronOf(char))
                 ?: return@inTransaction false
             characterDao.insertCharacter(out.character)
             taskDao.insertTask(out.task)

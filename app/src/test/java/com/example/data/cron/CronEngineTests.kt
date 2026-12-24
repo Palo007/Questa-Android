@@ -259,6 +259,25 @@ class CreditYesterdayTest {
         assertEquals(now, c.log.timestamp)
     }
 
+    /** F54: the question answered here after the other device answered it (web: yester-answered-twice.test.js). */
+    @Test fun answeredOnTwoDevices_countsOnce() {
+        val now = at(2026, 9, 25, 9)
+        val d = TaskEntity(id = "d", type = "daily", title = "Read", streak = 11, doneDay = 20260924, doneAt = at(2026, 9, 24, 12), createdAt = 1L, updatedAt = 1L)
+        assertNull(RpgEngine.creditYesterday(char, d, false, now, HLC, BRATISLAVA, 20260925))
+        // A tick of today, made after the other device closed the day, stays as it is.
+        assertNull(RpgEngine.creditYesterday(char, d.copy(done = true, doneDay = 20260925, doneAt = now), false, now, HLC, BRATISLAVA, 20260925))
+        // The other device closed the day with a miss: credited once, open for today, the miss is gone.
+        val miss = TaskHistoryPoint(date = at(2026, 9, 24, 12), value = -1.0, completed = false, isDue = true)
+        val missed = d.copy(streak = 0, doneDay = null, doneAt = null, missedOn = 20260924, history = listOf(miss), checklist = listOf(ChecklistItem("c1", "page", true)))
+        val c = RpgEngine.creditYesterday(char, missed, false, now, HLC, BRATISLAVA, 20260925)!!.task
+        assertEquals(1, c.streak)
+        assertEquals(false, c.done)
+        assertEquals(false, c.checklist.single().done)
+        assertEquals(20260924, c.doneDay)
+        assertEquals(true, c.history.single().completed)
+        assertNull(RpgEngine.creditYesterday(char, c, false, now, HLC, BRATISLAVA, 20260925))
+    }
+
     @Test fun skips_done_and_notDueYesterday() {
         val now = at(2026, 9, 25, 9) // Fri -> yesterday Thu (index 4)
         assertNull(RpgEngine.creditYesterday(char, TaskEntity(id = "a", type = "daily", title = "a", done = true, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()), false, now, HLC, BRATISLAVA))

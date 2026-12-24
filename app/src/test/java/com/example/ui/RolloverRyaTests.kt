@@ -257,14 +257,19 @@ class PostBootRolloverTest : RyaTestBase() {
         assertEquals(listOf("Credited 1 daily from yesterday"), toasts.settled())
     }
 
-    @Test fun j_confirmAfterMidnight_commitClock_optiResult() = runBlocking {
+    @Test fun j_confirmAfterMidnight_asksAgain_thenCounts() = runBlocking {
         val vm = newVm(); val toasts = collectToasts(vm)
         openSheet(vm, "d1")
         vm.toggleRyaTick("d1")
         now = at(26, 10) // no ON_START in between
         vm.confirmRya(vm.rya.value!!).join()
+        assertEquals(0, lateCredits()) // F54: the tick was for D-1, the question is about D now
+        assertTrue(vm.rya.value!!.ticked.isEmpty())
+        assertEquals(20260926, vm.rya.value!!.day)
+        vm.toggleRyaTick("d1")
+        vm.confirmRya(vm.rya.value!!).join()
         assertEquals(1, lateCredits())
-        assertEquals(at(25, 12), task("d1")!!.history.last().date) // yesterday relative to D+1 = D [DEFERRED_OPEN_QUESTION]
+        assertEquals(at(25, 12), task("d1")!!.history.last().date)
         assertEquals(1, cronRuns())
         assertEquals("20260926", char().lastCron)
         assertEquals(listOf("Credited 1 daily from yesterday"), toasts.settled())
@@ -331,9 +336,25 @@ class RyaConfirmActionTest : RyaTestBase() {
         repo.insertCharacter(char().copy(lastCron = "20260925"))
         vm.confirmRya(vm.rya.value!!).join()
         assertEquals(1, task("d1")!!.streak)
-        assertTrue(task("d1")!!.done) // cron did not run, so it stays done
+        assertFalse(task("d1")!!.done) // F54: the day is closed, so the credit is for yesterday only
+        assertEquals(20260924, task("d1")!!.doneDay)
         assertTrue(char().xp > 0)
         assertEquals(0, cronRuns())
+    }
+
+    @Test fun r3b_answeredOnTheOtherDevice_nothingTwice() = runBlocking {
+        val vm = newVm(); val toasts = collectToasts(vm)
+        openSheet(vm, "d1")
+        vm.toggleRyaTick("d1")
+        // The round brings the credit and the closed day of the other device.
+        repo.updateTask(task("d1")!!.copy(done = false, doneDay = 20260924, doneAt = at(24, 12), streak = 11))
+        repo.insertCharacter(char().copy(lastCron = "20260925", xp = 12))
+        vm.confirmRya(vm.rya.value!!).join()
+        assertEquals(11, task("d1")!!.streak)
+        assertEquals(12, char().xp)
+        assertEquals(0, lateCredits())
+        assertTrue(toasts.settled().isEmpty())
+        assertNull(vm.rya.value)
     }
 
     @Test fun r4_tombstonedWhileOpen_skippedNoThrow() = runBlocking {

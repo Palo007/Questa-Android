@@ -40,7 +40,13 @@ data class FloatingFeedback(val taskId: String, val message: String, val isPosit
 data class RyaItem(val id: String, val title: String)
 
 /** §5.0 B11: the frozen RYA sheet; process-scoped, never persisted (a reload loses the ticks). */
-data class RyaSheetState(val items: List<RyaItem>, val ticked: Set<String>, val armDay: DayStamp)
+data class RyaSheetState(
+    val items: List<RyaItem>,
+    val ticked: Set<String>,
+    val armDay: DayStamp,
+    /** The calendar day the question was asked: "yesterday" is the day before it. */
+    val day: DayStamp = armDay,
+)
 
 /** §5.0 B12 step 6 (T-4): Opti's toast, app.js:2768 ("daily" / "dailys"). */
 fun ryaToastText(credited: Int): String =
@@ -399,7 +405,7 @@ class MainViewModel(
         if (_rya.value?.armDay == armDay) return
         val missed = repository.startDay(nowMs)
         if (missed.isNotEmpty()) {
-            _rya.value = RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay)
+            _rya.value = RyaSheetState(missed.map { RyaItem(it.id, it.title) }, emptySet(), armDay, dayStampOf(nowMs))
         }
     }
 
@@ -429,6 +435,7 @@ class MainViewModel(
      * B12: port of `commitYesterCheck` (app.js:2730-2769), under [BootGate.dayMutex] and
      * NonCancellable. A no-op unless [tapped] is the showing sheet (r14, T-8). One commit-time
      * clock; credits (each its own committed transaction) → runCron once → close → toast.
+     * F54: when midnight passed while the sheet was open, "yesterday" is another day now: ask again.
      */
     fun confirmRya(tapped: RyaSheetState): Job = viewModelScope.launch {
         BootGate.dayMutex.withLock {
@@ -436,6 +443,11 @@ class MainViewModel(
                 val s = _rya.value
                 if (s == null || s !== tapped) return@withContext
                 val nowMs = BootGate.clock()
+                if (dayStampOf(nowMs) != s.day) {
+                    _rya.value = null
+                    openRyaLocked(nowMs)
+                    return@withContext
+                }
                 var credited = 0
                 for (item in s.items) {
                     if (item.id !in s.ticked) continue
