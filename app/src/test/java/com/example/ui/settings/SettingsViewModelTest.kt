@@ -312,7 +312,7 @@ class SettingsViewModelTest {
     fun `reset confirm, close on success, Opti error alert on failure`() {
         vm.requestReset()
         assertEquals("Reset Everything", s.confirm!!.title)
-        assertEquals("Erase ALL progress on this device? This cannot be undone.", s.confirm!!.text)
+        assertEquals("Erase ALL progress on this device, The Lantern Road included? This cannot be undone.", s.confirm!!.text)
         vm.confirm(ConfirmOp.RESET)
         assertEquals(listOf("reset"), backend.calls)
         assertEquals(1, closes.size)

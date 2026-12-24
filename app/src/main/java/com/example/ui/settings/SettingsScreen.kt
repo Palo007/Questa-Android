@@ -553,7 +553,7 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
             Hint(
                 if (p.import) (if (p.partialFile) "This is a partial export. " else "This is a full backup. ") +
                     "Only the parts found in the file are listed. Everything is ticked; untick anything you want to keep as it is now."
-                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file."
+                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file. The Lantern Road has its own save file."
             )
             p.rows.forEach { r ->
                 val on = r.section in p.selected

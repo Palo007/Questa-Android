@@ -87,15 +87,18 @@ class ResetEngineTest : Wp89TestBase() {
         d.db.syncBaseDao().writeAtomic(DropboxConfigRule.TEST_APP_KEY, FakeDropboxServer.SCRATCH_ACCOUNT_ID, "rev-1", "{}")
         var purged: String? = null
         var disconnected = 0
+        var gameWiped = 0
         val steps = DefaultResetSteps(
             database = d.db, repository = d.repository, syncDataStore = d.syncDataStore, prefs = d.prefsStore,
             backupPrefs = d.backupPrefs, linked = { true },
             disconnectFn = { disconnected++; d.tokens.clear(); d.syncDataStore.clearForDisconnect() }, // no revoke call (no network)
             purge = { purged = it },
+            wipeGame = { gameWiped++ },
         )
         ResetEngine(steps).resetEverything()
 
         assertEquals("dev-reset", purged)
+        assertEquals("the game goes too", 1, gameWiped)
         assertEquals(1, disconnected)
         assertNull("tokens cleared", d.tokens.read())
         assertEquals("DEVICE_ID kept", "dev-reset", d.syncDataStore.getOrCreateDeviceId())

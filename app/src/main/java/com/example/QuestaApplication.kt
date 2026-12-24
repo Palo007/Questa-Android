@@ -55,6 +55,8 @@ import com.example.data.sync.Section
 import java.io.File
 import com.example.data.sync.CanonicalJson
 import com.example.data.clock.PhysicalClock
+import com.example.saga.data.LanternDatabase
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
@@ -227,6 +229,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 linked = { try { isConfiguredNow() } catch (e: Exception) { false } },
                 disconnectFn = { syncManager.disconnect() },
                 purge = wiring.purgeOwnEvents(token),
+                wipeGame = { withContext(Dispatchers.IO) { LanternDatabase.getDatabase(this@QuestaApplication).clearAllTables() } },
             )
         )
         // WP-8.I (W7, 8.15 patch 2, REQUIRED): an import restores the 9 local UI prefs too.

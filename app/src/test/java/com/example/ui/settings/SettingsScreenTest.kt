@@ -266,7 +266,7 @@ class SettingsScreenTest {
         }
         rule.onNodeWithText("Reset everything").performScrollTo().performClick()
         rule.onNodeWithText("Reset Everything").assertIsDisplayed()
-        rule.onNodeWithText("Erase ALL progress on this device? This cannot be undone.").assertIsDisplayed()
+        rule.onNodeWithText("Erase ALL progress on this device, The Lantern Road included? This cannot be undone.").assertIsDisplayed()
         rule.onNodeWithTag("confirm_no").performClick()
         rule.waitForIdle()
         assertTrue("reset" !in b.calls)

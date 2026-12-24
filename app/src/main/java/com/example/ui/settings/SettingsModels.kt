@@ -164,7 +164,7 @@ object SettingsTexts {
     const val CONNECT_PUSH_TITLE = "Connect and overwrite Dropbox?"
     const val CONNECT_PUSH_TEXT = "This connects to Dropbox and IMMEDIATELY overwrites the remote backup with THIS device's data, skipping the normal merge. Anything already saved in Dropbox will be permanently lost. This cannot be undone."
     const val RESET_TITLE = "Reset Everything"
-    const val RESET_TEXT = "Erase ALL progress on this device? This cannot be undone."
+    const val RESET_TEXT = "Erase ALL progress on this device, The Lantern Road included? This cannot be undone."
 
     const val FC_TITLE = "First sync with this Dropbox"
     const val FC_PULL = "Pull from Dropbox (recommended) — replaces this device's data with the Dropbox copy (%1\$d tasks, level %2\$d)."
