@@ -716,10 +716,10 @@ class RpgRepository(
      * CR-KT-016 / CR-KT-017: the task editor's Save, Opti saveTask (b7a94cd app.js:6855-6982).
      * In ONE Room transaction: reads the LIVE row and writes back only what the user changed
      * ([TaskWriteBack]: [edited] vs [base]; untouched fields, sync-arrived subtasks and the
-     * attachments stay live); for a habit whose counter the user changed in the editor, runs the
-     * counter loops on that row with the user's own deltas ([editedCUp]/[editedCDown] minus
-     * [base]'s, Opti upDelta/downDelta). Then ONE `edit` event `{kind:'edit', taskType, taskId,
-     * taskTitle, changes, counter?}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
+     * attachments stay live); for a habit whose counter the user changed in the editor, adds
+     * the user's own deltas ([editedCUp]/[editedCDown] minus [base]'s, Opti upDelta/downDelta) to
+     * the live counter. That only corrects the number: no XP, gold or HP. Then ONE `edit` event `{kind:'edit', taskType, taskId,
+     * taskTitle, changes}` ([TaskEditEvent], [base] vs the editor's copy, never the merged
      * row: RE-PWA-017), none when nothing changed. [base] = the task when the editor opened (Opti
      * `_base`); null = the stored row. A row deleted while the editor was open is not written and
      * gets no event (Opti `idx<0`: "That task no longer exists").
@@ -732,33 +732,24 @@ class RpgRepository(
         editedCDown: Int? = null,
     ) {
         val orig = base ?: taskDao.getTaskByIdSync(edited.id) ?: return
-        // The sheet copy carries the editor's counters (Opti EDIT.cUp/cDown); subtasks the user
-        // changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
-        val sheet = TaskWriteBack.stampTouched(
-            orig,
-            edited.copy(cUp = editedCUp ?: edited.cUp, cDown = editedCDown ?: edited.cDown),
-        ) { hlcClock.now() }
-        val upDelta = editedCUp?.let { it - orig.cUp } ?: 0
-        val downDelta = editedCDown?.let { it - orig.cDown } ?: 0
-        var counter: RpgEngine.CounterAdjustResult? = null
+        // Subtasks the user changed get touchedAt from the shared HLC before the write-back (RE-PWA-018, Opti now()).
+        val sheet = TaskWriteBack.stampTouched(orig, edited) { hlcClock.now() }
+        val habit = orig.type == "habit"
+        val upDelta = if (habit) editedCUp?.let { it - orig.cUp } ?: 0 else 0
+        val downDelta = if (habit) editedCDown?.let { it - orig.cDown } ?: 0 else 0
         val saved = inTransaction {
             val live = taskDao.getTaskByIdSync(edited.id) ?: return@inTransaction null
-            var t = TaskWriteBack.apply(orig, sheet, live)
-            if (t.type == "habit" && (upDelta != 0 || downDelta != 0)) {
-                val (c, adjusted, r) = RpgEngine.adjustHabitCounters(
-                    getCharacterSync(), t, t.cUp, t.cDown,
-                    hlcClock.now(), upDelta = upDelta, downDelta = downDelta,
-                )
-                characterDao.insertCharacter(c)
-                t = adjusted
-                counter = r
-            }
+            // The user's own +/- goes onto the live counter, so a tap that arrived meanwhile stays.
+            val t = TaskWriteBack.apply(orig, sheet, live).copy(
+                cUp = maxOf(0, live.cUp + upDelta),
+                cDown = maxOf(0, live.cDown + downDelta),
+            )
             taskDao.updateTask(t)
             t
         } ?: return
         markLocalSaved()
-        val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = counter != null)
-        val payload = com.example.data.activity.TaskEditEvent.payload(changes, counter) ?: return
+        val changes = com.example.data.activity.TaskEditEvent.changes(orig, edited, attachmentDelta, counterChanged = upDelta != 0 || downDelta != 0)
+        val payload = com.example.data.activity.TaskEditEvent.payload(changes) ?: return
         insertLog(EventLogEntity(
             timestamp = physicalNow(),
             kind = "edit",

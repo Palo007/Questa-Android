@@ -600,7 +600,7 @@ fun TaskEditSheet(
 
                 if (type == "habit") {
                     section(false) {
-                        // Opti app.js:6279-6282: the + / − toggles; counters compound reward / damage.
+                        // Opti app.js:6279-6282: the + / − toggles; a changed counter only corrects the number.
                         SectionCaption("Buttons and counters")
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CounterTile(

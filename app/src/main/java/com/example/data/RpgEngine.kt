@@ -51,13 +51,6 @@ object RpgEngine {
         val mp: Int
     )
 
-    data class CounterAdjustResult(
-        val xp: Int,
-        val gold: Double,
-        val mp: Int,
-        val hp: Double
-    )
-
     /**
      * app.js:2221-2225. `DIFF[task.difficulty] || 1`: a missing key AND the falsy `log: 0` both
      * fall back to 1 (PX-69, G3).
@@ -405,90 +398,6 @@ object RpgEngine {
         history = logHistory(task.history, HistoryPatch(value = task.value, reps = n, repCounted = true, scored = false), atMs),
         updatedAt = now,
     )
-
-    /**
-     * Opti saveTask counter loops (027e371 app.js:6906-6950): the habit counter edited in the task
-     * editor. [upDelta]/[downDelta] are the user's own +/- in the editor (Opti: sheet copy minus the
-     * open-time baseline `_base`); the task gets [newCUp]/[newCDown]. The returned
-     * [CounterAdjustResult] is the `edit` event's `counter` object (CR-KT-016), Opti `_cXp/_cGold/
-     * _cMp/_cHp`: the reward / damage amounts as computed, NOT the character's clamped change
-     * (`_cGold`/`_cHp` are `+(x).toFixed(2)` after every step; a level change does not count).
-     */
-    fun adjustHabitCounters(
-        character: CharacterEntity,
-        task: TaskEntity,
-        newCUp: Int,
-        newCDown: Int,
-        now: Long,
-        upDelta: Int = newCUp - task.cUp,
-        downDelta: Int = newCDown - task.cDown,
-    ): Triple<CharacterEntity, TaskEntity, CounterAdjustResult> {
-        var currentChar = character
-        var currentValue = task.value
-        var cXp = 0
-        var cGold = 0.0
-        var cMp = 0
-        var cHp = 0.0
-
-        // UP loop
-        if (upDelta > 0) {
-            for (i in 0 until upDelta) {
-                val r = completionReward(task.difficulty, currentValue)
-                currentChar = gainXp(currentChar, r.xp, now).let {
-                    it.copy(
-                        gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
-                        mp = it.mp + r.mp
-                    )
-                }
-                cXp += r.xp
-                cGold = jsToFixed2(cGold + r.gold)
-                cMp += r.mp
-                currentValue = clamp(currentValue + valueDelta(currentValue), -47.27, 99.0)
-            }
-        } else if (upDelta < 0) {
-            for (i in 0 until -upDelta) {
-                val r = completionReward(task.difficulty, currentValue)
-                val newXp = Math.max(0, currentChar.xp - r.xp)
-                val newGold = Math.max(0.0, Math.round((currentChar.gold - r.gold) * 100.0) / 100.0)
-                val newMp = Math.max(0, currentChar.mp - r.mp)
-                currentChar = currentChar.copy(xp = newXp, gold = newGold, mp = newMp, updatedAt = now)
-                cXp -= r.xp
-                cGold = jsToFixed2(cGold - r.gold)
-                cMp -= r.mp
-                currentValue = clamp(currentValue - valueDelta(currentValue), -47.27, 99.0)
-            }
-        }
-
-        // DOWN loop
-        if (downDelta > 0) {
-            for (i in 0 until downDelta) {
-                val dmg = missDamage(task.difficulty, currentValue)
-                currentChar = takeDamage(currentChar, dmg, now)
-                cHp = jsToFixed2(cHp - dmg)
-                currentValue = clamp(currentValue - valueDelta(currentValue), -47.27, 99.0)
-            }
-        } else if (downDelta < 0) {
-            for (i in 0 until -downDelta) {
-                val heal = missDamage(task.difficulty, currentValue)
-                val newHp = clamp(currentChar.hp + heal, 0.0, currentChar.maxHp)
-                currentChar = currentChar.copy(hp = newHp, updatedAt = now)
-                cHp = jsToFixed2(cHp + heal)
-                currentValue = clamp(currentValue + valueDelta(currentValue), -47.27, 99.0)
-            }
-        }
-
-        if (upDelta == 0 && downDelta == 0 && newCUp == task.cUp && newCDown == task.cDown) {
-            return Triple(character, task, CounterAdjustResult(0, 0.0, 0, 0.0))
-        }
-        val updatedTask = task.copy(
-            cUp = newCUp,
-            cDown = newCDown,
-            value = currentValue,
-            updatedAt = now
-        )
-
-        return Triple(currentChar, updatedTask, CounterAdjustResult(cXp, cGold + 0.0, cMp, cHp + 0.0))
-    }
 
     /** JS `+x.toFixed(2)`: rounds the exact binary value, ties away from zero, `-0` becomes `0`. */
     private fun jsToFixed2(v: Double): Double {

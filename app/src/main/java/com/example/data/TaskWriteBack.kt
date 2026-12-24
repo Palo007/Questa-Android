@@ -20,12 +20,15 @@ import kotlinx.serialization.json.JsonObject
  *  - when the checklist is written, live subtasks whose id was never in `base.checklist`
  *    (they arrived by sync) are appended: the user cannot have deleted what they never saw.
  * `id` is never written. `attachments` and the local `orderIndex` always stay live (CR-KT-015:
- * the attachment repository owns `attachments`).
+ * the attachment repository owns `attachments`), and so do the counters `cUp`/`cDown`: a number
+ * from the sheet would overwrite taps that arrived meanwhile, so the caller adds the user's delta.
  *
  * `_eq` here is JSON value equality (key order inside objects ignored; Opti's JSON.stringify sees
  * order). All three objects come from the same builder, so the orders match for an unchanged value.
  */
 object TaskWriteBack {
+
+    private val STAYS_LIVE = setOf("id", AttachmentJson.KEY, "cUp", "cDown")
 
     private fun eq(a: JsonElement?, b: JsonElement?): Boolean = (a ?: JsonNull) == (b ?: JsonNull)
 
@@ -35,11 +38,11 @@ object TaskWriteBack {
     fun applyJson(base: JsonObject, sheet: JsonObject, live: JsonObject): JsonObject {
         val out = LinkedHashMap<String, JsonElement>(live)
         for ((k, v) in sheet) {
-            if (k == "id" || k == AttachmentJson.KEY) continue
+            if (k in STAYS_LIVE) continue
             if (!eq(v, base[k])) out[k] = v
         }
         for (k in base.keys) {
-            if (k == "id" || k == AttachmentJson.KEY) continue
+            if (k in STAYS_LIVE) continue
             if (!sheet.containsKey(k)) out.remove(k)
         }
         val liveCl = live["checklist"] as? JsonArray
