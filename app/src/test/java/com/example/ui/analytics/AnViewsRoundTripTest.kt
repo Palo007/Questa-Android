@@ -17,6 +17,7 @@ import com.example.data.sync.SyncSubsetGoldenTest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -71,7 +72,7 @@ abstract class AnalyticsVmTestBase {
     }
 
     protected fun newVm(): AnalyticsViewModel =
-        AnalyticsViewModel(repo, store, nowMs = { clock }, zone = { java.time.ZoneId.of("Europe/Bratislava") }, appVersion = "vTEST").also { vm = it }
+        AnalyticsViewModel(repo, store, nowMs = { clock }, zone = { java.time.ZoneId.of("Europe/Bratislava") }, appVersion = "vTEST").also { m -> vm = m; m.viewModelScope.launch { m.data.collect { } } } // the open tab
 
     @After
     fun tearDownBase() {

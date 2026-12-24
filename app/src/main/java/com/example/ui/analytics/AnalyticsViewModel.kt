@@ -1035,7 +1035,7 @@ class AnalyticsViewModel(
         val views = if (rows.isEmpty() && !p.viewsTouched) seedViews else rows.map(::toView)
         val metrics = if (mj == null && loaded) seedMetrics else AnalyticsCalc.parseMetrics(mj)
         AnData(inp.tasks, inp.rewards, inp.tags, inp.logs, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AnData())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnData()) // reads the whole event log at every tap
 
     init {
         // Metrics have no Flow; reload whenever synced data may have changed.

@@ -167,6 +167,7 @@ class RpgRepository(
     val allTasks: Flow<List<TaskEntity>> = taskDao.getAllTasks()
     val allRewards: Flow<List<RewardEntity>> = rewardDao.getAllRewards()
     val allLogs: Flow<List<EventLogEntity>> = eventLogDao.getAllLogs()
+    suspend fun eventCount(): Int = eventLogDao.countAll()
     val allTags: Flow<List<TagEntity>> = tagDao.getAllTags()
     val allDevices: Flow<List<DeviceEntity>> = deviceDao.getAllDevices()
     val allCharHistory: Flow<List<CharHistoryEntity>> = charHistoryDao.getAllCharHistory()

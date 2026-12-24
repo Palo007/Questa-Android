@@ -97,7 +97,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun deviceId(): String = store.getOrCreateDeviceId()
     override suspend fun paused(): Boolean = repo.pauseState().paused
     override suspend fun autoBackup(): AutoBackupEnabled = backupPrefs.autoBackupEnabled()
-    override suspend fun eventCount(): Int? = repo.allLogs.first().size
+    override suspend fun eventCount(): Int? = repo.eventCount()
     override suspend fun firstConnectPending(): Boolean {
         if (!store.isDropboxEnabled.first()) return false
         val bases = repo.baseStore ?: return false
@@ -184,7 +184,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
 
     override suspend fun exportCounts(): Map<Section, Int?> = withContext(Dispatchers.Default) {
         val s = live.fullLocalState().toSnapshot()
-        val events = try { repo.allLogs.first().size } catch (e: Exception) { null }
+        val events = try { repo.eventCount() } catch (e: Exception) { null }
         Section.entries.associateWith { if (it == Section.EVENTS) events else ExportSections.count(it, s) }
     }
 
