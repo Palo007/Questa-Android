@@ -37,7 +37,7 @@ class MergePrimitivesTest {
 
     // ---- PauseMerge (sync.js :2178-2191)
 
-    @Test fun pause_tie_goes_to_local_and_at_is_raw_max() {
+    @Test fun pause_tie_goes_to_paused_and_at_is_raw_max() {
         val l = obj("""{"paused":true,"pausedDays":[3],"at":100}""")
         val r = obj("""{"paused":false,"pausedDays":[1,3,"x",2],"at":100}""")
         assertEquals("""{"at":100,"paused":true,"pausedDays":[1,2,3]}""", stable(PauseMerge.merge(null, l, r, 10_000L)))

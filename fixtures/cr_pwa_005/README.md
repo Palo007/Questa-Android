@@ -6,11 +6,11 @@
 
 `SYNC.js` is the web app's `sync.js` at the commit named in "Source". Do not edit the result by hand.
 
-- `changed`: the new results for the few cases of `fixtures/opti/G2_G3_core` that are different now
-  (`core_cabs_round1`, `core_null_base`, `g2_conflict_retry_idempotence__r1` to `__r3`, in 4 time
-  zones). The files in `fixtures/opti` stay as they are; the tests use these results instead.
+- `changed`: the new results for the cases of `fixtures/opti/G2_G3_core` that are different now (21
+  cases in 4 time zones). The files in `fixtures/opti` stay as they are; the tests use these results instead.
 - `cases`: one case for each corrected rule, damaged rows and lists in each of the three copies, and
-  40 random ones (`RANDOM=3000` makes more).
+  40 random ones (`RANDOM=3000` makes more). `days …`: 20 random days per time zone, near midnight,
+  with dailies, new days, order, pause and chart.
 - `ordering`: the newest stamp the clock follows; rows from the future are skipped.
 
 What changed, in both apps:
@@ -22,8 +22,15 @@ What changed, in both apps:
 - F21, F63: a stamp from the future on the unchanged local side no longer blocks edits of the others.
 - F9: a row from the future is skipped by the clock ratchet; it used to block the whole call.
 - F86, F90: a damaged row (null, no id) or a list that is none is skipped; it used to stop every round.
+- F64: an un-tick stays although the other device changed the daily too.
+- F48: one order on all devices: this side's order counts only if it moved something since the base.
+- F4: the echo of another device's new day is
+  no change. F53: a day later than tomorrow decides nothing.
+- F41: who changed the pause since the base decides. F36: the later row of the day chart counts.
+- The winner of a conflict takes the newer time. An edit is not lost to a miss that only the new day
+  wrote, nor a subtask ticked again today. F49: the log names the right reason, once.
 
 Known limit: when the answer to an upload is lost and another device uploads before the next try,
 that gain is still counted twice. Only an upload id inside the file could tell.
 
-Source: web app commit 9101e54 (`git show 9101e54:sync.js`).
+Source: web app commit 1ce07c7 (`git show 1ce07c7:sync.js`).

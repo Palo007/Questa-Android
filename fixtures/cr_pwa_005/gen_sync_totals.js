@@ -120,4 +120,42 @@ if(Z === 'UTC'){
   order('exactly at the limit, and one above', state({ updatedAt: now + 120000 }, { updatedAt: now + 120001 }));
   order('pause and views count', Object.assign(state(), { pause: { paused: true, pausedDays: [], at: old + 9 }, an: { views: [{ id: 'v', updatedAt: old + 8 }], metrics: [] } }));
 }
+
+{ // 5. Review group 3 (F4, F36, F41, F48, F49, F52, F53, F64): random days with dailies, new days, order, pause and chart, near midnight in each zone.
+  let r = 20261224 + Z.length; const rnd = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 4294967296; }, pick = n => Math.floor(rnd() * n);
+  const H = 36e5, stampOf = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+  for(let k = 0, n = Number(process.env.RANDOM || 20); k < n; k++){
+    const now = new Date(2026, 11, 1 + pick(3), pick(2) ? 23 : 0, pick(60)).getTime(), old = now - 50 * H, today = stampOf(now), before = stampOf(now - 24 * H);
+    const at = () => rnd() < .08 ? now + 24 * H * (1 + pick(5)) : old + pick(50 * H);
+    const list = () => ['a', 'b', 'c'].slice(0, pick(4)).map(id => { const c = { id, text: id, done: rnd() < .4 }; if(rnd() < .7) c.touchedAt = at(); return c; });
+    const tick = t => { t.done = true; t.doneAt = at(); t.doneDay = rnd() < .85 ? stampOf(t.doneAt) : today; delete t.missedOn; };
+    const daily = id => { const t = { id, type: 'daily', title: id, value: 0, done: false, streak: 0, updatedAt: old, createdAt: old, checklist: list() }; if(rnd() < .5) tick(t); else if(rnd() < .4) t.missedOn = before; return t; };
+    const base = { tasks: ['d1', 'd2', 'd3', 'd4'].map(daily), rewards: ['r1', 'r2', 'r3'].map(id => ({ id, title: id, cost: 1, updatedAt: old })), tags: [],
+      devices: [{ id: 'devA', name: 'A', updatedAt: old }, { id: 'devB', name: 'B', updatedAt: old }], an: { views: [], metrics: [] }, pause: { paused: rnd() < .5, pausedDays: [], at: old },
+      history: [], charHistory: [{ date: now - 48 * H, lvl: 2, xp: 5, hp: 50 }, { date: now - 24 * H, lvl: 3, xp: 5, hp: 40 }], monthlyBackups: [], lastCron: before, deletions: [], char: { name: 'h', lvl: 3, xp: 20, hp: 40, mp: 5, gold: 100, updatedAt: old } };
+    const day = s => { s.lastCron = today; for(const t of s.tasks) if(t.type === 'daily'){ if(!t.done && rnd() < .7) t.missedOn = before; t.done = false; t.checklist.forEach(c => { c.done = false; }); } };
+    const edit = dev => {
+      const s = copy(base);
+      if(rnd() < .4) day(s);
+      for(const t of s.tasks) if(rnd() < .5){
+        const w = pick(5);
+        if(w === 0) tick(t); else if(w === 1){ t.done = false; delete t.doneAt; delete t.doneDay; } else if(w === 2) t.title += dev; else if(w === 3) t.checklist.forEach(c => { if(rnd() < .5){ c.done = !c.done; c.touchedAt = at(); } }); else t.missedOn = before;
+        if(rnd() < .9) t.updatedAt = at();
+      }
+      if(rnd() < .4) day(s);
+      if(rnd() < .4) s.tasks.splice(pick(4), 0, s.tasks.splice(pick(4), 1)[0]);
+      if(rnd() < .4) s.rewards.splice(pick(3), 0, s.rewards.splice(pick(3), 1)[0]);
+      if(rnd() < .4) s.tasks.splice(rnd() < .7 ? 0 : pick(4), 0, { id: 'n' + dev, type: 'todo', title: 'new', value: 0, updatedAt: now - 5, createdAt: now - 5 });
+      if(rnd() < .15) s.deletions.push({ id: s.tasks.splice(pick(4), 1)[0].id, at: at() });
+      if(rnd() < .3) s.devices.reverse();
+      if(rnd() < .5){ s.pause.paused = rnd() < .5; s.pause.at = at(); if(rnd() < .5) s.pause.pausedDays.push(before); }
+      if(rnd() < .2) delete s.pause.paused;
+      if(rnd() < .6) s.charHistory.push({ date: now - pick(3) * H, lvl: 2 + pick(3), xp: pick(3), hp: pick(50) });
+      if(rnd() < .2) s.charHistory[1] = { date: s.charHistory[1].date + pick(2) * 1000, lvl: 2 + pick(2), xp: 1, hp: pick(3) };
+      return s;
+    };
+    const input = { base: rnd() < .1 ? null : base, local: edit('A'), remote: edit('B'), remoteSavedAt: now - 1000, localSavedAt: null, localDeviceId: 'devA', remoteDeviceId: 'devB' };
+    cases.push(Object.assign({ name: 'days ' + Z + ' ' + k, tz: Z, now, input }, run(now, input)));
+  }
+}
 process.stdout.write(JSON.stringify({ changed, cases, ordering }));
