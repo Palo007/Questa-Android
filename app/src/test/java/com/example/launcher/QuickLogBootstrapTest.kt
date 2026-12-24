@@ -39,7 +39,6 @@ class QuickLogBootstrapTest {
         habits = habits,
         auth = auth,
         publish = { a, h -> log += "publish:$a:${h?.joinToString(",") { it.id + it.dirs }}" },
-        rearm = { log += "rearm" },
         hasPendingTaps = { pending },
         enqueueSync = { log += "sync" },
         awaitBarrier = { barrier.await(); log += "barrier" },
@@ -47,18 +46,18 @@ class QuickLogBootstrapTest {
 
     private suspend fun waitFor(n: Int) = withTimeout(5000) { while (log.size < n) delay(10) }
 
-    @Test fun waitsForBarrier_thenPublish_rearm_observerRepublishesWithinSeconds() = runBlocking {
+    @Test fun waitsForBarrier_thenPublish_observerRepublishesWithinSeconds() = runBlocking {
         val job = QuickLogBootstrap.start(app, CoroutineScope(Dispatchers.Default)) { deps() }
         delay(100)
         assertTrue("nothing before the StartupBarrier opens", log.isEmpty())
         barrier.complete(Unit)
-        waitFor(3)
-        assertEquals(listOf("barrier", "publish:NOT_LINKED:h1[1]", "rearm"), log.take(3))
+        waitFor(2)
+        assertEquals(listOf("barrier", "publish:NOT_LINKED:h1[1]"), log.take(2))
         // Observer: an unflag and a link each republish (§6.4 "the menu updates within 2 s").
         habits.value = listOf(qh("h1", "H1"))
-        waitFor(4)
+        waitFor(3)
         auth.value = AuthState.LINKED
-        waitFor(5)
+        waitFor(4)
         assertEquals("publish:LINKED:h1[]", log.last())
         job.cancelAndJoin()
         assertTrue("not linked at start: no sync", "sync" !in log)
@@ -69,8 +68,8 @@ class QuickLogBootstrapTest {
         pending = true
         barrier.complete(Unit)
         val job = QuickLogBootstrap.start(app, CoroutineScope(Dispatchers.Default)) { deps() }
-        waitFor(4)
-        assertEquals(listOf("barrier", "publish:LINKED:h1[1]", "rearm", "sync"), log.take(4))
+        waitFor(3)
+        assertEquals(listOf("barrier", "publish:LINKED:h1[1]", "sync"), log.take(3))
         job.cancelAndJoin()
     }
 
@@ -78,11 +77,11 @@ class QuickLogBootstrapTest {
         auth.value = AuthState.LINKED
         barrier.complete(Unit)
         val d = deps()
-        val failing = QuickLogBootstrap.Deps(d.habits, d.auth, { _, _ -> log += "publish"; error("boom") }, d.rearm, d.hasPendingTaps, d.enqueueSync, d.awaitBarrier)
+        val failing = QuickLogBootstrap.Deps(d.habits, d.auth, { _, _ -> log += "publish"; error("boom") }, d.hasPendingTaps, d.enqueueSync, d.awaitBarrier)
         val job = QuickLogBootstrap.start(app, CoroutineScope(Dispatchers.Default)) { failing }
-        waitFor(3)
+        waitFor(2)
         delay(100)
-        assertEquals(listOf("barrier", "publish", "rearm"), log.take(3))
+        assertEquals(listOf("barrier", "publish"), log.take(2))
         assertTrue("sync" !in log)
         job.cancelAndJoin()
     }

@@ -8,6 +8,8 @@
 <full-backup-content>
     <!-- WP-8.1 (PX-09): the encrypted Dropbox tokens never leave the device. -->
     <exclude domain="sharedpref" path="questa_secure_tokens.xml" />
+    <!-- Which reminders this phone has shown: only true for this phone. -->
+    <exclude domain="sharedpref" path="questa_reminder_memory.xml" />
     <!-- CR-KT-014: device-only prune-warning state (pruneWarnedAt) never leaves the device. -->
     <exclude domain="file" path="datastore/questa_device_maintenance.preferences_pb" />
     <!-- CR-KT-022: device-only completion-backfill flag never leaves the device. -->

@@ -1,5 +1,6 @@
 package com.example.reminders
 
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.Lifecycle
@@ -15,7 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+import java.util.TimeZone
 
 /** Shared in-memory Room setup for the reminder tests that touch the task table. */
 abstract class ReminderDbTestBase {
@@ -41,12 +47,15 @@ abstract class ReminderDbTestBase {
     @After
     fun closeDb() = db.close()
 
-    protected fun checker(notifier: ReminderNotifier, gate: Boolean = true) = ReminderChecker(
-        loadTasks = { dao.getAllTasksSync() },
+    internal val memory = FakeReminderMemory()
+
+    protected fun checker(notifier: ReminderNotifier, gate: Boolean = true, tz: () -> TimeZone = { UTC }) = ReminderChecker(
+        loadTasks = { dao.getTasksWithReminders() },
         repository = ReminderRepository(db),
         notifier = notifier,
         gate = { gate },
-        tz = { UTC }
+        memory = memory,
+        tz = tz
     )
 
     protected fun habit(id: String, time: String, lastFiredKey: String = "", updatedAt: Long = 1000L) = TaskEntity(
@@ -149,13 +158,13 @@ class ReminderCheckerTest : ReminderDbTestBase() {
     }
 }
 
-/** (r9, m-R8-3) ON_START -> checkMissed fires what AlarmManager missed while backgrounded. */
+/** (r9, m-R8-3) ON_START -> checkReminders fires what AlarmManager missed while backgrounded. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ForegroundCatchUpTest : ReminderDbTestBase() {
 
     @Test
-    fun `ON_START runs checkMissed and fires the missed slot once`() = runBlocking {
+    fun `ON_START runs the check and fires the missed slot once`() = runBlocking {
         dao.insertTask(habit("missed", "07:30"))
         val n = RecordingNotifier()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -220,6 +229,194 @@ class BootRearmTest : ReminderDbTestBase() {
         )
         ReminderReceiver.handle(rt, FIXED_NOW_MS + 500)
         assertEquals(1, n.posted.size)
-        assertEquals(utcMs(2026, 9, 25, 12, 0), api.armed["a#0"])
+        assertEquals(utcMs(2026, 9, 25, 12, 0), api.armed[ReminderScheduler.ALARM_KEY])
+    }
+
+    @Test
+    fun `boot and clock changes show what was passed or jumped over, once`() = runBlocking {
+        dao.insertTask(habit("a", "09:00"))
+        val n = RecordingNotifier()
+        val rt = ReminderRuntime(
+            dao, ReminderScheduler(FakeAlarmApi(), MemoryArmedKeyStore(), sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC }),
+            checker(n), clock = { FIXED_NOW_MS }
+        )
+        for (action in ReminderBootReceiver.ACTIONS) ReminderBootReceiver.handle(action, rt)
+        assertEquals(listOf("Missed at 09:00 - Time to score your habit!"), n.posted.map { it.body })
+        assertTrue(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED in ReminderBootReceiver.ACTIONS)
+    }
+
+    @Test
+    fun `the next slot is armed also when the check fails`() = runBlocking {
+        dao.insertTask(habit("a", "13:00"))
+        val api = FakeAlarmApi()
+        val broken = ReminderChecker(
+            loadTasks = { throw IOException("disk") }, repository = ReminderRepository(db),
+            notifier = RecordingNotifier(), gate = { true }, memory = memory, tz = { UTC }
+        )
+        val rt = ReminderRuntime(
+            dao, ReminderScheduler(api, MemoryArmedKeyStore(), sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC }),
+            broken, clock = { FIXED_NOW_MS }
+        )
+        var failed = false
+        try { ReminderReceiver.handle(rt) } catch (e: IOException) { failed = true }
+        assertTrue(failed)
+        assertEquals(utcMs(2026, 9, 24, 13, 0), api.armed[ReminderScheduler.ALARM_KEY])
+        assertEquals("not a complete check", null, memory.last)
+    }
+
+    /** The app starts (or a task changes) when the alarm is due but Android has not delivered it. */
+    @Test
+    fun `a due alarm that was not delivered rings before the observer re-arms`() = runBlocking {
+        dao.insertTask(habit("a", "12:00"))
+        val api = FakeAlarmApi()
+        val scheduler = ReminderScheduler(api, MemoryArmedKeyStore(), sdkInt = 34, clock = { FIXED_NOW_MS }, tz = { UTC })
+        scheduler.rearm(ReminderEngine.items(dao.getTasksWithReminders()), FIXED_NOW_MS - 60_000)
+        val n = RecordingNotifier()
+        val c = checker(n)
+        val live = mutableListOf<Set<String>>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        ReminderObserver(
+            dao, scheduler, clock = { FIXED_NOW_MS + 5 * 60_000 },
+            check = { c.checkReminders(it, ReminderRuntime.LATE_OK_MIN) }, cancelStale = { synchronized(live) { live += it } }
+        ).start(scope)
+        withTimeout(10_000) { while (synchronized(live) { live.isEmpty() }) delay(10) }
+        assertEquals("5 minutes late reads as on time", listOf("Time to score your habit!"), n.posted.map { it.body })
+        assertEquals(utcMs(2026, 9, 25, 12, 0), api.armed[ReminderScheduler.ALARM_KEY])
+        // Saving a reminder whose time has passed today does not ring at once: no alarm is overdue.
+        dao.insertTask(habit("b", "10:00"))
+        withTimeout(10_000) { while (synchronized(live) { live.last() } != setOf("a", "b")) delay(10) }
+        assertEquals(1, n.posted.size)
+        scope.cancel()
+    }
+}
+
+/**
+ * Slots of an earlier day and the notes of this phone. The rule and most cases are those of the web app
+ * (tests/missed-reminders.test.js).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MissedEarlierDayTest : ReminderDbTestBase() {
+    private val n = RecordingNotifier()
+    private fun bodies() = n.posted.map { it.body }
+
+    @Test
+    fun `yesterday's slot is shown once with its day, today's fire key stays free`() = runBlocking {
+        dao.insertTask(habit("a", "21:00"))
+        memory.last = utcMs(2026, 9, 23, 20, 0)
+        assertEquals(1, checker(n).checkReminders(FIXED_NOW_MS))
+        assertEquals(listOf("Missed yesterday at 21:00 - Time to score your habit!"), bodies())
+        assertEquals("", dao.getTaskByIdSync("a")!!.reminders!![0].lastFiredKey)
+        assertEquals(0, checker(n).checkReminders(FIXED_NOW_MS + 60_000))
+        assertEquals("tonight's slot rings as usual", 1, checker(n).checkReminders(utcMs(2026, 9, 24, 21, 0)))
+        assertEquals("Time to score your habit!", bodies().last())
+    }
+
+    @Test
+    fun `days switched off give one notification per reminder`() = runBlocking {
+        dao.insertTask(habit("late", "21:00"))
+        dao.insertTask(habit("early", "08:00"))
+        memory.last = utcMs(2026, 9, 10, 12, 0)
+        assertEquals(2, checker(n).checkReminders(FIXED_NOW_MS))
+        assertEquals(setOf("Missed yesterday at 21:00 - Time to score your habit!", "Missed at 08:00 - Time to score your habit!"), bodies().toSet())
+        assertEquals(0, checker(n).checkReminders(FIXED_NOW_MS + 60_000))
+    }
+
+    @Test
+    fun `an older slot names its day`() = runBlocking {
+        val base = habit("a", "21:00")
+        dao.insertTask(base.copy(reminders = base.reminders!!.map { r -> r.copy(days = List(7) { it == 1 }) })) // Mondays
+        memory.last = utcMs(2026, 9, 20, 12, 0)
+        checker(n).checkReminders(FIXED_NOW_MS)
+        assertEquals(listOf("Missed on Mon 21 Sep at 21:00 - Time to score your habit!"), bodies())
+    }
+
+    @Test
+    fun `nothing without an earlier check, before it, or for a stamp in the future`() = runBlocking {
+        dao.insertTask(habit("a", "21:00"))
+        for (last in listOf(null, utcMs(2026, 9, 23, 21, 0), FIXED_NOW_MS + 86_400_000L)) {
+            memory.last = last
+            assertEquals("last check $last", 0, checker(n).checkReminders(FIXED_NOW_MS))
+        }
+    }
+
+    @Test
+    fun `nothing for a done or fired slot, a new task or a wrong time`() = runBlocking {
+        val daily = habit("ticked", "21:00").copy(type = "daily")
+        dao.insertTask(daily.copy(doneDay = 20260923))
+        dao.insertTask(daily.copy(id = "done", done = true))
+        dao.insertTask(habit("todo", "21:00").copy(type = "todo", done = true))
+        dao.insertTask(habit("web", "21:00", lastFiredKey = "20260923-21:00"))
+        dao.insertTask(habit("new", "21:00").copy(createdAt = utcMs(2026, 9, 24, 7, 0)))
+        dao.insertTask(habit("odd", "21:0"))
+        memory.last = utcMs(2026, 9, 23, 12, 0)
+        assertEquals(bodies().toString(), 0, checker(n).checkReminders(FIXED_NOW_MS))
+    }
+
+    /** 23:00 in UTC; the phone moves to UTC+2, where it is 01:00 of the next day: 23:30 never came. */
+    @Test
+    fun `a slot that a timezone change jumps over is shown`() = runBlocking {
+        dao.insertTask(habit("a", "23:30"))
+        var zone = UTC
+        val c = checker(n) { zone }
+        assertEquals(0, c.checkReminders(utcMs(2026, 9, 24, 23, 0)))
+        zone = TimeZone.getTimeZone("Europe/Bratislava")
+        assertEquals(1, c.checkReminders(utcMs(2026, 9, 24, 23, 1)))
+        assertEquals(listOf("Missed yesterday at 23:30 - Time to score your habit!"), bodies())
+    }
+
+    @Test
+    fun `with notifications off the check still counts, as in the web app`() = runBlocking {
+        dao.insertTask(habit("a", "21:00"))
+        memory.last = utcMs(2026, 9, 23, 20, 0)
+        assertEquals(0, checker(n, gate = false).checkReminders(FIXED_NOW_MS))
+        assertEquals(0, checker(n).checkReminders(FIXED_NOW_MS + 60_000))
+    }
+
+    @Test
+    fun `a sync that brings the old fire key back does not ring again`() = runBlocking {
+        dao.insertTask(habit("a", "12:00"))
+        assertEquals(1, checker(n).checkReminders(FIXED_NOW_MS))
+        dao.insertTask(habit("a", "12:00")) // the merge took the web's copy
+        assertEquals(0, checker(n).checkReminders(FIXED_NOW_MS + 60_000))
+        assertEquals("the next day rings", 1, checker(n).checkReminders(FIXED_NOW_MS + 86_400_000L))
+    }
+
+    @Test
+    fun `one failing task does not silence the others and is tried again`() = runBlocking {
+        dao.insertTask(habit("a", "12:00").copy(orderIndex = 1))
+        dao.insertTask(habit("b", "12:00").copy(orderIndex = 2))
+        var broken = true
+        val flaky = ReminderNotifier { p -> if (broken && p.title == "H-a") error("boom") else n.post(p) }
+        assertEquals(1, checker(flaky).checkReminders(FIXED_NOW_MS))
+        assertEquals(null, memory.last)
+        broken = false
+        assertEquals(1, checker(flaky).checkReminders(FIXED_NOW_MS + 1_000))
+        assertEquals(listOf("H-b", "H-a"), n.posted.map { it.title })
+    }
+
+    @Test
+    fun `two reminders of one task get their own tags`() = runBlocking {
+        val a = habit("a", "08:00")
+        dao.insertTask(a.copy(reminders = a.reminders!! + a.reminders!![0].copy(id = "r2", time = "09:00")))
+        checker(n).checkReminders(FIXED_NOW_MS)
+        assertEquals(listOf("questa-a-0800", "questa-a-0900"), n.posted.map { it.tag })
+    }
+
+    @Test
+    fun `the phone's memory survives a restart and is not in the backup`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val m = PrefsReminderMemory(ctx)
+        assertEquals(null, m.lastCheck())
+        m.addFired("a#0|20260924-12:00")
+        m.addFired("b#0|20260924-12:00")
+        assertEquals(setOf("a#0|20260924-12:00", "b#0|20260924-12:00"), PrefsReminderMemory(ctx).fired())
+        m.checked(5L, setOf("b#0|20260924-12:00"))
+        assertEquals(5L, PrefsReminderMemory(ctx).lastCheck())
+        assertEquals(setOf("b#0|20260924-12:00"), PrefsReminderMemory(ctx).fired())
+        val res = listOf(File("src/main/res/xml"), File("app/src/main/res/xml")).first { it.isDirectory }
+        val line = "<exclude domain=\"sharedpref\" path=\"${PrefsReminderMemory.PREFS}.xml\" />"
+        assertEquals(1, File(res, "backup_rules.xml").readText().split(line).size - 1)
+        assertEquals("cloud and transfer", 2, File(res, "data_extraction_rules.xml").readText().split(line).size - 1)
     }
 }

@@ -12,6 +12,7 @@ import com.example.QuestaApplication
 import com.example.data.LocalTapQueue
 import com.example.data.TapRecord
 import com.example.data.TapResult
+import com.example.data.clock.PhysicalClock
 import com.example.data.sync.SyncWorker
 import com.example.data.sync.auth.AuthState
 import kotlinx.coroutines.CancellationException
@@ -109,7 +110,19 @@ object QuickLog {
         }
     }
 
+    /** A tap that waits for the start of the day: no network needed, unlike [enqueueSync]. */
+    fun enqueueDrain(ctx: Context) {
+        try {
+            WorkManager.getInstance(ctx.applicationContext).enqueueUniqueWork(
+                DRAIN_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<QuickLogDrainWorker>().build()
+            )
+        } catch (e: Exception) {
+            // Best effort: the tap stays queued and counts at the next tap, round or app start.
+        }
+    }
+
     const val SYNC_WORK_NAME = "questa-quicklog-sync"
+    const val DRAIN_WORK_NAME = "questa-quicklog-drain"
 }
 
 /** The seams [QuickLog.handleTap] needs. */
@@ -152,12 +165,12 @@ object QuickLogRuntime {
             enqueue = { queue(qa).enqueue(it) },
             authState = { qa.syncDataStore.authState.first() },
             afterTap = { r, auth ->
+                if (r == TapResult.GATED) QuickLog.enqueueDrain(qa)
                 if (auth == AuthState.LINKED && r != TapResult.UNKNOWN) QuickLog.enqueueSync(qa)
             },
         )
     }
 
-    internal fun resetForTest() {
-        tapQueue = null
-    }
+    internal suspend fun drain(app: QuestaApplication): List<TapResult> =
+        queue(app).drain(PhysicalClock.nowMs()).map { it.second } // clock-ok:tap-physical
 }

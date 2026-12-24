@@ -12,6 +12,7 @@ import com.example.ui.settings.EXTRA_OPEN_SETTINGS
 import com.example.ui.settings.SettingsRoute
 import com.example.ui.settings.settingsRouteForExtra
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
@@ -33,7 +34,7 @@ internal class MemSig : ShortcutPublisher.SigStore {
     override suspend fun set(value: String) { this.value = value }
 }
 
-internal fun qh(id: String, title: String, vararg dirs: Int) = QuickLogHabit(id, title, dirs.isNotEmpty(), dirs.toList())
+internal fun qh(id: String, title: String, vararg dirs: Int) = QuickLogHabit(id, title, dirs.toList())
 
 /** §6.4: H1 (both), H2 (+1), H3 (-1), H4 (+1). */
 internal val SCRIPT_HABITS = listOf(qh("h1", "H1", 1, -1), qh("h2", "H2", 1), qh("h3", "H3", -1), qh("h4", "H4", 1))
@@ -202,6 +203,30 @@ internal class OrphanDisableTest : PublisherTestBase() {
         verify(exactly = 1) {
             ShortcutManagerCompat.disableShortcuts(any(), listOf("ql-h-gone", "ql-h-gone-down"), "Habit no longer in Questa")
         }
+    }
+
+    /** The menu has four places: deleting the fifth habit changes nothing in it. */
+    @Test fun deletedHabitOutsideTheMenu_pinnedItemDisabledToo() {
+        val all = (1..5).map { qh("h$it", "H$it", 1) }
+        stubPinned("ql-h-h5")
+        publish(AuthState.LINKED, all)
+        verify(exactly = 0) { ShortcutManagerCompat.disableShortcuts(any(), any(), any<CharSequence>()) }
+        publish(AuthState.LINKED, all.dropLast(1))
+        verify(exactly = 1) { ShortcutManagerCompat.disableShortcuts(any(), listOf("ql-h-h5"), "Habit no longer in Questa") }
+    }
+
+    @Test fun disabledPinnedItem_worksAgainWhenTheHabitIsBack_andIsNotDisabledTwice() {
+        stubPinned()
+        fun off(shortcutId: String) = mockk<ShortcutInfoCompat> {
+            every { id } returns shortcutId
+            every { isEnabled } returns false
+        }
+        val back = off("ql-h-h1")
+        every { ShortcutManagerCompat.getShortcuts(any(), ShortcutManagerCompat.FLAG_MATCH_PINNED) } returns listOf(back, off("ql-h-gone"))
+        every { ShortcutManagerCompat.enableShortcuts(any(), any()) } returns Unit
+        publish(AuthState.LINKED, listOf(qh("h1", "H1", 1)))
+        verify(exactly = 1) { ShortcutManagerCompat.enableShortcuts(any(), listOf(back)) }
+        verify(exactly = 0) { ShortcutManagerCompat.disableShortcuts(any(), any(), any<CharSequence>()) }
     }
 
     @Test fun notLinkedOrReconnect_neverDisables() {
