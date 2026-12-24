@@ -287,21 +287,6 @@ class SyncDataStore(
         return if (recovery.anyFailure && recovery.recovered.isEmpty()) null else recovery.recovered
     }
 
-    suspend fun recordDeletion(id: String, atMs: Long = SyncClocks.tombstone()) {
-        val current = localDeletions.first().toMutableList()
-        if (current.any { it.first == id }) return
-        current.add(id to atMs)
-        val json = JsonArray(current.map { (id, ts) ->
-            buildJsonObject {
-                put("id", JsonPrimitive(id))
-                put("ts", JsonPrimitive(ts))
-            }
-        }).toString()
-        dataStore.edit { prefs ->
-            prefs[LOCAL_DELETIONS] = json
-        }
-    }
-
     // WP-8.2 (§4.3, BaseStoreMigration): removes the legacy keys BaseStoreMigration.runIfNeeded
     // moves into Room (sync_base + tombstones), so a second run is a correct no-op (the reads that
     // drive it come back null/empty). DROPBOX_ENABLED / DROPBOX_ACCESS_TOKEN / etc. are untouched --
@@ -320,7 +305,7 @@ class SyncDataStore(
     }
 
     // WP-8.2 test support: BaseStoreMigrationTest needs to set LOCAL_DELETIONS with precise,
-    // caller-chosen timestamps (recordDeletion() always stamps PhysicalClock.nowMs()) to assert
+    // caller-chosen timestamps to assert
     // the keep-max-`at` union rule deterministically. Not used by production code.
     suspend fun setLocalDeletionsRaw(json: String) {
         dataStore.edit { prefs -> prefs[LOCAL_DELETIONS] = json }

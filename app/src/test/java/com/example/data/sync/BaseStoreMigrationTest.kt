@@ -185,7 +185,7 @@ class BaseStoreMigrationTest {
 }
 
 /**
- * Test-only helper: [SyncDataStore.recordDeletion] always stamps `PhysicalClock.nowMs()`, but
+ * Test-only helper: old installs may still hold LOCAL_DELETIONS, and
  * BaseStoreMigrationTest's keep-max-`at` assertions need a precise, caller-chosen timestamp. Writes
  * LOCAL_DELETIONS directly in the same JSON-array-of-`{id,ts}` shape `SyncDataStore` itself uses.
  */
