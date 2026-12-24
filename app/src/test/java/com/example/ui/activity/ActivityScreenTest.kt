@@ -1,5 +1,9 @@
 package com.example.ui.activity
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -110,7 +114,7 @@ class ActivityScreenTest {
     }
 
     @Test fun `an Analytics window shows as the selected custom range`() {
-        val nav = ActivityNav().forWindow(at(8, 0), now)
+        val nav = ActivityNav().forRange(ActivityRange.window(at(8, 0), now))
         rule.setContent { ActivityScreen(logs, FeedFilters(), nav, {}, {}, zone, { now }) }
         rule.waitForIdle()
         rule.onNodeWithTag("activity_range_custom").assertIsSelected()
@@ -119,7 +123,7 @@ class ActivityScreenTest {
     }
 
     @Test fun `picking a range chip replaces the Analytics window`() {
-        var nav by mutableStateOf(ActivityNav().forWindow(at(8, 0), now))
+        var nav by mutableStateOf(ActivityNav().forRange(ActivityRange.window(at(8, 0), now)))
         rule.setContent { ActivityScreen(logs, FeedFilters(), nav, { nav = it }, {}, zone, { now }) }
         rule.waitForIdle()
         rule.onNodeWithTag("activity_range_7d").performClick()
@@ -202,5 +206,16 @@ class ActivityScreenTest {
         rule.waitForIdle()
         rule.onNodeWithTag("force_cron_button").performClick()
         assertTrue(ran)
+    }
+
+    @Test fun `another page starts at its first row`() {
+        val many = (1..75).map { EventLogEntity(id = it.toLong(), timestamp = now - it * 1000L, kind = "habitTap", taskType = "habit", taskId = "h1", taskTitle = "Water", direction = 1) }
+        // tall enough for some rows under the filters, not for a whole page
+        rule.setContent { Box(Modifier.requiredSize(400.dp, 800.dp)) { ActivityScreen(many, FeedFilters(), ActivityNav(), {}, {}, zone, { now }) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("activity_list").performScrollToNode(hasText("Older →"))
+        rule.onNodeWithText("Older →").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithTag("activity_row_26").assertExists()
     }
 }

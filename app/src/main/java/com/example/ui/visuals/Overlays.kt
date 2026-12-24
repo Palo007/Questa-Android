@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,14 +37,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,8 +57,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.OptiSelectorTokens
+import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /** `.btn.primary` text color (index.html:478). */
 val PrimaryInk = Color(0xFF1D0F38)
@@ -133,16 +137,19 @@ fun DeathOverlay(onContinue: () -> Unit) {
 
 /** Opti's rep-sheet draft `REP = {id, sign, value}` (app.js:2515-2561). */
 data class RepDraft(val sign: Int, val value: Int = 0) {
-    /** `repAdjust`: a + sheet never goes below 0, a − sheet never above 0. */
-    fun adjust(delta: Int): RepDraft = copy(value = if (sign > 0) max(0, value + delta) else min(0, value + delta))
+    /** `repAdjust`: a + sheet never goes below 0, a − sheet never above 0, both at most [MAX]. */
+    fun adjust(delta: Int): RepDraft = copy(value = if (sign > 0) (value + delta).coerceIn(0, MAX) else (value + delta).coerceIn(-MAX, 0))
 
     /** `repQuick(n)`. */
     fun quick(n: Int): RepDraft = copy(value = n)
 
-    /** `repInput(v)`: `parseInt(v, 10)`, NaN = 0, then clamped to the sheet's sign. */
+    /**
+     * `repInput(v)`: `parseInt(v, 10)`, NaN = 0, at most [MAX]. A + sheet takes no minus; in a
+     * − sheet every number counts as minus, because number keyboards may have no "−" key.
+     */
     fun input(v: String): RepDraft {
-        val n = jsParseInt(v) ?: 0
-        return copy(value = if (sign > 0) max(0, n) else min(0, n))
+        val n = (jsParseInt(v) ?: 0).coerceIn(-MAX, MAX)
+        return copy(value = if (sign > 0) max(0, n) else -abs(n))
     }
 
     /** `#repConfirm` is disabled while `REP.value === 0`. */
@@ -153,6 +160,9 @@ data class RepDraft(val sign: Int, val value: Int = 0) {
         get() = (2..10).map { i -> if (sign > 0) ("+$i" to i) else ("−$i" to -i) }
 
     companion object {
+        /** `REP_MAX`: a slip of the finger cannot log millions. */
+        const val MAX = 9999
+
         /** `openRepSheet(id, sign)`: `sign > 0 ? 1 : -1`, value 0. */
         fun open(positive: Boolean) = RepDraft(if (positive) 1 else -1, 0)
     }
@@ -179,8 +189,14 @@ fun jsParseInt(v: String): Int? {
 @Composable
 fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (Int) -> Unit) {
     var draft by remember(title, positive) { mutableStateOf(RepDraft.open(positive)) }
-    var text by remember(title, positive) { mutableStateOf("0") }
-    fun set(d: RepDraft) { draft = d; text = d.value.toString() }
+    var field by remember(title, positive) { mutableStateOf(TextFieldValue("0")) }
+    fun set(d: RepDraft) { draft = d; field = d.value.toString().let { TextFieldValue(it, TextRange(it.length)) } }
+    // A tap on the number selects it, so typing replaces the 0. In an effect: after the tap itself,
+    // which places the cursor.
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) field = field.copy(selection = TextRange(0, field.text.length))
+    }
     FullWindow(onDismiss = onClose) {
         BoxWithConstraints(
             Modifier
@@ -227,14 +243,19 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
                     RepSide("−", "remove one") { set(draft.adjust(-1)) }
                     val ishape = RoundedCornerShape(8.dp)
                     BasicTextField(
-                        value = text,
-                        onValueChange = { v -> text = v; draft = draft.input(v) },
+                        value = field,
+                        onValueChange = { v ->
+                            val d = draft.input(v.text)
+                            // above the maximum the field shows the number that will be logged
+                            if ((jsParseInt(v.text) ?: 0) in -RepDraft.MAX..RepDraft.MAX) { draft = d; field = v } else set(d)
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         textStyle = TextStyle(color = OptiRootTokens.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"),
                         cursorBrush = SolidColor(OptiRootTokens.Ink),
                         modifier = Modifier
                             .weight(1f)
+                            .onFocusChanged { focused = it.isFocused }
                             .background(OptiRootTokens.Bg, ishape)
                             .border(1.dp, OptiRootTokens.Line, ishape)
                             .padding(9.dp) // 8 + the 1 dp border

@@ -100,6 +100,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
 
     val msgLimit = stringResource(R.string.attach_limit_reached)
     val msgFailed = stringResource(R.string.attach_failed)
+    val msgRemoveFailed = stringResource(R.string.attach_remove_failed)
     val msgNoCamera = stringResource(R.string.attach_no_camera)
     val count = list.size + adding
     val remaining = AttachmentUiRules.remaining(count)
@@ -222,8 +223,14 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
                     onClick = {
                         removeTarget = null
                         if (id != null) ProcessLifecycleOwner.get().lifecycleScope.launch {
-                            repo.remove(id, target.id)
-                            session?.onRemoved(target.id) // CR-PWA-003 Activity count
+                            try {
+                                repo.remove(id, target.id)
+                                session?.onRemoved(target.id) // CR-PWA-003 Activity count
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) { // e.g. the disk is full: say so, don't crash
+                                Toast.makeText(context.applicationContext, msgRemoveFailed, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     modifier = Modifier.testTag("attach_confirm_remove"),

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -29,6 +30,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -123,8 +125,7 @@ data class TaskFilter(val taskId: String, val title: String)
 
 /** What the Dashboard hands the Activity tab: the range and the optional task filter. */
 data class ActivityNav(val range: ActivityRange = ActivityRange(), val task: TaskFilter? = null) {
-    /** Analytics "See activity for this period →": that window, no task filter. */
-    fun forWindow(fromMs: Long, toMs: Long) = ActivityNav(ActivityRange.window(fromMs, toMs), null)
+    /** Analytics "See activity for this period →": that range, no task filter. */
     fun forRange(range: ActivityRange) = ActivityNav(range, null)
     /** Task edit "History": that task over all time. */
     fun forTask(taskId: String, title: String) = ActivityNav(ActivityRange(), TaskFilter(taskId, title))
@@ -158,6 +159,7 @@ data class DayGroup(val label: String, val events: List<EventLogEntity>)
 fun isFeedDiagnostic(kind: String): Boolean = kind in FeedFilters.DIAGNOSTIC_KINDS || kind == "syncCompleted"
 
 private fun payloadString(payloadJson: String?, key: String): String? = payloadJson?.let { p ->
+    if (!p.contains("\"$key\"")) return@let null // no such key: the search need not parse every payload
     runCatching { (Json.parseToJsonElement(p) as? kotlinx.serialization.json.JsonObject)?.get(key) as? kotlinx.serialization.json.JsonPrimitive }
         .getOrNull()?.takeIf { it.isString }?.content
 }
@@ -294,6 +296,15 @@ fun ActivityScreen(
     }
     val pages = max(1, (res.events.size + ACTIVITY_PAGE_SIZE - 1) / ACTIVITY_PAGE_SIZE)
     if (page >= pages) page = pages - 1
+    // Another page starts at its first row, not where the last page's button was.
+    val listState = rememberLazyListState()
+    var shownPage by remember { mutableIntStateOf(page) }
+    LaunchedEffect(page) {
+        if (page != shownPage) {
+            shownPage = page
+            listState.scrollToItem(0)
+        }
+    }
     val groups = remember(res, page, zone, now) { groupByDay(res.events.drop(page * ACTIVITY_PAGE_SIZE).take(ACTIVITY_PAGE_SIZE), zone, now) }
 
     Column(Modifier.fillMaxSize().testTag("activity_screen")) {
@@ -334,7 +345,7 @@ fun ActivityScreen(
             }
             Text("${res.events.size} events shown in feed", color = T.Muted, fontSize = 11.sp)
         }
-        LazyColumn(Modifier.fillMaxSize().testTag("activity_list"), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 30.dp)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("activity_list"), state = listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 30.dp)) {
             if (res.events.isEmpty()) {
                 item {
                     AnCard(Modifier.fillMaxWidth()) {

@@ -1,9 +1,7 @@
 package com.example.ui
 
 import com.example.data.local.entities.QuickLogMode
-import com.example.data.local.entities.TagEntity
 import com.example.launcher.QuickLogEditorText
-import com.example.reminders.ReminderEditorRules
 import java.util.Calendar
 import java.util.GregorianCalendar
 
@@ -33,33 +31,6 @@ internal fun repeatSummary(days: List<Boolean>): String {
     }
 }
 
-/** Habit buttons: which sides are on (null = on, Opti `t.up!==false`), then the counters if any is set. */
-internal fun buttonsSummary(up: Boolean?, down: Boolean?, cUp: Int, cDown: Int): String {
-    val upOn = up != false
-    val downOn = down != false
-    val sides = when {
-        upOn && downOn -> "+ and −"
-        upOn -> "+ only"
-        downOn -> "− only"
-        else -> "None"
-    }
-    return if (cUp > 0 || cDown > 0) "$sides · +$cUp / −$cDown" else sides
-}
-
-/** "Off", or the time; a todo adds its date ("Fri, 23 Oct, 09:00"), a habit its days when not every day. */
-internal fun reminderSummary(type: String, draft: ReminderEditorRules.Draft): String {
-    if (!draft.enabled) return "Off"
-    val time = draft.time.ifEmpty { "09:00" }
-    return when (type) {
-        "todo" -> reminderDateLabel(draft.date)?.let { "$it, $time" } ?: time
-        "daily" -> time
-        else -> {
-            val days = repeatSummary(draft.days)
-            if (days == "Every day") time else "$time · $days"
-        }
-    }
-}
-
 /** "yyyy-MM-dd" -> "Fri, 23 Oct"; null when it does not parse. Calendar, not java.time: minSdk 24. */
 internal fun reminderDateLabel(date: String): String? {
     val parts = date.split("-")
@@ -78,12 +49,6 @@ internal fun imagesSummary(n: Int): String = when (n) {
     else -> "$n images"
 }
 
-/** Names of the selected tags (a token is a tag id or a legacy name), in token order; "None" if none. */
-internal fun tagsSummary(selected: List<String>, available: List<TagEntity>): String {
-    val names = selected.mapNotNull { token -> available.firstOrNull { it.id == token || it.name == token }?.name }.distinct()
-    return if (names.isEmpty()) "None" else names.joinToString(", ")
-}
-
 internal fun difficultySummary(difficulty: String): String = when (difficulty) {
     "trivial" -> "Trivial"
     "easy" -> "Easy"
@@ -91,13 +56,6 @@ internal fun difficultySummary(difficulty: String): String = when (difficulty) {
     "hard" -> "Hard"
     "log" -> "Log"
     else -> difficulty.replaceFirstChar { it.uppercase() }
-}
-
-internal fun resetSummary(freq: String): String = when (freq) {
-    "daily" -> "Daily"
-    "weekly" -> "Weekly"
-    "monthly" -> "Monthly"
-    else -> freq.replaceFirstChar { it.uppercase() }
 }
 
 internal fun shortcutSummary(mode: QuickLogMode?): String {

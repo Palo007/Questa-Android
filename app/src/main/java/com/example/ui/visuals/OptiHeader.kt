@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -93,10 +94,11 @@ fun OptiHeader(
     embers: Int = 0,
 ) {
     val low = isLowHp(character.hp, character.maxHp)
-    val ring = if (low && animate) {
+    // Read while drawing only, so the pulse does not recompose the header.
+    val ringPulse = if (low && animate) {
         val tr = rememberInfiniteTransition(label = "hpwarn")
-        tr.animateFloat(0f, 1f, infiniteRepeatable(tween(OptiDims.LOWHP_PULSE_MS / 2, easing = CssEaseInOut), RepeatMode.Reverse), label = "hpwarnA").value
-    } else if (low) 1f else 0f
+        tr.animateFloat(0f, 1f, infiniteRepeatable(tween(OptiDims.LOWHP_PULSE_MS / 2, easing = CssEaseInOut), RepeatMode.Reverse), label = "hpwarnA")
+    } else null
     val need = RpgEngine.xpToLevel(character.lvl).toDouble()
     Column(
         modifier = modifier
@@ -107,6 +109,7 @@ fun OptiHeader(
                 // border-bottom:1px solid var(--line)
                 val px = 1.dp.toPx()
                 drawRect(OptiRootTokens.Line, Offset(0f, size.height - px), Size(size.width, px))
+                val ring = ringPulse?.value ?: if (low) 1f else 0f
                 if (ring > 0f) {
                     val w = 2.dp.toPx()
                     drawRect(OptiRootTokens.Hp.copy(alpha = ring), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w))
@@ -156,30 +159,7 @@ fun OptiHeader(
                     .padding(4.dp)
                     .testTag("refresh_button"),
             )
-            // #gearBtn: 18 sp muted, opacity .7, padding 4; `.stale` (css:68-69): opacity 1 and the
-            // 2 s `gearStale` pulse, muted -> hp with an 8 dp hp glow at 50 %.
-            val staleT = if (gearStale && animate) {
-                val tr = rememberInfiniteTransition(label = "gearStale")
-                tr.animateFloat(0f, 1f, infiniteRepeatable(tween(1000, easing = CssEase), RepeatMode.Reverse), label = "gearStaleT").value
-            } else if (gearStale) 1f else 0f
-            val px = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
-            Text(
-                "⚙",
-                style = androidx.compose.ui.text.TextStyle(
-                    fontSize = 18.sp,
-                    color = androidx.compose.ui.graphics.lerp(OptiRootTokens.Muted, OptiRootTokens.Hp, staleT),
-                    shadow = if (staleT > 0f) androidx.compose.ui.graphics.Shadow(OptiRootTokens.Hp.copy(alpha = staleT), Offset.Zero, 8 * px) else null,
-                ),
-                modifier = Modifier
-                    .alpha(if (gearStale) 1f else 0.7f)
-                    .clickable(onClick = onGear)
-                    .semantics {
-                        role = Role.Button; contentDescription = "Settings"
-                        if (gearStale) stateDescription = GEAR_STALE_STATE
-                    }
-                    .padding(4.dp)
-                    .testTag("edit_character_button"),
-            )
+            GearButton(gearStale, animate, onGear)
         }
         Column(Modifier.padding(top = OptiDims.BARS_TOP.dp), verticalArrangement = Arrangement.spacedBy(OptiDims.BARS_GAP.dp)) {
             OptiStatBar(barFraction(character.hp, character.maxHp), HpFill, hpLabel(character.hp, character.maxHp), Modifier.testTag("hp_bar"), animate)
@@ -219,6 +199,37 @@ private fun LanternAvatar(embers: Int, onClick: () -> Unit, avatar: @Composable 
     }
 }
 
+/**
+ * #gearBtn: 18 sp muted, opacity .7, padding 4; `.stale` (css:68-69): opacity 1 and the
+ * 2 s `gearStale` pulse, muted -> hp with an 8 dp hp glow at 50 %. A function of its own, so
+ * the pulse recomposes the gear and not the whole header.
+ */
+@Composable
+private fun GearButton(stale: Boolean, animate: Boolean, onClick: () -> Unit) {
+    val staleT = if (stale && animate) {
+        val tr = rememberInfiniteTransition(label = "gearStale")
+        tr.animateFloat(0f, 1f, infiniteRepeatable(tween(1000, easing = CssEase), RepeatMode.Reverse), label = "gearStaleT").value
+    } else if (stale) 1f else 0f
+    val px = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
+    Text(
+        "⚙",
+        style = androidx.compose.ui.text.TextStyle(
+            fontSize = 18.sp,
+            color = androidx.compose.ui.graphics.lerp(OptiRootTokens.Muted, OptiRootTokens.Hp, staleT),
+            shadow = if (staleT > 0f) androidx.compose.ui.graphics.Shadow(OptiRootTokens.Hp.copy(alpha = staleT), Offset.Zero, 8 * px) else null,
+        ),
+        modifier = Modifier
+            .alpha(if (stale) 1f else 0.7f)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button; contentDescription = "Settings"
+                if (stale) stateDescription = GEAR_STALE_STATE
+            }
+            .padding(4.dp)
+            .testTag("edit_character_button"),
+    )
+}
+
 /** `.avatar` (index.html:36-38): 46 dp, radius 10, `--panel2`, line border, the face at 24 sp. */
 @Composable
 fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: Boolean = true) {
@@ -242,14 +253,17 @@ fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: 
         Row(Modifier.wrapContentWidth(unbounded = true), verticalAlignment = Alignment.CenterVertically) {
             if (bmp == null) Text(face, fontSize = OptiDims.AVATAR_SP.sp, softWrap = false, modifier = Modifier.testTag("avatar_face"))
             if (paused) {
-                val (a, dy) = if (animate) {
+                val pulse = if (animate) {
                     val tr = rememberInfiniteTransition(label = "zzz")
-                    val p = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(750, easing = CssEaseInOut), RepeatMode.Reverse), label = "zzzT").value
-                    (0.4f + 0.6f * p) to (-2f * p)
-                } else 1f to 0f
+                    tr.animateFloat(0f, 1f, infiniteRepeatable(tween(750, easing = CssEaseInOut), RepeatMode.Reverse), label = "zzzT")
+                } else null
                 Text(
                     " Zzz", fontSize = 10.sp, color = OptiRootTokens.Muted, softWrap = false,
-                    modifier = Modifier.padding(start = 2.dp).offset(y = dy.dp).alpha(a).testTag("avatar_zzz"),
+                    modifier = Modifier.padding(start = 2.dp).graphicsLayer {
+                        val p = pulse?.value
+                        alpha = if (p == null) 1f else 0.4f + 0.6f * p
+                        translationY = if (p == null) 0f else -2f * p * density
+                    }.testTag("avatar_zzz"),
                 )
             }
         }

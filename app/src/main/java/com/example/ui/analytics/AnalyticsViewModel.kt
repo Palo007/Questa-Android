@@ -1,6 +1,7 @@
 package com.example.ui.analytics
 
 import android.content.Context
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -18,6 +19,7 @@ import com.example.data.local.entities.TombstoneEntity
 import com.example.data.sync.SerializationEngine
 import com.example.ui.canonicalTagId
 import com.example.ui.tagIdIndex
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,11 +28,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -40,6 +48,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import java.io.InputStream
+import java.io.OutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -68,7 +78,7 @@ data class AnEvent(
     val taskId: String,
     val title: String,
     val type: String,
-    val repsPerTap: Int,
+    val repsPerTap: Double,
     val date: Long,
     val value: Double?,
     val scoredUp: Int,
@@ -182,7 +192,6 @@ data class AnData(
     val tasks: List<TaskEntity> = emptyList(),
     val rewards: List<RewardEntity> = emptyList(),
     val tags: List<TagEntity> = emptyList(),
-    val logs: List<EventLogEntity> = emptyList(),
     val views: List<AnView> = emptyList(),
     val metrics: List<AnMetric> = emptyList(),
     val events: List<AnEvent> = emptyList(),
@@ -191,7 +200,7 @@ data class AnData(
 )
 
 /** Opti `anMatcher` result (app.js:3478-3519). */
-class AnMatcher(val match: (AnEvent) -> Boolean, val reps: (AnEvent) -> Double, val keyword: String)
+class AnMatcher(val match: (AnEvent) -> Boolean, val reps: (AnEvent) -> Double)
 
 object AnalyticsCalc {
     const val DAY = 86_400_000L
@@ -239,7 +248,7 @@ object AnalyticsCalc {
 
     // ---- items ------------------------------------------------------------------------------------
     /** Opti `repsPerTap(title)`: the first digit run anywhere in the title, else 1. */
-    fun repsPerTap(title: String?): Int = Regex("\\d+").find(title ?: "")?.value?.toIntOrNull() ?: 1
+    fun repsPerTap(title: String?): Double = Regex("\\d+").find(title ?: "")?.value?.toDoubleOrNull() ?: 1.0
 
     /** Opti `createdMs` (app.js:3323). */
     fun createdMs(t: TaskEntity): Long =
@@ -272,13 +281,13 @@ object AnalyticsCalc {
     fun allEvents(tasks: List<TaskEntity>): List<AnEvent> {
         val out = ArrayList<AnEvent>()
         for (t in tasks) {
-            val rpt = t.repsPerTap?.takeIf { it != 0 } ?: repsPerTap(t.title)
+            val rpt = t.repsPerTap?.takeIf { it != 0 }?.toDouble() ?: repsPerTap(t.title)
             for (p in t.history) {
                 if (p.date == 0L && p.extraJson != null && !extraHasKey(p.extraJson, "date")) continue
                 val su = p.scoredUp ?: 0
                 val reps = when {
                     p.reps != null -> p.reps.toDouble()
-                    else -> extraNumber(p.extraJson, "reps") ?: (rpt * su).toDouble()
+                    else -> extraNumber(p.extraJson, "reps") ?: rpt * su
                 }
                 val repCounted = p.repCounted ?: if (extraHasKey(p.extraJson, "repCounted")) false else su > 0
                 val scored = p.scored ?: (su > 0 || p.completed == true)
@@ -311,18 +320,17 @@ object AnalyticsCalc {
 
     /** Opti `anMatcher` for a metric object (null = match nothing). */
     fun matcher(m: AnMetric?): AnMatcher {
-        if (m == null) return AnMatcher({ false }, { 0.0 }, "")
+        if (m == null) return AnMatcher({ false }, { 0.0 })
         if (m.exact && m.habits.isNotEmpty()) {
             val map = LinkedHashMap<String, Double?>()
             m.habits.forEach { map[it.id] = it.reps }
             return AnMatcher(
                 match = { e -> e.type == "habit" && map.containsKey(e.taskId) },
                 reps = { e -> val ov = map[e.taskId]; if (ov == null || e.scoredUp == 0) e.reps else ov * e.scoredUp },
-                keyword = m.keyword.lowercase(Locale.ROOT),
             )
         }
         val kw = m.keyword.trim().lowercase(Locale.ROOT)
-        return AnMatcher({ e -> e.type == "habit" && e.title.lowercase(Locale.ROOT).contains(kw) }, { it.reps }, kw)
+        return AnMatcher({ e -> e.type == "habit" && e.title.lowercase(Locale.ROOT).contains(kw) }, { it.reps })
     }
 
     /** Opti `anActiveMetric()`. */
@@ -494,10 +502,17 @@ object AnalyticsCalc {
     // Accepted divergence DIV-KT-006 (CR-KT-006): every chart (views, cumulative, compare, breakdown) fills
     // from the window start. Do NOT narrow this to the PWA's anFillDays: that was done and reverted.
 
+    /** As the web's AN_FILL_MAX_DAYS: one event with a wrong, very old date must not build a huge chart. */
+    const val FILL_MAX_DAYS = 3700L
+
+    /** The local day a chart starts on: that of [from], but at most [FILL_MAX_DAYS] before [to]. */
+    private fun firstDay(from: Long, to: Long, zone: ZoneId): Long =
+        max(localDayKey(from, zone), localDate(to, zone).minusDays(FILL_MAX_DAYS).atStartOfDay(zone).toInstant().toEpochMilli())
+
     /** Every local day key in [from, to]. */
     fun dayKeys(from: Long, to: Long, zone: ZoneId): List<Long> {
         val out = ArrayList<Long>()
-        var x = localDayKey(from, zone); val end = localDayKey(to, zone)
+        var x = firstDay(from, to, zone); val end = localDayKey(to, zone)
         while (x <= end) { out += x; x = nextLocalDay(x, zone) }
         return out
     }
@@ -506,7 +521,7 @@ object AnalyticsCalc {
     fun periodKeys(from: Long, to: Long, mode: String, zone: ZoneId): List<String> {
         val out = ArrayList<String>()
         val end = localDate(to, zone)
-        var d = localDate(from, zone).let { if (mode == "month") it.withDayOfMonth(1) else it.minusDays((it.dayOfWeek.value - 1).toLong()) }
+        var d = localDate(firstDay(from, to, zone), zone).let { if (mode == "month") it.withDayOfMonth(1) else it.minusDays((it.dayOfWeek.value - 1).toLong()) }
         while (!d.isAfter(end)) {
             out += if (mode == "month") "%04d-%02d".format(d.year, d.monthValue) else d.toString()
             d = if (mode == "month") d.plusMonths(1) else d.plusWeeks(1)
@@ -659,7 +674,7 @@ object AnalyticsCalc {
     fun snapshotHistoryBucket(v: AnView, d: AnData, from: Long, to: Long, now: Long, zone: ZoneId): AnBucket {
         if (v.group == "tag" || v.group == "type") return AnBucket.Cat(snapshotRows(v, d, now, zone))
         val items = viewItems(v, d.tasks, d.tags)
-        val mFrom = localDayKey(from, zone)
+        val mFrom = firstDay(from, to, zone)
         val mTo = localDayKey(to, zone)
         val dayMap = LinkedHashMap<Long, Double>()
         run { var x = mFrom; while (x <= mTo) { dayMap[x] = 0.0; x = nextLocalDay(x, zone) } }
@@ -671,7 +686,7 @@ object AnalyticsCalc {
             var cur = 0
             val doneKey = t.completedAt?.takeIf { it != 0L }?.let { localDayKey(it, zone) }
             // The walk before the window only feeds the running streak; skip it for other sources.
-            var x = if (v.source == "streaks" || cMs >= mFrom) localDayKey(cMs, zone) else mFrom
+            var x = if (v.source == "streaks" || cMs >= mFrom) firstDay(cMs, to, zone) else mFrom
             while (x <= mTo) {
                 val dueToday = t.type == "daily" && (t.repeat == null || t.repeat.getOrNull(jsDay(x, zone)) == true)
                 if (dueToday) { if (comp!!.contains(x)) cur++ else cur = 0 }
@@ -783,7 +798,7 @@ object AnalyticsCalc {
 
     /** Opti `anHeatmapHTML` cells: from the Monday on/before `from` to the local day of `to`. */
     fun heatmapCells(from: Long, to: Long, inten: Map<Long, Double>, maxI: Double, zone: ZoneId): List<HeatCell> {
-        val s = localDate(localDayKey(from, zone), zone)
+        val s = localDate(firstDay(from, to, zone), zone)
         val start = s.minusDays((s.dayOfWeek.value - 1).toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
         val end = localDayKey(to, zone)
         val out = ArrayList<HeatCell>()
@@ -821,10 +836,7 @@ object AnalyticsCalc {
 
     fun barTip(label: String, v: Double, locale: Locale = Locale.getDefault()) = "📊 $label\n🔁 ${loc(v, locale)} reps"
 
-    data class SparkGeom(val w: Double, val h: Double, val pts: List<Pair<Double, Double>>) {
-        fun lineD(): String = pts.mapIndexed { i, (x, y) -> (if (i > 0) "L" else "M") + fixed1(x) + " " + fixed1(y) + " " }.joinToString("")
-        fun areaD(): String = "M0 " + jsNum(h) + " " + pts.joinToString("") { (x, y) -> "L" + fixed1(x) + " " + fixed1(y) + " " } + "L" + jsNum(w) + " " + jsNum(h) + " Z"
-    }
+    data class SparkGeom(val w: Double, val h: Double, val pts: List<Pair<Double, Double>>)
 
     /** Opti `svgSpark` geometry (w 300; null when there is no data). */
     fun sparkGeom(values: List<Double>, cumulative: Boolean, h: Int): SparkGeom? {
@@ -916,8 +928,6 @@ object AnalyticsCalc {
     }
 
     // ---- event feed (Opti renderEventDetail helpers, app.js:4618-4640) ------------------------------------
-    val DIAGNOSTIC_KINDS = com.example.data.sync.EventKinds.DIAGNOSTIC_KINDS
-
     fun eventCategory(e: EventLogEntity): String = com.example.data.sync.EventKinds.category(e.kind, e.taskType)
 }
 
@@ -925,15 +935,20 @@ object AnalyticsCalc {
 interface AnPrefsStore {
     fun load(): AnPrefs
     fun save(p: AnPrefs)
+    /** Counts up when "Reset everything" emptied the store: the open screen then loads it again. */
+    val cleared: StateFlow<Int>
 }
 
 class InMemoryAnPrefsStore(private var p: AnPrefs = AnPrefs()) : AnPrefsStore {
     override fun load() = p
     override fun save(p: AnPrefs) { this.p = p }
+    override val cleared = MutableStateFlow(0)
+    fun clear() { p = AnPrefs(); cleared.update { it + 1 } }
 }
 
 class SharedPrefsAnPrefsStore(context: Context) : AnPrefsStore {
-    private val sp = context.getSharedPreferences("questa_analytics", Context.MODE_PRIVATE)
+    private val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    override val cleared: StateFlow<Int> = clearedCount
     override fun load(): AnPrefs = AnPrefs(
         fromOff = sp.getInt("fromOff", 90),
         toOff = sp.getInt("toOff", 0),
@@ -953,6 +968,17 @@ class SharedPrefsAnPrefsStore(context: Context) : AnPrefsStore {
             putBoolean("viewsTouched", p.viewsTouched)
             putString("seedMetricIds", p.seedMetricIds.joinToString(","))
         }.apply()
+    }
+
+    companion object {
+        private const val FILE = "questa_analytics"
+        private val clearedCount = MutableStateFlow(0) // one app, one file
+
+        /** For "Reset everything": without it "the views were changed" stayed, and the default views never came back. */
+        fun clear(context: Context) {
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+            clearedCount.update { it + 1 }
+        }
     }
 }
 
@@ -998,6 +1024,13 @@ class AnalyticsViewModel(
     private val writeLock = Mutex()
     @Volatile internal var lastWrite: Job? = null
     @Volatile private var afterWrite: () -> Unit = {} // only inside [write], under [writeLock]
+    private val prefsEdits = ArrayList<(AnPrefs) -> AnPrefs>() // the same; see [prefsAfterCommit]
+    private val prefsLock = Any()
+
+    /** What is typed in the open editors: kept here, so it survives a change of the tab. */
+    val viewDraft = mutableStateOf<ViewDraft?>(null)
+    val builderMetric = mutableStateOf<MetricDraft?>(null)
+    val inlineMetric = mutableStateOf<MetricDraft?>(null)
 
     private val _prefs = MutableStateFlow(prefsStore.load())
     val prefs: StateFlow<AnPrefs> = _prefs.asStateFlow()
@@ -1021,24 +1054,25 @@ class AnalyticsViewModel(
         AnMetric(seedMetricIds[1], "Zdvihy", "zdvih", false, emptyList(), JsonObject(emptyMap())),
     ).map { it.copy(raw = JsonObject(linkedMapOf("id" to JsonPrimitive(it.id), "name" to JsonPrimitive(it.name), "keyword" to JsonPrimitive(it.keyword)))) }
 
-    private val baseInputs = combine(repository.allTasks, repository.allRewards, repository.allTags, repository.allLogs) { t, r, g, l -> Inputs(t, r, g, l) }
+    private val baseInputs = combine(repository.allTasks, repository.allRewards, repository.allTags) { t, r, g -> Inputs(t, r, g) }
 
-    private data class Inputs(val tasks: List<TaskEntity>, val rewards: List<RewardEntity>, val tags: List<TagEntity>, val logs: List<EventLogEntity>)
+    private data class Inputs(val tasks: List<TaskEntity>, val rewards: List<RewardEntity>, val tags: List<TagEntity>)
 
-    /** Stored PWA views in display order (the Kotlin order list first, then createdAt). */
-    private val storedViews: StateFlow<List<CustomViewEntity>> = combine(repository.allCustomViews, _prefs) { rows, p ->
+    /** Stored PWA views in display order (the Kotlin order list first, then createdAt); null until they are read. */
+    private val storedViews: StateFlow<List<CustomViewEntity>?> = combine(repository.allCustomViews, _prefs.map { it.viewOrder }.distinctUntilChanged()) { rows, order ->
         val pwa = rows.filter { it.source != null }
-        val idx = p.viewOrder.withIndex().associate { it.value to it.index }
+        val idx = order.withIndex().associate { it.value to it.index }
         pwa.sortedWith(compareBy<CustomViewEntity> { idx[it.id] ?: Int.MAX_VALUE }.thenBy { it.createdAt })
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val data: StateFlow<AnData> = combine(baseInputs, storedViews, metricsJson, metricsLoaded, _prefs) { inp, rows, mj, loaded, p ->
-        val views = if (rows.isEmpty() && !p.viewsTouched) seedViews else rows.map(::toView)
+    val data: StateFlow<AnData> = combine(baseInputs, storedViews.filterNotNull(), metricsJson, metricsLoaded, _prefs.map { it.viewsTouched }.distinctUntilChanged()) { inp, rows, mj, loaded, touched ->
+        val views = if (rows.isEmpty() && !touched) seedViews else rows.map(::toView)
         val metrics = if (mj == null && loaded) seedMetrics else AnalyticsCalc.parseMetrics(mj)
-        AnData(inp.tasks, inp.rewards, inp.tags, inp.logs, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnData()) // reads the whole event log at every tap
+        AnData(inp.tasks, inp.rewards, inp.tags, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnData())
 
     init {
+        prefsStore.cleared.drop(1).onEach { synchronized(prefsLock) { _prefs.value = prefsStore.load() } }.launchIn(viewModelScope)
         // Metrics have no Flow; reload whenever synced data may have changed.
         combine(repository.allCustomViews, repository.allTombstones, repository.allTasks) { _, _, _ -> }
             .onEach { reloadMetrics() }.launchIn(viewModelScope)
@@ -1053,8 +1087,11 @@ class AnalyticsViewModel(
 
     private fun toView(r: CustomViewEntity) = AnView(r.id, r.name ?: r.title, r.source ?: "", r.group ?: "", r.chart ?: "", r.tags, r.types, r.metricId)
 
-    /** Atomic (CAS) so a background flag update never overwrites a concurrent order change. */
-    private fun updatePrefs(f: (AnPrefs) -> AnPrefs) { prefsStore.save(_prefs.updateAndGet(f)) }
+    /** One at a time, with the save, so a background flag update never overwrites a concurrent order change. */
+    private fun updatePrefs(f: (AnPrefs) -> AnPrefs) = synchronized(prefsLock) { _prefs.update(f); prefsStore.save(_prefs.value) }
+
+    /** For a [write] block: changes the settings only once the transaction is committed. */
+    private fun prefsAfterCommit(f: (AnPrefs) -> AnPrefs) { prefsEdits.add(f) }
 
     /**
      * ONE Room transaction: the metrics are one list in one row, and what a sync round writes
@@ -1063,7 +1100,9 @@ class AnalyticsViewModel(
      */
     private fun write(block: suspend () -> Unit): Job = queued {
         afterWrite = {}
+        prefsEdits.clear()
         repository.inTransaction { block() }
+        prefsEdits.forEach { updatePrefs(it) }
         afterWrite()
     }
 
@@ -1087,8 +1126,13 @@ class AnalyticsViewModel(
     /**
      * Opti `layout()`'s `normRange()` + `save()`, run when the tab is laid out. Opti lays out only after
      * the data is loaded, so this is a no-op on the placeholder (its 90-day span would clamp the saved range).
+     * A chosen chip (1y, All) keeps its own days: with little data they must not be stored shortened.
      */
-    fun normalize() { if (!data.value.loaded) return; val g = sliderGeom(); updatePrefs { AnalyticsCalc.normRange(it, g) } }
+    fun normalize() {
+        if (!data.value.loaded) return
+        val g = sliderGeom()
+        updatePrefs { p -> p.snap?.let { AnalyticsCalc.snapTo(p, g, it) } ?: AnalyticsCalc.normRange(p, g) }
+    }
 
     fun selectSnap(snap: String) { if (!data.value.loaded) return; val g = sliderGeom(); updatePrefs { AnalyticsCalc.snapTo(it, g, snap) } }
 
@@ -1123,7 +1167,7 @@ class AnalyticsViewModel(
             val obj = AnalyticsCalc.viewJson(v, null, null, repository.hlcClock.now())
             repository.insertCustomView(entityOf(v, obj, now + i))
         }
-        updatePrefs { it.copy(viewsTouched = true, viewOrder = seedViews.map { it.id }) }
+        prefsAfterCommit { it.copy(viewsTouched = true, viewOrder = seedViews.map { it.id }) }
         return repository.getAllCustomViewsSync().filter { it.source != null }
     }
 
@@ -1182,7 +1226,7 @@ class AnalyticsViewModel(
                 val created = nowMs()
                 val obj = AnalyticsCalc.viewJson(v, null, created, stamp, draft.metricKey)
                 repository.insertCustomView(entityOf(v, obj, created))
-                updatePrefs { it.copy(viewOrder = currentOrder(rows) + id, viewsTouched = true) }
+                prefsAfterCommit { it.copy(viewOrder = currentOrder(rows) + id, viewsTouched = true) }
             }
             afterWrite = onDone
         }
@@ -1195,7 +1239,7 @@ class AnalyticsViewModel(
             materializeViews()
             repository.insertTombstone(TombstoneEntity(id, repository.hlcClock.now()))
             repository.deleteCustomViewById(id)
-            updatePrefs { it.copy(viewOrder = it.viewOrder - id, viewsTouched = true) }
+            prefsAfterCommit { it.copy(viewOrder = it.viewOrder - id, viewsTouched = true) }
         }
     }
 
@@ -1215,7 +1259,7 @@ class AnalyticsViewModel(
             val order = currentOrder(rows).toMutableList()
             val at = draft.id?.let { order.indexOf(it) } ?: -1
             if (at >= 0) order.add(at + 1, id) else order.add(id)
-            updatePrefs { it.copy(viewOrder = order, viewsTouched = true) }
+            prefsAfterCommit { it.copy(viewOrder = order, viewsTouched = true) }
             toast("Cloned view")
         }
     }
@@ -1228,19 +1272,39 @@ class AnalyticsViewModel(
             val i = order.indexOf(id); val j = i + dir
             if (i < 0 || j < 0 || j >= order.size) return@write
             val t = order[i]; order[i] = order[j]; order[j] = t
-            updatePrefs { it.copy(viewOrder = order) }
+            prefsAfterCommit { it.copy(viewOrder = order) }
         }
     }
 
-    /** Opti `exportViews()` file text. */
-    fun exportViewsJson(): String = AnalyticsCalc.exportPayload(
-        storedViews.value.map { SerializationEngine.buildViewJson(it) }.ifEmpty {
-            if (prefs.value.viewsTouched) emptyList() else seedViews.map { AnalyticsCalc.viewJson(it, null, null, 0).let { o -> JsonObject(o - "updatedAt") } }
-        },
-        appVersion, nowMs()
-    )
+    private fun exportRows(): List<JsonObject> = storedViews.value.orEmpty().map { SerializationEngine.buildViewJson(it) }.ifEmpty {
+        if (prefs.value.viewsTouched) emptyList() else seedViews.map { AnalyticsCalc.viewJson(it, null, null, 0).let { o -> JsonObject(o - "updatedAt") } }
+    }
 
-    fun viewsCount(): Int = data.value.views.size
+    /** Opti `exportViews()` file text. */
+    fun exportViewsJson(): String = AnalyticsCalc.exportPayload(exportRows(), appVersion, nowMs())
+
+    /**
+     * Writes the views file. Android can end the app behind the file picker, so this first waits for
+     * the stored views. [open] runs off the main thread (a cloud file is slow); null is a failure.
+     */
+    fun exportViewsTo(open: () -> OutputStream?): Job = viewModelScope.launch {
+        storedViews.first { it != null }
+        val rows = exportRows()
+        val text = AnalyticsCalc.exportPayload(rows, appVersion, nowMs())
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { open()?.use { it.write(text.toByteArray()); true } ?: false }.getOrDefault(false)
+        }
+        toast(if (ok) "Views exported (${rows.size})" else "Export failed")
+    }
+
+    /** Reads a views file, off the main thread as well. [onBadFile]: it could not be read or holds no views. */
+    fun importViewsFrom(open: () -> InputStream?, onBadFile: () -> Unit): Job = viewModelScope.launch {
+        val text = withContext(Dispatchers.IO) { runCatching { open()?.use { it.readBytes().decodeToString() } }.getOrNull() }
+        data.first { it.loaded } // the limit of 20 counts the stored views
+        val r = text?.let { importViewsJson(it) }
+        if (r == null) onBadFile()
+        else toast("Imported ${r.first} view" + (if (r.first == 1) "" else "s") + (if (r.second > 0) " · ${r.second} skipped (max 20)" else ""))
+    }
 
     /** Opti `importViews()`. Returns (imported, capped), or null when the file is not a views file. */
     fun importViewsJson(text: String, onDone: (Int, Int) -> Unit = { _, _ -> }): Pair<Int, Int>? {
@@ -1269,7 +1333,7 @@ class AnalyticsViewModel(
                     "createdAt" to JsonPrimitive(created), "updatedAt" to JsonPrimitive(repository.hlcClock.now())))
                 repository.insertCustomView(entityOf(v, obj, created))
             }
-            updatePrefs { it.copy(viewOrder = currentOrder(rows) + toAdd.map { it.id }, viewsTouched = true) }
+            prefsAfterCommit { it.copy(viewOrder = currentOrder(rows) + toAdd.map { it.id }, viewsTouched = true) }
             afterWrite = { onDone(n, capped) }
         }
         return n to capped
@@ -1297,7 +1361,9 @@ class AnalyticsViewModel(
         val keyword = if (d.exact) d.keyword else d.keyword.trim()
         if (d.exact) { if (d.habits.isEmpty()) { toast("Pick at least one habit"); return false } }
         else if (keyword.isEmpty()) { toast("Keyword required"); return false }
-        val habits = d.habits.map { (id, r) -> AnMetricHabit(id, if (r.isEmpty()) null else (r.trim().toDoubleOrNull() ?: Double.NaN)) }
+        // a decimal comma is what a German keyboard gives; reps of a hidden list (keyword metric) stop nothing
+        val habits = d.habits.map { (id, r) -> AnMetricHabit(id, r.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }) }
+        if (d.exact && habits.indices.any { habits[it].reps == null && d.habits[it].second.isNotBlank() }) { toast("Reps must be a number"); return false }
         write {
             val list = materializeMetrics()
             val stamp = repository.hlcClock.now()
@@ -1313,7 +1379,7 @@ class AnalyticsViewModel(
             val enc = SerializationEngine.encodeJsonArray(JsonArray(list))
             repository.saveMetricsExtrasJson(enc)
             metricsJson.value = enc; metricsLoaded.value = true
-            if (makeActive && i < 0) updatePrefs { it.copy(activeMetric = id) }
+            if (makeActive && i < 0) prefsAfterCommit { it.copy(activeMetric = id) }
             afterWrite = { onSaved(id) }
         }
         return true
@@ -1328,7 +1394,7 @@ class AnalyticsViewModel(
             repository.saveMetricsExtrasJson(enc)
             metricsJson.value = enc; metricsLoaded.value = true
             val first = (list.firstOrNull()?.get("id") as? JsonPrimitive)?.contentOrNull
-            if (prefs.value.activeMetric == mid || prefs.value.activeMetric == null) updatePrefs { it.copy(activeMetric = first) }
+            if (prefs.value.activeMetric == mid || prefs.value.activeMetric == null) prefsAfterCommit { it.copy(activeMetric = first) }
             afterWrite = { onDone(first) }
         }
     }

@@ -128,6 +128,17 @@ class AnViewsRoundTripTest : AnalyticsVmTestBase() {
     }
 
     @Test
+    fun `after Reset everything the open tab has the default views again`() {
+        seedG1("typical"); newVm(); idle()
+        assertTrue(store.load().viewsTouched)
+        runBlocking { repo.getAllCustomViewsSync().forEach { repo.deleteCustomViewById(it.id) } }
+        assertTrue("no views, as after the wipe", vm.data.value.views.isEmpty())
+        store.clear(); idle()
+        assertTrue("the default views", vm.data.value.views.isNotEmpty())
+        assertTrue(!vm.prefs.value.viewsTouched)
+    }
+
+    @Test
     fun `editing a view keeps its keys and order and stamps updatedAt from the HLC`() {
         val g1 = seedG1("typical").getValue("views").jsonArray[0].jsonObject
         newVm()
@@ -252,6 +263,50 @@ class AnViewsRoundTripTest : AnalyticsVmTestBase() {
         assertTrue(out.getValue("exportedAt").jsonPrimitive.content.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z""")))
         assertEquals(CanonicalJson.stringify(wireAn().getValue("views")), CanonicalJson.stringify(out.getValue("views")))
         assertTrue(vm.exportViewsJson().contains("\n  \"views\": ["))
+    }
+
+    @Test
+    fun `exporting to a file that cannot be opened or written says so`() = runBlocking {
+        seedG1("typical")
+        newVm()
+        vm.exportViewsTo { null }.join()
+        assertEquals("Export failed", vm.messages.value)
+        vm.consumeMessage()
+        vm.exportViewsTo { throw java.io.IOException("no space") }.join()
+        assertEquals("Export failed", vm.messages.value)
+        val out = java.io.ByteArrayOutputStream()
+        vm.exportViewsTo { out }.join()
+        assertEquals("Views exported (1)", vm.messages.value)
+        assertEquals(CanonicalJson.stringify(wireAn().getValue("views")),
+            CanonicalJson.stringify(Json.parseToJsonElement(out.toString("UTF-8")).jsonObject.getValue("views")))
+    }
+
+    @Test
+    fun `importing from a file reports the count, a file that cannot be read is a bad file`() = runBlocking {
+        seedG1("typical")
+        newVm()
+        var bad = 0
+        vm.importViewsFrom({ null }, onBadFile = { bad++ }).join()
+        vm.importViewsFrom({ "not json".byteInputStream() }, onBadFile = { bad++ }).join()
+        assertEquals(2, bad)
+        vm.importViewsFrom({ """[{"name":"A","source":"reps"}]""".byteInputStream() }, onBadFile = { bad++ }).join()
+        assertEquals("Imported 1 view", vm.messages.value)
+        assertEquals(2, bad)
+        assertEquals(2, wireAn().getValue("views").jsonArray.size)
+    }
+
+    @Test
+    fun `reps with a decimal comma are kept, reps that are no number are not dropped silently`() = runBlocking {
+        repo.saveMetricsExtrasJson("[]")
+        newVm(); vm.reloadMetrics(); idle()
+        val draft = MetricDraft(name = "A", exact = true, habits = listOf("h1" to "abc"))
+        assertFalse(vm.saveMetric(draft))
+        assertEquals("Reps must be a number", vm.messages.value)
+        idle()
+        assertEquals("[]", repo.getMetricsExtrasJson())
+        assertTrue(vm.saveMetric(draft.copy(habits = listOf("h1" to "2,5", "h2" to " "))))
+        val m = wireAn().getValue("metrics").jsonArray.single().jsonObject
+        assertEquals("""[{"id":"h1","reps":2.5},{"id":"h2","reps":null}]""", CanonicalJson.stringify(m.getValue("habits")))
     }
 
     private fun restart() {

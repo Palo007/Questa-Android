@@ -69,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -94,6 +95,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -188,8 +192,9 @@ fun TaskEditSheet(
     var reminderDraft by remember { mutableStateOf(ReminderEditorRules.draftFrom(task?.reminders, SystemReminderClock.nowMs())) }
 
     // Checklist state
-    var checklistItems by remember { mutableStateOf(task?.checklist ?: emptyList()) }
+    var checklistItems by remember { mutableStateOf(EditorTitleRules.withUniqueIds(task?.checklist ?: emptyList())) }
     var newChecklistItemText by remember { mutableStateOf("") }
+    var subtasksAdded by remember { mutableIntStateOf(0) } // each one scrolls the list to the new row
 
     val initialDraft = remember {
         EditSheetDraft(
@@ -210,7 +215,8 @@ fun TaskEditSheet(
         )
     }
     val isDirtyNow: () -> Boolean = {
-        isEditSheetDirty(
+        // A subtask typed but not added yet is a change too: Save keeps it.
+        newChecklistItemText.isNotBlank() || isEditSheetDirty(
             initialDraft,
             EditSheetDraft(
                 title = titleField.text,
@@ -241,10 +247,24 @@ fun TaskEditSheet(
 
     BackHandler(enabled = isDirtyNow() && !showDiscardConfirm) { showDiscardConfirm = true }
 
+    val addPendingSubtask: () -> Unit = {
+        if (newChecklistItemText.isNotEmpty()) {
+            checklistItems = checklistItems + ChecklistItem(
+                id = UUID.randomUUID().toString(),
+                text = newChecklistItemText,
+                done = false
+            )
+            newChecklistItemText = ""
+            subtasksAdded++
+        }
+    }
+
     // One save path for both Save buttons and Enter (Opti onSheetKeydown -> saveTask, app.js:5961-5973).
     // The keyboard is closed first, as Opti's closeSheet removes the focused input.
     // WP-8.22-A: a blank title saves as "Untitled" and blank subtasks are dropped (app.js:6049, 6057).
+    // A subtask still in the "Add item" field is saved with the task, as Opti's typed row is.
     val saveNow: () -> Unit = {
+        addPendingSubtask()
         keyboard?.hide()
         onSave(
             type,
@@ -264,16 +284,6 @@ fun TaskEditSheet(
         )
     }
     val cancelNow: () -> Unit = { if (isDirtyNow()) showDiscardConfirm = true else onDismiss() }
-    val addPendingSubtask: () -> Unit = {
-        if (newChecklistItemText.isNotEmpty()) {
-            checklistItems = checklistItems + ChecklistItem(
-                id = UUID.randomUUID().toString(),
-                text = newChecklistItemText,
-                done = false
-            )
-            newChecklistItemText = ""
-        }
-    }
     val isSaved = task != null && task.id.isNotEmpty()
 
     // Accordion: the key of the one open property row, or null.
@@ -288,7 +298,8 @@ fun TaskEditSheet(
     }.collectAsState(emptyList())
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        // system Back inside the sheet's own window lands here: ask before losing changes
+        onDismissRequest = cancelNow,
         sheetState = sheetState,
         containerColor = C.SheetBg,
         contentColor = C.Ink,
@@ -448,6 +459,9 @@ fun TaskEditSheet(
                     // Drag-to-reorder (P12/2b): small drag handle, immediate pickup (detectReorder),
                     // scoped to this task's in-memory checklist working copy only.
                     val checklistListState = rememberLazyListState()
+                    LaunchedEffect(subtasksAdded) {
+                        if (subtasksAdded > 0 && checklistItems.isNotEmpty()) checklistListState.animateScrollToItem(checklistItems.lastIndex)
+                    }
                     val checklistReorderState = rememberReorderableLazyListState(
                         listState = checklistListState,
                         onMove = { from, to -> reorderMove(checklistItems, from, to, checklistListState)?.let { checklistItems = it } }
@@ -553,12 +567,12 @@ fun TaskEditSheet(
                             onValueChange = { newChecklistItemText = it },
                             // Opti subtask rows are <input>s inside #sheet, so Enter there saves the
                             // task with the typed row (onSheetKeydown). Here the typed row is the
-                            // pending text: add it, then save.
+                            // pending text: saveNow adds it, then saves.
                             singleLine = true,
                             textStyle = TextStyle(fontSize = 14.sp, color = C.Ink),
                             cursorBrush = SolidColor(C.Accent),
                             keyboardOptions = OptiKeyboard.TextDone,
-                            keyboardActions = KeyboardActions(onDone = { addPendingSubtask(); saveNow() }),
+                            keyboardActions = KeyboardActions(onDone = { saveNow() }),
                             decorationBox = { inner ->
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                     if (newChecklistItemText.isEmpty()) {
@@ -1013,6 +1027,7 @@ private fun TagsEditor(
                     .clip(chipShape)
                     .background(if (isSelected) tagColor.copy(alpha = 0x33 / 255f) else Color.Transparent)
                     .border(1.dp, if (isSelected) tagColor else C.Line, chipShape)
+                    .semantics { toggleableState = ToggleableState(isSelected) }
                     .combinedClickable(
                         role = Role.Checkbox,
                         onLongClickLabel = "Delete tag",

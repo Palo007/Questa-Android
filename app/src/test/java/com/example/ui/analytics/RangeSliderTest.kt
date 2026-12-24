@@ -70,6 +70,25 @@ class RangeSliderTest {
     }
 
     @Test
+    fun `an event with a date in seconds does not build more than 3700 days`() {
+        val z = java.time.ZoneId.of("Europe/Bratislava")
+        val old = 1_700_000_000L // seconds read as ms: January 1970
+        val days = AnalyticsCalc.dayKeys(old, now, z)
+        assertEquals(3701, days.size)
+        assertEquals(AnalyticsCalc.localDayKey(now, z), days.last())
+        assertEquals(true, AnalyticsCalc.periodKeys(old, now, "week", z).size <= 530)
+        assertEquals(true, AnalyticsCalc.periodKeys(old, now, "month", z).size <= 123)
+        assertEquals(true, AnalyticsCalc.heatmapCells(old, now, emptyMap(), 1.0, z).size <= 3707) // from the Monday before
+        // far before 1970, and the views on open items, streaks and tag counts
+        assertEquals(3701, AnalyticsCalc.dayKeys(-9_000_000_000_000_000L, now, z).size)
+        val v = AnView("v", "Open", "incomplete", "day", "line")
+        val b = AnalyticsCalc.snapshotHistoryBucket(v, AnData(), old, now, now, z) as AnBucket.Day
+        assertEquals(3701, b.series.size)
+        // a normal range is not cut
+        assertEquals(401, AnalyticsCalc.dayKeys(now - 400 * day, now, z).size)
+    }
+
+    @Test
     fun `the range label is yyyy-MM-dd arrow yyyy-MM-dd`() {
         val z = java.time.ZoneId.of("Europe/Bratislava")
         val from = java.time.LocalDate.of(2026, 6, 22).atStartOfDay(z).toInstant().toEpochMilli() + 5

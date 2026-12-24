@@ -80,6 +80,8 @@ class DefaultResetSteps(
     private val purge: (suspend (String) -> Unit)? = null,
     /** Empties the database of The Lantern Road. */
     private val wipeGame: suspend () -> Unit = {},
+    /** Forgets the local settings of the statistics (order of the views, chosen metric and range). */
+    private val clearAnalyticsPrefs: () -> Unit = {},
 ) : ResetSteps {
     override suspend fun isLinked(): Boolean = linked()
 
@@ -123,6 +125,7 @@ class DefaultResetSteps(
     override suspend fun wipeData() {
         withContext(Dispatchers.IO) { database.clearAllTables() }
         wipeGame() // the class, the embers and the story belong to what was erased
+        clearAnalyticsPrefs() // after the tables: a view that is still there marks the views as changed again
         syncDataStore.saveMonthlyBackups(emptyList())
         backupPrefs.resetToFresh()
         repository.stampLocalSaved()

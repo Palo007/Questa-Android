@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +81,7 @@ fun AttachmentViewer(
     }
     FullWindow(onDismiss = onDismiss) {
         val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, attachments.size - 1)) { attachments.size }
-        val scales = remember { mutableStateMapOf<Int, Float>() }
+        val scales = remember { mutableStateMapOf<String, Float>() }
         val drag = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
         var heightPx by remember { mutableFloatStateOf(1f) }
@@ -96,18 +97,20 @@ fun AttachmentViewer(
         ) {
             HorizontalPager(
                 state = pager,
-                userScrollEnabled = !ZoomMath.isZoomed(scales[current] ?: 1f),
+                userScrollEnabled = !ZoomMath.isZoomed(scales[attachments[current].id] ?: 1f),
                 key = { attachments[it].id },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { translationY = drag.value },
             ) { page ->
+                // The zoom belongs to the image, not to its place: another image moves up when one is removed.
+                val shown = attachments[page]
                 ZoomablePage(
                     repo = repo,
-                    attachment = attachments[page],
+                    attachment = shown,
                     active = page == pager.currentPage,
                     description = stringResource(R.string.attach_viewer_image, page + 1, attachments.size),
-                    onScale = { scales[page] = it },
+                    onScale = { scales[shown.id] = it },
                     onDrag = { dy -> scope.launch { drag.snapTo(dy) } },
                     onDragEnd = { dy ->
                         if (ZoomMath.shouldDismiss(dy, heightPx)) onDismiss()
@@ -161,7 +164,8 @@ private fun ZoomablePage(
     var t by remember { mutableStateOf(ZoomMath.Transform(1f, Offset.Zero)) }
     val content = bitmap?.let { Size(it.width.toFloat(), it.height.toFloat()) }
         ?: Size(attachment.w.toFloat(), attachment.h.toFloat())
-    val fitted = ZoomMath.fit(content, box)
+    // Read live by the gestures below: the full image arriving must not cut off a pinch or drag.
+    val fitted by rememberUpdatedState(ZoomMath.fit(content, box))
 
     LaunchedEffect(t.scale) { onScale(t.scale) }
     LaunchedEffect(active) { if (!active) t = ZoomMath.Transform(1f, Offset.Zero) }
@@ -170,43 +174,49 @@ private fun ZoomablePage(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { box = it.toSize() }
-            .pointerInput(fitted, box) {
+            .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = { p -> t = ZoomMath.doubleTap(t, p, fitted, box) })
             }
-            .pointerInput(fitted, box) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     val slop = viewConfiguration.touchSlop
                     var total = Offset.Zero
                     var dismissing = false
                     var dy = 0f
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val fingers = ev.changes.count { it.pressed }
-                        if (fingers == 0) break
-                        val pan = ev.calculatePan()
-                        val zoom = ev.calculateZoom()
-                        if (dismissing) {
-                            dy = max(0f, dy + pan.y)
-                            onDrag(dy)
-                            ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                        } else if (fingers >= 2 || ZoomMath.isZoomed(t.scale)) {
-                            if (zoom != 1f || pan != Offset.Zero) {
-                                t = ZoomMath.applyGesture(t, ev.calculateCentroid(useCurrent = false), pan, zoom, fitted, box)
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        } else {
-                            // 1x, one finger: horizontal moves stay with the pager.
-                            total += pan
-                            if (ZoomMath.isDismissDrag(total, slop)) {
-                                dismissing = true
-                                dy = total.y
+                    var lifted = false
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val fingers = ev.changes.count { it.pressed }
+                            if (fingers == 0) break
+                            val pan = ev.calculatePan()
+                            val zoom = ev.calculateZoom()
+                            if (dismissing) {
+                                dy = max(0f, dy + pan.y)
                                 onDrag(dy)
                                 ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                            } else if (fingers >= 2 || ZoomMath.isZoomed(t.scale)) {
+                                if (zoom != 1f || pan != Offset.Zero) {
+                                    t = ZoomMath.applyGesture(t, ev.calculateCentroid(useCurrent = false), pan, zoom, fitted, box)
+                                    ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } else {
+                                // 1x, one finger: horizontal moves stay with the pager.
+                                total += pan
+                                if (ZoomMath.isDismissDrag(total, slop)) {
+                                    dismissing = true
+                                    dy = total.y
+                                    onDrag(dy)
+                                    ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
                             }
                         }
+                        lifted = true
+                    } finally {
+                        // cut off before the finger lifted: slide back instead of staying half way down
+                        if (dismissing) onDragEnd(if (lifted) dy else 0f)
                     }
-                    if (dismissing) onDragEnd(dy)
                 }
             }
             .semantics { contentDescription = description },
@@ -226,7 +236,7 @@ private fun ZoomablePage(
                         translationY = t.offset.y
                     },
             )
-            fullImg == Decoded.Failed && thumbImg == Decoded.Failed -> Icon(
+            fullImg is Decoded.Failed && thumbImg is Decoded.Failed -> Icon(
                 Icons.Outlined.HideImage,
                 contentDescription = stringResource(R.string.attach_missing),
                 tint = Color.White.copy(alpha = 0.6f),

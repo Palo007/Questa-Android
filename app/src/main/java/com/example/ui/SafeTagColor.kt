@@ -13,12 +13,15 @@ val TagColorFallback = Color(0xFF888888)
  * DEC-16: the PWA renders the colour as CSS, so hex is read in CSS order like the PWA:
  * `#rgb` -> `#rrggbb`, `#rgba` -> `#rrggbbaa`, and CSS `#rrggbbaa` -> Android `#aarrggbb`.
  */
-fun safeTagColor(raw: String?): Color {
-    if (raw.isNullOrBlank()) return TagColorFallback
+fun safeTagColor(raw: String?): Color = parseTagColor(raw) ?: TagColorFallback
+
+/** The same reading as [safeTagColor], null when there is no colour in [raw]: the one parser for tag colours. */
+fun parseTagColor(raw: String?): Color? {
+    if (raw.isNullOrBlank()) return null
     return try {
         Color(android.graphics.Color.parseColor(cssHexToAndroid(raw.trim())))
     } catch (e: IllegalArgumentException) {
-        TagColorFallback
+        null
     }
 }
 

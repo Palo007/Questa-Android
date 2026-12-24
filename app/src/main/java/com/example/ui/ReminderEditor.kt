@@ -24,7 +24,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.reminders.LocalNow
 import com.example.reminders.ReminderEditorRules
+import com.example.reminders.SystemReminderClock
+import java.util.TimeZone
 import com.example.ui.theme.EditSheetColors as C
 
 /**
@@ -62,11 +65,12 @@ fun ReminderSection(
                     ReminderRow(Icons.Outlined.CalendarToday, "On") {
                         ValuePill(reminderDateLabel(value.date) ?: value.date, Modifier.testTag("reminderDate")) {
                             val p = value.date.split("-").mapNotNull { it.toIntOrNull() }
-                            if (p.size == 3) {
-                                DatePickerDialog(context, { _, y, mo, d ->
-                                    onChange(value.copy(date = "$y-${pad2(mo + 1)}-${pad2(d)}"))
-                                }, p[0], p[1] - 1, p[2]).show()
-                            }
+                            // A stored date that is no date opens on today, so it can be replaced.
+                            val now = LocalNow.of(SystemReminderClock.nowMs(), TimeZone.getDefault())
+                            val (y0, m0, d0) = if (p.size == 3) p else now.dateDash.split("-").map { it.toInt() }
+                            DatePickerDialog(context, { _, y, mo, d ->
+                                onChange(value.copy(date = "$y-${pad2(mo + 1)}-${pad2(d)}"))
+                            }, y0, m0 - 1, d0).show()
                         }
                         Spacer(Modifier.width(8.dp))
                         ValuePill(time, Modifier.testTag("reminderTime"), pickTime)

@@ -1,5 +1,9 @@
 package com.example.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onNodeWithText
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -218,5 +222,34 @@ class BulkSelectUiTest {
         }
         rule.onNodeWithTag("habit_body_h1").performClick()
         assertTrue(edited)
+    }
+
+    @Test fun `tag sheet keeps the choice when a sync changes the tags`() {
+        val health = tag("t1", "health", "#4CAF50")
+        val work = tag("t2", "work", "#FF0000")
+        var known by mutableStateOf(listOf(health, work))
+        var applied: Pair<Set<String>, Set<String>>? = null
+        rule.setContent {
+            BulkTagSheet(
+                knownTags = known,
+                selectedTagLists = listOf(listOf("t1")),
+                onApply = { add, remove -> applied = add to remove },
+                onDismiss = {},
+            )
+        }
+        rule.onNodeWithTag("bulk_tag_add_work").performClick()
+        known = listOf(health, work, tag("t3", "home", "#0000FF"))
+        rule.waitForIdle()
+        rule.onNodeWithTag("bulk_tag_apply").performClick()
+        assertEquals(setOf("t2") to emptySet<String>(), applied)
+    }
+
+    @Test fun `delete dialog counts one task without an s`() {
+        var count by mutableStateOf(1)
+        rule.setContent { BulkDeleteDialog(count = count, onConfirm = {}, onDismiss = {}) }
+        rule.onNodeWithText("Delete 1 task?").assertExists()
+        count = 2
+        rule.waitForIdle()
+        rule.onNodeWithText("Delete 2 tasks?").assertExists()
     }
 }

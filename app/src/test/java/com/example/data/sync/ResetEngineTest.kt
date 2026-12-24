@@ -103,15 +103,18 @@ class ResetEngineTest : Wp89TestBase() {
         var purged: String? = null
         var disconnected = 0
         var gameWiped = 0
+        var tasksAtClear = -1
         val steps = DefaultResetSteps(
             database = d.db, repository = d.repository, syncDataStore = d.syncDataStore, prefs = d.prefsStore,
             backupPrefs = d.backupPrefs, linked = { true },
             disconnectFn = { disconnected++; d.tokens.clear(); d.syncDataStore.clearForDisconnect() }, // no revoke call (no network)
             purge = { purged = it },
             wipeGame = { gameWiped++ },
+            clearAnalyticsPrefs = { tasksAtClear = runBlocking { d.repository.getAllTasksSync().size } },
         )
         ResetEngine(steps).resetEverything()
 
+        assertEquals("the settings of the statistics are cleared, after the tables", 0, tasksAtClear)
         assertEquals("dev-reset", purged)
         assertEquals("the game goes too", 1, gameWiped)
         assertEquals(1, disconnected)

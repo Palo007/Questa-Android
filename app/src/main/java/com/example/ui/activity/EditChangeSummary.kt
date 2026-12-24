@@ -20,9 +20,7 @@ import kotlinx.serialization.json.doubleOrNull
  */
 object EditChangeSummary {
     fun parts(payloadJson: String?): List<String> {
-        val changes = payloadJson?.let { p ->
-            runCatching { (Json.parseToJsonElement(p) as? JsonObject)?.get("changes") as? JsonArray }.getOrNull()
-        } ?: return emptyList()
+        val changes = changesOf(payloadJson) ?: return emptyList()
         return changes.mapNotNull { el ->
             val c = el as? JsonObject ?: return@mapNotNull null
             val field = c.str("field")

@@ -1,5 +1,6 @@
 package com.example.ui.visuals
 
+import androidx.compose.ui.test.performTextInput
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
@@ -166,5 +167,30 @@ class ComponentVisualsTest {
         rule.onNodeWithText(RyaText.note(true)).assertIsDisplayed()
         rule.onNodeWithTag("rya_item_d1").performClick()
         assertEquals(listOf("d1"), toggled)
+    }
+
+    @Test fun `typing over the tapped 0 gives the typed number`() {
+        var committed: Int? = null
+        rule.setContent { RepSheet("Push-ups", positive = true, onClose = {}, onCommit = { committed = it }) }
+        rule.onNodeWithTag("bulk_reps_input").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bulk_reps_input").performTextInput("5")
+        rule.onNodeWithTag("bulk_reps_input").assertTextEquals("5")
+        rule.onNodeWithTag("confirm_bulk_reps_button").performClick()
+        assertEquals(5, committed)
+    }
+
+    @Test fun `minus rep sheet takes a number without the minus sign`() {
+        var committed: Int? = null
+        rule.setContent { RepSheet("Snacks", positive = false, onClose = {}, onCommit = { committed = it }) }
+        rule.onNodeWithTag("bulk_reps_input").performTextReplacement("5")
+        rule.onNodeWithTag("confirm_bulk_reps_button").performClick()
+        assertEquals(-5, committed)
+    }
+
+    @Test fun `rep sheet shows the number it logs when more than 9999 is typed`() {
+        rule.setContent { RepSheet("Push-ups", positive = true, onClose = {}, onCommit = {}) }
+        rule.onNodeWithTag("bulk_reps_input").performTextReplacement("123456")
+        rule.onNodeWithTag("bulk_reps_input").assertTextEquals("9999")
     }
 }

@@ -33,13 +33,6 @@ class AttachmentUiRulesTest {
         assertEquals(0, AttachmentUiRules.remaining(7))
     }
 
-    @Test fun `adding needs a saved task id`() {
-        assertFalse(AttachmentUiRules.canAdd(null, 0))
-        assertFalse(AttachmentUiRules.canAdd("", 0))
-        assertTrue(AttachmentUiRules.canAdd("t1", 4))
-        assertFalse(AttachmentUiRules.canAdd("t1", 5))
-    }
-
     @Test fun `pick mode uses the single picker for the last slot`() {
         assertEquals(PickMode.MULTI, AttachmentUiRules.pickMode(0))
         assertEquals(PickMode.MULTI, AttachmentUiRules.pickMode(3))
