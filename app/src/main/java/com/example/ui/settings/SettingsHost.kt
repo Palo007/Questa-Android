@@ -87,7 +87,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } ?: throw java.io.IOException("The file could not be opened")
+                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened")
                 vm.beginImport(text)
             } catch (e: Exception) {
                 Toast.makeText(context, "Import Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()

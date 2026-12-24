@@ -399,8 +399,10 @@ class SectionImporter(
             val prefsTouched = full && replacing || (Section.PREFS in keys && ExportSections.has(Section.PREFS, data))
             if (prefsTouched) writeExtras(tgt, if (full && replacing) tgt else null)
             if (Section.EVENTS in keys && data["events"] is JsonArray) {
-                val u = unionAddEvents((data["events"] as JsonArray).mapNotNull { it as? JsonObject })
-                eventsAdded = u.added; eventsSkipped = u.skipped; eventsFailed = u.failed
+                val rows = data["events"] as JsonArray
+                val events = rows.filterIsInstance<JsonObject>()
+                val u = unionAddEvents(events)
+                eventsAdded = u.added; eventsSkipped = u.skipped; eventsFailed = u.failed + rows.size - events.size
             }
             if (applied || prefsTouched) repository.stampLocalSaved()
             // The settings are no part of the transaction: written last, a failed import leaves them as they were.
@@ -508,7 +510,7 @@ class SectionImporter(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // best-effort per record, as the pre-Stage-8 import
+                failed++ // the others are still imported
             }
         }
         return UnionAdd(added, skipped, failed)

@@ -479,8 +479,8 @@ object SerializationEngine {
 
     fun parseChecklistItem(obj: JsonObject): ChecklistItem {
         return ChecklistItem(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            text = (obj["text"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            text = (obj["text"] as? JsonPrimitive)?.contentOrNull ?: "",
             done = (obj["done"] as? JsonPrimitive)?.booleanOrNull ?: false,
             touchedAt = (obj["touchedAt"] as? JsonPrimitive)?.longOrNull,
             extraJson = encodeExtraJson(obj)
@@ -566,9 +566,9 @@ object SerializationEngine {
     fun parseCharacterEntity(obj: JsonObject): CharacterEntity {
         return CharacterEntity(
             id = 1,
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "Adventurer",
-            face = (obj["face"] as? JsonPrimitive)?.content ?: "🧙",
-            cls = (obj["cls"] as? JsonPrimitive)?.content ?: "Warrior",
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "Adventurer",
+            face = (obj["face"] as? JsonPrimitive)?.contentOrNull ?: "🧙",
+            cls = (obj["cls"] as? JsonPrimitive)?.contentOrNull ?: "Warrior",
             lvl = (obj["lvl"] as? JsonPrimitive)?.intOrNull ?: 1,
             xp = (obj["xp"] as? JsonPrimitive)?.intOrNull ?: 0,
             hp = (obj["hp"] as? JsonPrimitive)?.doubleOrNull ?: 50.0,
@@ -802,11 +802,11 @@ object SerializationEngine {
         } ?: emptyList()
 
         return TaskEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            type = (obj["type"] as? JsonPrimitive)?.content ?: "todo",
-            title = (obj["title"] as? JsonPrimitive)?.content ?: "Untitled",
-            notes = (obj["notes"] as? JsonPrimitive)?.content ?: "",
-            difficulty = (obj["difficulty"] as? JsonPrimitive)?.content ?: "easy",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            type = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: "todo",
+            title = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Untitled",
+            notes = (obj["notes"] as? JsonPrimitive)?.contentOrNull ?: "",
+            difficulty = (obj["difficulty"] as? JsonPrimitive)?.contentOrNull ?: "easy",
             value = (obj["value"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
             done = (obj["done"] as? JsonPrimitive)?.booleanOrNull ?: false,
             // v7 (D9): null = absent.
@@ -861,13 +861,13 @@ object SerializationEngine {
 
     fun parseRewardEntity(obj: JsonObject): RewardEntity {
         return RewardEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            title = (obj["title"] as? JsonPrimitive)?.content ?: "Untitled",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            title = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Untitled",
             // [DEFERRED_OPEN_QUESTION] review 45 finding 1: an infinite cost goes on the wire as
             // `"cost":null` (as Opti's JSON.stringify). Opti then shows "null gold" and buys it for
             // Number(null)=0; this read falls back to 10. Kept as is until cost can hold null.
             cost = (obj["cost"] as? JsonPrimitive)?.doubleOrNull ?: 10.0,
-            notes = (obj["notes"] as? JsonPrimitive)?.content ?: "",
+            notes = (obj["notes"] as? JsonPrimitive)?.contentOrNull ?: "",
             createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             extraJson = encodeExtraJson(obj)
@@ -887,9 +887,9 @@ object SerializationEngine {
 
     fun parseTagEntity(obj: JsonObject): TagEntity {
         return TagEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "",
-            color = (obj["color"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: UUID.randomUUID().toString(),
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "",
+            color = (obj["color"] as? JsonPrimitive)?.contentOrNull ?: "",
             createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
             extraJson = encodeExtraJson(obj)
@@ -907,8 +907,8 @@ object SerializationEngine {
 
     fun parseDeviceEntity(obj: JsonObject): DeviceEntity {
         return DeviceEntity(
-            id = (obj["id"] as? JsonPrimitive)?.content ?: "",
-            name = (obj["name"] as? JsonPrimitive)?.content ?: "",
+            id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: "",
+            name = (obj["name"] as? JsonPrimitive)?.contentOrNull ?: "",
             updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
             extraJson = encodeExtraJson(obj)
         )
@@ -1211,7 +1211,7 @@ object SerializationEngine {
         val deletionsList = detokSnap["deletions"] as? JsonArray ?: jsonArrayOf()
         val deletions = deletionsList.map { item ->
             val obj = item as JsonObject
-            val id = (obj["id"] as? JsonPrimitive)?.content ?: ""
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: ""
             val at = (obj["at"] as? JsonPrimitive)?.longOrNull ?: 0L
             id to at
         }.filter { it.first.isNotEmpty() }

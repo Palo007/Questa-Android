@@ -161,7 +161,7 @@ class TieredBackupEngine(
             states[t] = st.copy(idx = (slot + 1) % t.count, lastTs = now)
             prefs.saveTierStates(states)
             saveLastExportTs(clock())
-            logExport("Auto Backup (" + t.prefix + ")", "Uploaded $path to Dropbox")
+            try { logExport("Auto Backup (" + t.prefix + ")", "Uploaded $path to Dropbox") } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the backup itself is there */ }
             return true
         } catch (e: CancellationException) {
             throw e
