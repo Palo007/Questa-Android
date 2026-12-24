@@ -33,6 +33,15 @@ class GrKeyTest {
         assertEquals(CanonicalJson.stringify(src), CanonicalJson.stringify(SerializationEngine.buildTaskJson(t)))
     }
 
+    /** F32: the streak mark is written after the known keys and read back; without it nothing is added. */
+    @Test
+    fun streakMarkRoundTrips() {
+        val t = TaskEntity(id = "t", type = "daily", title = "T", gr = gr.copy(st = 0), createdAt = 1L, updatedAt = 1L)
+        val json = SerializationEngine.buildTaskJson(t)
+        assertEquals("""{"xp":10,"gold":1.5,"mp":2,"delta":0.25,"st":0}""", CanonicalJson.stringify(json.getValue("_gr")))
+        assertEquals(0, SerializationEngine.parseTaskEntity(json).gr!!.st)
+    }
+
     @Test
     fun uncompletedTaskKeepsExplicitNull() {
         val src = Json.parseToJsonElement(

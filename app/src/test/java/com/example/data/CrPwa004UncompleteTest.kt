@@ -89,6 +89,11 @@ class CrPwa004UncompleteTest {
     private fun withNullGr(o: JsonObject): JsonObject =
         if (o.containsKey("_gr")) o else JsonObject(o + mapOf("_gr" to JsonNull))
 
+    /** The fixtures are from before `_gr.st` (F32): a daily's tick also remembers whether it raised the streak. */
+    private fun withSt(o: JsonObject, st: Int): JsonObject =
+        if ((o["type"] as? JsonPrimitive)?.content != "daily") o
+        else JsonObject(o + mapOf("_gr" to JsonObject(o.getValue("_gr").jsonObject + mapOf("st" to JsonPrimitive(st)))))
+
     /** JS `==` on JSON values: key sets equal, numbers as doubles, everything else exact. */
     private fun jsEqual(a: JsonElement, b: JsonElement): Boolean = when {
         a is JsonObject && b is JsonObject ->
@@ -114,7 +119,7 @@ class CrPwa004UncompleteTest {
         assertCaseCount()
         for (c in cases) {
             val name = (c["name"] as JsonPrimitive).content
-            assertJson("$name after_complete", obj(c, "after_complete"), json(complete(c)))
+            assertJson("$name after_complete", withSt(obj(c, "after_complete"), 1), json(complete(c)))
         }
     }
 

@@ -121,6 +121,44 @@ class RpgEngineTest {
         assertNull(undoneTask.gr)
     }
 
+    /** F60: un-ticking takes back the level the tick gave, at every level border; HP stay. */
+    @Test
+    fun untickTakesBackTheLevel() {
+        val todo = TaskEntity(id = "t", type = "todo", title = "T", createdAt = 1L, updatedAt = 1L)
+        fun roundTrip(c: CharacterEntity): CharacterEntity {
+            val (up, done) = RpgEngine.completeTask(c, todo, nowMs = NOW, now = NOW, zone = ZONE)
+            assertEquals(c.lvl + 1, up.lvl)
+            return RpgEngine.uncompleteTask(up, done, now = NOW).first
+        }
+        val c = roundTrip(CharacterEntity(lvl = 12, xp = 290, hp = 7.0, maxHp = 50.0, gold = 10.0, updatedAt = 1L))
+        assertEquals(listOf(12, 290), listOf(c.lvl, c.xp))
+        assertEquals(50.0, c.hp, 0.0)
+        for (l in 1..30) {
+            val xp = RpgEngine.xpToLevel(l) - 1
+            val back = roundTrip(CharacterEntity(lvl = l, xp = xp, updatedAt = 1L))
+            assertEquals(listOf(l, xp), listOf(back.lvl, back.xp))
+        }
+        val low = RpgEngine.loseXp(CharacterEntity(lvl = 1, xp = 3, updatedAt = 1L), 7, NOW)
+        assertEquals(listOf(1, 0), listOf(low.lvl, low.xp))
+    }
+
+    /** F32: an un-tick takes a streak day only if that tick gave one, whatever pause is now. */
+    @Test
+    fun untickTakesOnlyTheStreakDayTheTickGave() {
+        val c = CharacterEntity(lvl = 3, updatedAt = 1L)
+        val d = TaskEntity(id = "d", type = "daily", title = "D", streak = 10, createdAt = 1L, updatedAt = 1L)
+        fun tick(paused: Boolean) = RpgEngine.completeTask(c, d, paused = paused, nowMs = NOW, now = NOW, zone = ZONE).second
+        fun untick(t: TaskEntity, paused: Boolean) = RpgEngine.uncompleteTask(c, t, paused, NOW).second.streak
+        assertEquals(10, untick(tick(false), paused = true))
+        assertEquals(10, untick(tick(true), paused = false))
+        assertEquals(10, untick(RpgEngine.creditYesterday(c, d, false, NOW, NOW, ZONE)!!.task, paused = true))
+        // a tick of an older version: today's pause decides, as before
+        val old = tick(false).let { it.copy(gr = it.gr!!.copy(st = null)) }
+        assertEquals(11, untick(old, paused = true))
+        assertEquals(10, untick(old, paused = false))
+        assertNull(tick(false).history.last().reward!!.st)
+    }
+
     @Test
     fun testLogHabitProgression() {
         val char = CharacterEntity(lvl = 1, xp = 0, hp = 50.0, gold = 10.0, mp = 0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())

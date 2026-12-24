@@ -102,6 +102,17 @@ object RpgEngine {
         )
     }
 
+    /** The mirror of [gainXp] (F60): XP taken back also takes back the level it gave; HP stay. */
+    fun loseXp(character: CharacterEntity, xp: Int, now: Long): CharacterEntity {
+        var left = character.xp - xp
+        var lvl = character.lvl
+        while (left < 0 && lvl > 1) {
+            lvl--
+            left += xpToLevel(lvl)
+        }
+        return character.copy(lvl = lvl, xp = maxOf(0, left), updatedAt = now)
+    }
+
     fun takeDamage(character: CharacterEntity, amount: Double, now: Long): CharacterEntity {
         val newHp = Math.round((character.hp - amount) * 100.0) / 100.0
         return if (newHp <= 0.0) {
@@ -236,7 +247,8 @@ object RpgEngine {
             streak = if (task.type == "daily" && !paused) (task.streak ?: 0) + 1 else task.streak,
             updatedAt = now,
             missedOn = null,
-            gr = gr,
+            // F32: did this tick raise the streak? Only here, not in the copies in history and log.
+            gr = if (task.type == "daily") gr.copy(st = if (paused) 0 else 1) else gr,
             history = newHistory,
             histCreated = histCreated,
             // app.js:2520: `t.completedAt = Date.now()` -- todos only.
@@ -249,8 +261,8 @@ object RpgEngine {
     /**
      * app.js:2554-2580 `uncompleteDaily`/`uncompleteTodo`: `reverseGrant` (the xp/gold/mp
      * clawback and the clamped value restore from `_gr.delta`), then [unlogToday], then
-     * `done = false`, `doneAt`/`doneDay` retracted, streak -1 only when not [paused], `updatedAt`
-     * bumped. CR-PWA-004: a todo un-tick also deletes `completedAt` (app.js:2572) — the analytics
+     * `done = false`, `doneAt`/`doneDay` retracted, streak -1 only when the tick raised it (`_gr.st`; without
+     * it: when not [paused]), `updatedAt` bumped. CR-PWA-004: a todo un-tick also deletes `completedAt` (app.js:2572) — the analytics
      * todo fallback (`!any && t.completedAt`, app.js:4428) must not count a reverted todo.
      * The PWA reads no clock on this path (`unlogToday` no longer has a day test).
      */
@@ -258,21 +270,23 @@ object RpgEngine {
         if (!task.done) return Pair(character, task)
         val gr = task.gr ?: GrantedReward(0, 0.0, 0, valueDelta(task.value))
 
-        val newXp = Math.max(0, character.xp - gr.xp)
         val newGold = Math.max(0.0, Math.round((character.gold - gr.gold) * 100.0) / 100.0)
         val newMp = Math.max(0, character.mp - gr.mp)
-        val updatedChar = character.copy(xp = newXp, gold = newGold, mp = newMp, updatedAt = now)
+        val updatedChar = loseXp(character, gr.xp, now).copy(gold = newGold, mp = newMp)
 
         val newValue = clamp(task.value - gr.delta, -47.27, 99.0)
         // app.js:2557: `unlogToday` runs on the RESTORED value (reverseGrant ran first) and owns
         // `_histCreated`'s deletion.
         val (newHistory, newHistCreated) = unlogToday(task.history, newValue, task.histCreated)
+        // F32: the tick remembers whether it raised the streak; pause may have changed since. A
+        // tick of an older version has no mark: there today's pause decides, as before.
+        val raised = gr.st?.let { it != 0 } ?: !paused
         val updatedTask = task.copy(
             value = newValue,
             done = false,
             doneAt = null,
             doneDay = null,
-            streak = if (task.type == "daily" && (task.streak ?: 0) > 0 && !paused) (task.streak ?: 0) - 1 else task.streak,
+            streak = if (task.type == "daily" && (task.streak ?: 0) > 0 && raised) (task.streak ?: 0) - 1 else task.streak,
             updatedAt = now,
             gr = null,
             history = newHistory,
@@ -557,7 +571,7 @@ object RpgEngine {
             doneAt = yMs,
             doneDay = LocalDay.dayStamp(yMs, zone),
             missedOn = null,
-            gr = gr,
+            gr = gr.copy(st = if (paused) 0 else 1), // F32, as in [completeTask]
             streak = streak,
             history = task.history + point,
         )
