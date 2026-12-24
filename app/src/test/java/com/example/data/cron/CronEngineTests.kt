@@ -93,7 +93,8 @@ class CronDayRewindTest {
 
     @Test fun lastCronAhead_orEqual_isANoOp() {
         val now = at(2026, 9, 25, 9)
-        for (last in listOf(20260925, 20260926, 20261231)) {
+        // More than one day ahead comes from a wrong clock and counts as yesterday: OldTickWrongClockTest.
+        for (last in listOf(20260925, 20260926)) {
             val out = RpgEngine.runCron(cronIn(char.copy(lastCron = "$last"), listOf(missed, done), last, now), 20260925, PauseState.NONE)
             assertFalse(out.ran)
             assertEquals(listOf(missed, done), out.tasks)

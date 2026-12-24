@@ -122,8 +122,9 @@ class AnalyticsScreenTest {
     @Test
     fun `the activity link on All opens the All range`() {
         var got: com.example.ui.activity.ActivityRange? = null
-        vm.selectSnap("all")
         rule.setContent { AnalyticsScreen(vm, onSeeActivity = { got = it }) }
+        rule.waitUntil(10_000) { vm.data.value.loaded } // before that selectSnap does nothing
+        vm.selectSnap("all")
         rule.waitForIdle()
         rule.onNodeWithTag("an_list").performScrollToIndex(2)
         rule.onNodeWithTag("an_see_activity").performClick()

@@ -100,7 +100,7 @@ class ConflictEventShapeTest {
     }
 
     @Test
-    fun `missReverted has taskType daily, the task id and title, and the event day -- and is not throttled`() {
+    fun `missReverted has taskType daily, the task id and title, and the event day -- once per round`() {
         val b = snap(tasks = """[{"id":"t1","type":"daily","title":"Run","done":false,"updatedAt":1}]""")
         val l = snap(tasks = """[{"id":"t1","type":"daily","title":"Run","done":true,"doneDay":20260924,"doneAt":$now,"updatedAt":${now - 9}}]""")
         val r = snap(tasks = """[{"id":"t1","type":"daily","title":"Run","done":false,"missedOn":20260924,"updatedAt":$now}]""")
@@ -109,9 +109,9 @@ class ConflictEventShapeTest {
         assertEquals(listOf("missReverted", "conflictResolved"), first.map { it.kind })
         assertEquals(listOf("kind", "taskType", "taskId", "taskTitle", "day"), first[0].toJson().keys.toList())
         assertEquals(20260924, first[0].toJson()["day"]!!.jsonPrimitive.int)
-        // A conflict retry in the same round: missReverted again, conflictResolved throttled.
+        // A conflict retry in the same round logs neither again (web: the throttle key 'miss:' + id).
         val retry = events(b, l, r, ctx(throttle = throttle))
-        assertEquals(listOf("missReverted"), retry.map { it.kind })
+        assertEquals(emptyList<String>(), retry.map { it.kind })
     }
 
     @Test

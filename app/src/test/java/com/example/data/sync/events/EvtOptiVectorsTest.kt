@@ -41,7 +41,7 @@ class EvtOptiVectorsTest {
 
     @Test
     fun vectorsComeFromThePinnedOptiCommit() {
-        assertEquals("7d5d4f3", root["opti"]!!.jsonPrimitive.content)
+        assertEquals("e687574", root["opti"]!!.jsonPrimitive.content)
         assertEquals(EvtUploadPolicy.EVENT_AGE_LIMIT_MS, ageLimit)
         assertTrue(root["scenarios"]!!.jsonArray.size >= 40)
     }
