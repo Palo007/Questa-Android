@@ -198,6 +198,11 @@ class RpgRepository(
         markLocalSaved()
     }
 
+    /** Name or face: only these change, and the change is stamped, else the next sync takes it back. */
+    suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) {
+        userEdit { characterDao.insertCharacter(change(getCharacterSync()).copy(updatedAt = hlcClock.now())); true }
+    }
+
     // Stage 3 / T3.5 (D12, opus-review finding #3): the ordinal a genuinely NEW, locally-created
     // task must receive so it sorts BEFORE every existing one -- mirroring PWA's
     // `S.tasks.unshift(EDIT)` (app.js:4545). Callers that construct a fresh `TaskEntity` for a

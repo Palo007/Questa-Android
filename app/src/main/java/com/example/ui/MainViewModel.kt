@@ -1138,9 +1138,11 @@ class MainViewModel(
      *  deleted by a sync while the sheet was open is not brought back (Opti's -1 guard). */
     fun editReward(id: String, title: String, cost: Double, notes: String) {
         viewModelScope.launch {
-            val cur = repository.getAllRewardsSync().firstOrNull { it.id == id }
-            if (cur == null) { _toasts.tryEmit("That reward no longer exists"); return@launch }
-            repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+            repository.inTransaction {
+                val cur = repository.getAllRewardsSync().firstOrNull { it.id == id }
+                if (cur == null) _toasts.tryEmit("That reward no longer exists")
+                else repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
+            }
         }
     }
 
