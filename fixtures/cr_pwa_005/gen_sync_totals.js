@@ -65,6 +65,23 @@ if(Z === 'UTC'){
   add('F63 unchanged task that is newer stays', state({}, { updatedAt: old + 50 }), state({}, { updatedAt: old + 50 }), state({}, { title: 'Run', updatedAt: old + 20 }));
   add('F35 no base: the higher counter, not the sum', null, state({}, { cUp: 50, updatedAt: old + 10 }), state({}, { cUp: 52, updatedAt: old + 20 }));
 
+  // 2b. F86, F90: a damaged row or list in one of the three copies is skipped and stops nothing.
+  const sub = [{ id: 'c1', text: 'step', done: false }], plan = o => Object.assign({ id: 't1', type: 'todo', title: 'Plan', value: 0, updatedAt: old, createdAt: old, checklist: sub }, o);
+  const full = () => { const s = state(); s.tasks.push(plan()); s.rewards.push({ id: 'r', title: 'tea', cost: 1, updatedAt: old }); s.tags.push({ id: 'g', name: 'home', updatedAt: old });
+    s.devices.push({ id: 'devA', name: 'A', updatedAt: old }); s.an.views.push({ id: 'v', name: 'V', updatedAt: old }); s.deletions.push({ id: 'gone', at: old }); s.monthlyBackups.push('2026-11'); return s; };
+  const damage = { 'an null': { an: null }, 'views [null]': { an: { views: [null], metrics: {} } }, 'monthlyBackups {}': { monthlyBackups: {} } };
+  for(const k of ['tasks', 'rewards', 'tags', 'devices', 'deletions'])
+    for(const v of [[null], {}, [{ title: 'no id' }]]) damage[k + ' ' + JSON.stringify(v)] = { [k]: v };
+  for(const v of [{}, [null], [{ text: 'no id' }]]) damage['checklist ' + JSON.stringify(v)] = { tasks: [plan({ checklist: v, updatedAt: old + 30 }), plan({ id: 't2', checklist: v })] };
+  for(const k in damage) for(const side of ['base', 'local', 'remote']){
+    const i = { base: full(), local: full(), remote: full() };
+    i.local.char.gold = 105; i.local.char.updatedAt = old + 10;
+    Object.assign(i[side], copy(damage[k]));
+    add('damaged ' + side + ': ' + k, i.base, i.local, i.remote);
+  }
+  { const mine = full(), theirs = full(); mine.tasks[1].title = 'edited'; mine.tasks[1].updatedAt = old + 40; theirs.tasks[1].checklist = {}; theirs.tasks[1].updatedAt = old + 50;
+    add('damaged checklist, both sides changed the task', full(), mine, theirs); }
+
   // 3. Random pairs of edits.
   let r = 20261223; const rnd = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 4294967296; }, pick = n => Math.floor(rnd() * n);
   const stamp = () => rnd() < .1 ? ahead + pick(1000) : old + pick(36e5);

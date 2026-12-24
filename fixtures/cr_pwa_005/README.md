@@ -9,7 +9,8 @@
 - `changed`: the new results for the few cases of `fixtures/opti/G2_G3_core` that are different now
   (`core_cabs_round1`, `core_null_base`, `g2_conflict_retry_idempotence__r1` to `__r3`, in 4 time
   zones). The files in `fixtures/opti` stay as they are; the tests use these results instead.
-- `cases`: one case for each corrected rule and 40 random ones (`RANDOM=3000` makes more).
+- `cases`: one case for each corrected rule, damaged rows and lists in each of the three copies, and
+  40 random ones (`RANDOM=3000` makes more).
 - `ordering`: the newest stamp the clock follows; rows from the future are skipped.
 
 What changed, in both apps:
@@ -20,8 +21,9 @@ What changed, in both apps:
 - F35: without a base a habit counter takes the higher value, not the sum.
 - F21, F63: a stamp from the future on the unchanged local side no longer blocks edits of the others.
 - F9: a row from the future is skipped by the clock ratchet; it used to block the whole call.
+- F86, F90: a damaged row (null, no id) or a list that is none is skipped; it used to stop every round.
 
 Known limit: when the answer to an upload is lost and another device uploads before the next try,
 that gain is still counted twice. Only an upload id inside the file could tell.
 
-Source: web app commit 3df9e9d (`git show 3df9e9d:sync.js`).
+Source: web app commit 9101e54 (`git show 9101e54:sync.js`).

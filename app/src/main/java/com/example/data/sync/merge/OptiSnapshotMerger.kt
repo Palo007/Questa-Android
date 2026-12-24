@@ -17,8 +17,8 @@ import java.time.ZoneId
  *
  * Built on the WP-8.4 primitives ([CharTiebreak], [CharAccumulate], [CounterAccumulate],
  * [PauseMerge], [ClampPolicy]). Values are handled as JSON with the JS coercions in [Js], so
- * malformed input behaves as it does in Opti; where Opti throws a TypeError, this throws
- * [OptiMergeTypeError] (the caller aborts the round, as `_syncNowAttempt`'s catch does).
+ * malformed input behaves as it does in Opti: damaged rows are skipped first ([soundState]), and where
+ * Opti still throws a TypeError, this throws [OptiMergeTypeError] (the caller aborts the round).
  *
  * D18: no clock is read here. The physical "now" of the round, the future ceiling, the local
  * day and the zone all come from [MergeContext].
@@ -32,7 +32,44 @@ import java.time.ZoneId
 class OptiSnapshotMerger : SnapshotMerger {
 
     override fun merge(base: JsonObject?, local: JsonObject, remote: JsonObject, ctx: MergeContext, sink: ConflictSink): JsonObject {
-        val b: JsonObject = base ?: EMPTY
+        val (b, l, r) = soundChecklists(listOf(base ?: EMPTY, local, remote).map(::soundState))
+        return mergeSound(b, l, r, ctx, sink)
+    }
+
+    /**
+     * F86, F90 (sync.js `_soundState`, `_rows`): one damaged row (null, no id) or a list that is none
+     * stopped every round for good. Such rows are skipped; what is no list counts as missing, never as empty.
+     */
+    private fun soundState(st: JsonObject): JsonObject {
+        val out = LinkedHashMap(st)
+        fun rows(into: MutableMap<String, JsonElement>, key: String, byId: Boolean) {
+            val a = into[key] as? JsonArray
+            if (a == null) { into.remove(key); return }
+            val ok = a.filter { x -> x is JsonObject && (!byId || x["id"].let { it != null && it !is JsonNull }) }
+            if (ok.size != a.size) into[key] = JsonArray(ok)
+        }
+        for (k in listOf("tasks", "rewards", "tags", "devices")) rows(out, k, true)
+        rows(out, "deletions", false)
+        if (out["monthlyBackups"] !is JsonArray) out.remove("monthlyBackups")
+        val an = LinkedHashMap((st["an"] as? JsonObject) ?: EMPTY)
+        for (k in listOf("views", "metrics")) rows(an, k, true)
+        out["an"] = JsonObject(an)
+        return JsonObject(out)
+    }
+
+    /** A task whose checklist is no list: another copy of the task counts; without one it loses only the list. */
+    private fun soundChecklists(sides: List<JsonObject>): List<JsonObject> {
+        fun tasks(st: JsonObject) = (st["tasks"] as? JsonArray).orEmpty().map { it as JsonObject }
+        fun whole(t: JsonObject) = t["checklist"].let { it == null || it is JsonNull || it is JsonArray }
+        if (sides.all { tasks(it).all(::whole) }) return sides
+        val ids = sides.flatMap { st -> tasks(st).filter(::whole).map { Js.mapKey(it["id"]) } }.toSet()
+        return sides.map { st ->
+            JsonObject(st + ("tasks" to JsonArray(tasks(st).filter { whole(it) || Js.mapKey(it["id"]) !in ids }
+                .map { if (whole(it)) it else JsonObject(it + ("checklist" to JsonArray(emptyList()))) })))
+        }
+    }
+
+    private fun mergeSound(b: JsonObject, local: JsonObject, remote: JsonObject, ctx: MergeContext, sink: ConflictSink): JsonObject {
         val baseAn = b["an"].orEmptyObj()
         val localAn = local["an"].orEmptyObj()
         val remoteAn = remote["an"].orEmptyObj()

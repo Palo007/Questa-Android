@@ -451,6 +451,8 @@ object SerializationEngine {
         return overlayJson(original, fresh)
     }
 
+    private fun parseChecklist(rows: JsonArray): List<ChecklistItem> = rows.mapNotNull { (it as? JsonObject)?.let(::parseChecklistItem) }
+
     fun parseChecklistItem(obj: JsonObject): ChecklistItem {
         return ChecklistItem(
             id = (obj["id"] as? JsonPrimitive)?.content ?: UUID.randomUUID().toString(),
@@ -616,10 +618,10 @@ object SerializationEngine {
 
     /** Parse counterpart of [buildTaskHistoryPointJson]; stamps `extraJson` from [obj] itself. */
     fun parseTaskHistoryPoint(obj: JsonObject): TaskHistoryPoint {
-        val hChecklist = (obj["checklist"] as? JsonArray)?.map { parseChecklistItem(it as JsonObject) }
+        val hChecklist = (obj["checklist"] as? JsonArray)?.let(::parseChecklist)
         val hRewardObj = obj["reward"] as? JsonObject
         val hReward = hRewardObj?.let { parseGrantedReward(it) }
-        val hRepeat = (obj["repeat"] as? JsonArray)?.map { (it as JsonPrimitive).boolean }
+        val hRepeat = (obj["repeat"] as? JsonArray)?.map(SyncSubset::jsTruthy)
 
         return TaskHistoryPoint(
             date = (obj["date"] as? JsonPrimitive)?.longOrNull ?: 0L, // WP-8.5 (D18): a parse fallback never invents a time
@@ -746,17 +748,19 @@ object SerializationEngine {
     }
 
     fun parseTaskEntity(obj: JsonObject): TaskEntity {
-        val checklist = (obj["checklist"] as? JsonArray)?.map { parseChecklistItem(it as JsonObject) } ?: emptyList()
+        // One odd value (a weekday 1 or null, a row that is no object) must not refuse the task: that
+        // stopped every sync and every import. Weekdays are read as JavaScript does, such rows are skipped.
+        val checklist = (obj["checklist"] as? JsonArray)?.let(::parseChecklist) ?: emptyList()
 
         // WP-8.3 (PX-24): Opti's key is `_gr`; `gr` is only read from files older Kotlin builds wrote.
         val grObj = obj["_gr"] as? JsonObject ?: (if (obj.containsKey("_gr")) null else obj["gr"] as? JsonObject)
         val gr = grObj?.let { parseGrantedReward(it) }
 
-        val repeat = (obj["repeat"] as? JsonArray)?.map { (it as JsonPrimitive).boolean }
-        val tagsForTask = (obj["tags"] as? JsonArray)?.map { (it as JsonPrimitive).content } ?: emptyList()
+        val repeat = (obj["repeat"] as? JsonArray)?.map(SyncSubset::jsTruthy)
+        val tagsForTask = (obj["tags"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 
-        val historyForTask = (obj["history"] as? JsonArray)?.map { hItem ->
-            parseTaskHistoryPoint(hItem as JsonObject)
+        val historyForTask = (obj["history"] as? JsonArray)?.mapNotNull { h ->
+            (h as? JsonObject)?.let(::parseTaskHistoryPoint)
         } ?: emptyList()
 
         return TaskEntity(
