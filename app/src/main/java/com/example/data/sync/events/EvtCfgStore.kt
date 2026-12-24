@@ -1,6 +1,7 @@
 package com.example.data.sync.events
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -54,6 +55,9 @@ interface EvtCfgStore {
  * reset clears; Opti's value is a map `{fname: {at, local, known}}`. So the map is stored under
  * [EVT_PUSH_BLOCKED_FILES] and the boolean is its "any blocked" flag: the map is read only while
  * the flag is true, so every writer that clears the flag (restore reset) also clears the map.
+ *
+ * A push and a pull [read] at their start and save at their end. If the account changed in between,
+ * nothing is saved: the marks belong to the old account.
  */
 class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgStore {
 
@@ -70,8 +74,18 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
         private fun write(m: Map<String, JsonElement>): String = JsonObject(m).toString()
     }
 
+    /** The account of the last [read]; null before it. */
+    @Volatile private var readFor: Account? = null
+    private class Account(val id: String?)
+
+    private suspend fun save(change: (MutablePreferences) -> Unit) {
+        val account = readFor
+        prefs.edit { p -> if (account == null || p[SyncKeys.ACCOUNT_ID] == account.id) change(p) }
+    }
+
     override suspend fun read(): EvtCfg {
         val p = prefs.data.first()
+        readFor = Account(p[SyncKeys.ACCOUNT_ID])
         return EvtCfg(
             fullPushAt = p[SyncKeys.EVT_FULL_PUSH_AT] ?: 0L,
             fileCounts = parseMap(p[SyncKeys.EVT_FILE_COUNTS]),
@@ -84,7 +98,7 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
     }
 
     override suspend fun savePush(fullPushAt: Long, fileCounts: Map<String, JsonElement>, pushBlocked: Map<String, JsonElement>) {
-        prefs.edit { p ->
+        save { p ->
             p[SyncKeys.EVT_FULL_PUSH_AT] = fullPushAt
             p[SyncKeys.EVT_FILE_COUNTS] = write(fileCounts)
             p[EVT_PUSH_BLOCKED_FILES] = write(pushBlocked)
@@ -93,11 +107,11 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
     }
 
     override suspend fun saveFullPushAt(ts: Long) {
-        prefs.edit { it[SyncKeys.EVT_FULL_PUSH_AT] = ts }
+        save { it[SyncKeys.EVT_FULL_PUSH_AT] = ts }
     }
 
     override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long) {
-        prefs.edit { p ->
+        save { p ->
             p[SyncDataStore.EVT_FILE_REVS] = write(fileRevs)
             p[SyncKeys.EVT_BAD_REVS] = write(badRevs)
             p[SyncDataStore.EVT_LAST_PULL_AT] = lastPullAt

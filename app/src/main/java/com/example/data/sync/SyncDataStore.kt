@@ -11,6 +11,27 @@ import kotlinx.serialization.json.*
 
 val Context.syncDataStore: DataStore<Preferences> by preferencesDataStore(name = "questa_sync_preferences")
 
+/**
+ * What only holds for ONE Dropbox folder: how far the events went up and came down, and the hashes of
+ * the inbox files. Whoever leaves an account or an app key removes all of it here, or files stay
+ * missing in the next one. [keepFileCounts] keeps the shrink guard of the event files
+ * (Opti's disconnect does).
+ */
+internal fun clearConnectionMarks(prefs: MutablePreferences, keepFileCounts: Boolean = false) {
+    prefs.remove(SyncDataStore.EVT_LAST_UPLOAD_TS)
+    prefs.remove(SyncDataStore.EVT_FILE_REVS)
+    prefs.remove(SyncDataStore.EVT_LAST_PULL_AT)
+    prefs.remove(SyncKeys.EVT_FULL_SCAN_AT)
+    prefs.remove(SyncKeys.EVT_BAD_REVS)
+    prefs.remove(SyncKeys.EVT_FULL_PUSH_AT)
+    prefs.remove(SyncKeys.INBOX_HABITS_HASH)
+    prefs.remove(SyncKeys.INBOX_REMINDERS_HASH)
+    if (!keepFileCounts) {
+        prefs.remove(SyncKeys.EVT_FILE_COUNTS)
+        prefs.remove(SyncKeys.EVT_PUSH_BLOCKED)
+    }
+}
+
 class SyncDataStore(
     private val context: Context,
     private val internalDataStore: DataStore<Preferences>? = null
@@ -336,9 +357,9 @@ class SyncDataStore(
         dataStore.edit { it[EVT_LAST_UPLOAD_TS] = ts }
     }
 
-    /** WP-8.6 EventWatermark: raise EVT_LAST_UPLOAD_TS to [ts] (never lowers). One edit. */
-    suspend fun advanceEvtLastUploadTs(ts: Long) {
-        dataStore.edit { prefs -> if (ts > (prefs[EVT_LAST_UPLOAD_TS] ?: 0L)) prefs[EVT_LAST_UPLOAD_TS] = ts }
+    /** WP-8.6 EventWatermark: raise EVT_LAST_UPLOAD_TS to [ts] (never lowers), if [allowed]. One edit. */
+    suspend fun advanceEvtLastUploadTs(ts: Long, allowed: (Preferences) -> Boolean = { true }) {
+        dataStore.edit { prefs -> if (allowed(prefs) && ts > (prefs[EVT_LAST_UPLOAD_TS] ?: 0L)) prefs[EVT_LAST_UPLOAD_TS] = ts }
     }
 
     /** WP-8.6 EventWatermark: lower EVT_LAST_UPLOAD_TS to [ts] (never raises). One edit. */
@@ -462,6 +483,7 @@ class SyncDataStore(
      */
     suspend fun markLinked(accountId: String) {
         dataStore.edit { prefs ->
+            if (prefs[SyncKeys.ACCOUNT_ID] != accountId) clearConnectionMarks(prefs, keepFileCounts = true)
             prefs[SyncKeys.ACCOUNT_ID] = accountId
             prefs[SyncKeys.AUTH_STATE] = com.example.data.sync.auth.AuthState.LINKED.name
             prefs[DROPBOX_ENABLED] = true
@@ -502,13 +524,7 @@ class SyncDataStore(
             prefs[SyncKeys.AUTH_STATE] = com.example.data.sync.auth.AuthState.NOT_LINKED.name
             // REWORK R-3: Opti resets lastError to its default (sync.js:757-770); lastSyncAt is kept.
             prefs.remove(SyncKeys.SYNC_LAST_ERROR)
-            // Opti resets these event cursors to their defaults (0 / {}).
-            prefs.remove(EVT_LAST_UPLOAD_TS)
-            prefs.remove(EVT_FILE_REVS)
-            prefs.remove(EVT_LAST_PULL_AT)
-            prefs.remove(SyncKeys.EVT_FULL_SCAN_AT)
-            prefs.remove(SyncKeys.EVT_BAD_REVS)
-            prefs.remove(SyncKeys.EVT_FULL_PUSH_AT)
+            clearConnectionMarks(prefs, keepFileCounts = true)
         }
     }
 

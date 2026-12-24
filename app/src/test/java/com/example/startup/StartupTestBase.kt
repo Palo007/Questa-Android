@@ -53,6 +53,10 @@ abstract class StartupTestBase {
         h.prefs.edit {
             it[SyncKeys.EVT_FILE_COUNTS] = """{"2026-08":{"n":3}}"""
             it[SyncKeys.EVT_BAD_REVS] = """{"x":1}"""
+            it[SyncKeys.EVT_FULL_SCAN_AT] = 333L
+            it[SyncKeys.EVT_FULL_PUSH_AT] = 444L
+            it[SyncKeys.EVT_PUSH_BLOCKED] = true
+            it[SyncKeys.INBOX_REMINDERS_HASH] = "h"
         }
         insertTasks(3)
     }

@@ -16,7 +16,19 @@ interface EventWatermark {
 }
 
 class DataStoreEventWatermark(private val ds: SyncDataStore) : EventWatermark {
-    override suspend fun get(): Long = ds.evtLastUploadTs.first()
-    override suspend fun advanceTo(ts: Long) = ds.advanceEvtLastUploadTs(ts)
+    /** The account of the last [get]; null before it. */
+    @Volatile private var readFor: Account? = null
+    private class Account(val id: String?)
+
+    override suspend fun get(): Long {
+        readFor = Account(ds.getAccountId())
+        return ds.evtLastUploadTs.first()
+    }
+
+    /** Ignored when the account changed since [get]: the uploads went to the old one. */
+    override suspend fun advanceTo(ts: Long) {
+        val account = readFor
+        ds.advanceEvtLastUploadTs(ts) { account == null || it[SyncKeys.ACCOUNT_ID] == account.id }
+    }
     override suspend fun lowerTo(ts: Long) = ds.lowerEvtLastUploadTs(ts)
 }
