@@ -91,6 +91,6 @@ class AppSyncWiring(
 
     /** `syncEventsDeleteDevice(dev)` for a linked reset. */
     fun purgeOwnEvents(token: suspend () -> String?): suspend (String) -> Unit = { dev ->
-        purgeOwnEventFiles(remote(token), dev)
+        if (!purgeOwnEventFiles(remote(token), dev)) throw java.io.IOException("Old event files are still in Dropbox")
     }
 }

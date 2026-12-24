@@ -36,6 +36,21 @@ class PurgeOwnEventsTest {
         assertEquals(2, remote.deletes.size)
     }
 
+    /** After a reset the old events stayed in Dropbox for good when the delete failed once. */
+    @Test
+    fun aFailedPurge_isTriedAgain_andNothingIsUploadedBefore() = runBlocking {
+        val remote = FakeEventsRemote(entries = names.map { FileEntry(it, "r") })
+        remote.deleteFails.add("/events/dev-old-202609.json")
+        val cfg = InMemoryEvtCfgStore(pendingPurgeDev = "dev-old")
+        val step = EventsStep(FakeWatermark(),
+            cfg, FakeEventStore(), { "dev-old" })
+        assertEquals(false, step.consumePendingPurge(remote))
+        assertEquals("dev-old", cfg.pendingPurgeDev)
+        remote.deleteFails.clear()
+        assertEquals(true, step.consumePendingPurge(remote))
+        assertEquals(null, cfg.pendingPurgeDev)
+    }
+
     @Test
     fun emptyDeviceId_isANoOp() = runBlocking {
         val remote = FakeEventsRemote(entries = names.map { FileEntry(it, "r") })
