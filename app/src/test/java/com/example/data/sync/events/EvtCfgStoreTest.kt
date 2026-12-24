@@ -52,7 +52,7 @@ class EvtCfgStoreTest {
         val fc = mapOf("dev-me-202609.json" to buildJsonObject { put("count", JsonPrimitive(2)); put("hash", JsonPrimitive("h")) })
         val pb = mapOf("dev-me-202608.json" to buildJsonObject { put("at", JsonPrimitive(1)); put("local", JsonPrimitive(1)); put("known", JsonPrimitive(3)) })
         store.savePush(123L, fc, pb)
-        store.savePull(mapOf("a.json" to JsonPrimitive("r1"), "b.json" to JsonNull), mapOf("c.json" to EvtPullHealer.badRev(null, 5)), 7L, 8L)
+        store.savePull(mapOf("a.json" to JsonPrimitive("r1"), "b.json" to JsonNull), mapOf("c.json" to EvtPullHealer.badRev(null, 5)), 7L, 8L, store.read().fileCounts)
         val c = store.read()
         assertEquals(123L, c.fullPushAt)
         assertEquals(fc, c.fileCounts)

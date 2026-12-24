@@ -96,4 +96,31 @@ class EventLossTest {
         assertEquals(listOf("b-1", "b-2"), store.rows.map { it.uid })
         assertEquals(Json.parseToJsonElement(text).let { (it as JsonArray).map { e -> e.jsonObject.toMap() } }, store.rows.map { EvtTestData.jsonOf(it).toMap() })
     }
+
+    /** F115: the whole history went up every day, and an event in the future in every round. */
+    @Test fun whatDidNotChange_isNotUploadedAgain() = runBlocking {
+        val store = FakeEventStore(old + ev(2).copy(uid = "far", timestamp = now + 400 * day) + ev(3).copy(uid = "soon", timestamp = now + 5 * 60_000))
+        val cfg = InMemoryEvtCfgStore(); val w = FakeWatermark(); val remote = FakeEventsRemote()
+        repeat(4) { pusher(store, cfg, w).push(remote) }
+        assertEquals(listOf("/events/$own"), remote.uploads.map { it.first })
+        cfg.cfg = cfg.cfg.copy(fullPushAt = now - 2 * day)
+        pusher(store, cfg, w).push(remote)
+        assertEquals("nothing new at the daily upload", 1, remote.uploads.size)
+        EventPuller(cfg, store, { "dev-me" }, { now }, diag()).pull(remote) // the listing has no own file: somebody deleted it
+        cfg.cfg = cfg.cfg.copy(fullPushAt = now - 2 * day)
+        pusher(store, cfg, w).push(remote)
+        assertEquals("a deleted file comes back", 2, remote.uploads.size)
+    }
+
+    /** F101: a late tap from the widget lowers the mark while an upload runs. */
+    @Test fun aMarkLoweredDuringAnUpload_staysLow() = runBlocking {
+        val w = FakeWatermark()
+        val remote = FakeEventsRemote()
+        val slow = object : EventsRemote by remote {
+            override suspend fun uploadText(path: String, text: String) { remote.uploadText(path, text); w.value = now - 2 * day }
+        }
+        w.value = now - day // older ones are up already
+        pusher(FakeEventStore(old), uploadedOnce().apply { cfg = cfg.copy(fileCounts = emptyMap()) }, w).push(slow)
+        assertEquals(now - 2 * day, w.value)
+    }
 }
