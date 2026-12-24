@@ -224,8 +224,12 @@ fun BulkTagSheet(
     onDismiss: () -> Unit,
 ) {
     val model = remember(knownTags, selectedTagLists) { bulkTagModel(selectedTagLists, knownTags) }
-    var addChosen by remember(knownTags, selectedTagLists) { mutableStateOf(emptySet<String>()) }
-    var removeChosen by remember(knownTags, selectedTagLists) { mutableStateOf(emptySet<String>()) }
+    // The choice stays when a sync changes tags or tasks while the sheet is open; only what is
+    // still offered counts.
+    var addPicked by remember { mutableStateOf(emptySet<String>()) }
+    var removePicked by remember { mutableStateOf(emptySet<String>()) }
+    val addChosen = addPicked.filterTo(mutableSetOf()) { it in model.addCandidates }
+    val removeChosen = removePicked.filterTo(mutableSetOf()) { it in model.removeCandidates }
     val colorById = remember(knownTags) {
         knownTags.associate { it.id to safeTagColor(it.color) }
     }
@@ -267,7 +271,7 @@ fun BulkTagSheet(
                             name = name,
                             color = colorById[id] ?: TagColorFallback,
                             checked = id in addChosen,
-                            onToggle = { addChosen = if (id in addChosen) addChosen - id else addChosen + id },
+                            onToggle = { addPicked = if (id in addPicked) addPicked - id else addPicked + id },
                             testTag = "bulk_tag_add_$name",
                         )
                     }
@@ -287,7 +291,7 @@ fun BulkTagSheet(
                             name = name,
                             color = colorById[id] ?: TagColorFallback,
                             checked = id in removeChosen,
-                            onToggle = { removeChosen = if (id in removeChosen) removeChosen - id else removeChosen + id },
+                            onToggle = { removePicked = if (id in removePicked) removePicked - id else removePicked + id },
                             testTag = "bulk_tag_remove_$name",
                         )
                     }
@@ -377,7 +381,7 @@ fun BulkDifficultySheet(
     }
 }
 
-/** The bulk delete confirmation: "Delete {n} tasks? This change syncs." */
+/** The bulk delete confirmation: "Delete {n} tasks?", "This change syncs." */
 @Composable
 fun BulkDeleteDialog(
     count: Int,
@@ -390,8 +394,8 @@ fun BulkDeleteDialog(
         containerColor = SurfaceDark,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
-        title = { Text("Delete $count tasks?") },
-        text = { Text("Delete $count tasks? This change syncs.") },
+        title = { Text(if (count == 1) "Delete 1 task?" else "Delete $count tasks?") },
+        text = { Text("This change syncs.") },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,

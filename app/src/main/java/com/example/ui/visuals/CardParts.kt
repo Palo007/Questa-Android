@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entities.TagEntity
+import com.example.ui.parseTagColor
 import com.example.ui.theme.OptiRootTokens
 
 /** WP-8.18: the tag list the cards resolve `task.tags` against (Opti `tagById`, S.tags). */
@@ -130,14 +131,6 @@ fun SubFrac(done: Int, total: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** A CSS `#rgb` / `#rrggbb` tag color; null when it does not parse. */
-fun tagColor(css: String?): Color? = runCatching {
-    val h = css!!.trim().removePrefix("#")
-    val full = if (h.length == 3) h.map { "$it$it" }.joinToString("") else h
-    require(full.length == 6)
-    Color(0xFF000000 or full.toLong(16))
-}.getOrNull()
-
 /**
  * Opti `tagChips` (app.js:3272-3274): one `.tagChip` per id that `tagById` finds. Kotlin also
  * accepts a tag stored by name (older Kotlin rows); unknown entries are skipped like Opti's.
@@ -152,7 +145,7 @@ fun resolveTags(ids: List<String>, tags: List<TagEntity>): List<TagEntity> = ids
  */
 @Composable
 fun TagChip(name: String, color: String?, modifier: Modifier = Modifier) {
-    val c = tagColor(color)
+    val c = parseTagColor(color)
     val shape = RoundedCornerShape(20.dp)
     Text(
         name,

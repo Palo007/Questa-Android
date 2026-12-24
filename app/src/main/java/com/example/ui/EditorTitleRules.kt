@@ -5,6 +5,7 @@ import com.example.data.local.entities.TagEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.merge.Js
 import java.util.Locale
+import java.util.UUID
 
 /**
  * WP-8.22-A: what Opti stores when an editor's name field is blank (app.js @7d5d4f3).
@@ -27,6 +28,15 @@ object EditorTitleRules {
     /** saveTask, app.js:6057: drop rows whose text trims empty; kept rows keep their text as typed. */
     fun checklist(items: List<ChecklistItem>): List<ChecklistItem> =
         items.filter { Js.jsTrim(it.text).isNotEmpty() }
+
+    /**
+     * The editor's list needs one id per row; stored rows with a blank or repeated id (imports,
+     * another app) crashed it. The first row keeps its id, the others get a new one.
+     */
+    fun withUniqueIds(items: List<ChecklistItem>): List<ChecklistItem> {
+        val seen = HashSet<String>()
+        return items.map { if (it.id.isNotBlank() && seen.add(it.id)) it else it.copy(id = UUID.randomUUID().toString()) }
+    }
 
     /** addTag, app.js:3258: `name.trim()`, and an empty name makes no tag (null). */
     fun tagName(raw: String): String? = Js.jsTrim(raw).ifEmpty { null }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -133,7 +135,7 @@ internal fun Segmented(
             val seg = Modifier
                 .clip(RoundedCornerShape(9.dp))
                 .background(if (on) C.Accent else Color.Transparent)
-                .clickable(role = Role.Tab) { onSelect(key) }
+                .selectable(selected = on, role = Role.Tab) { onSelect(key) }
                 .heightIn(min = if (compact) 32.dp else 36.dp)
                 .let { m -> if (tagPrefix != null) m.testTag("$tagPrefix$key") else m }
             Box(
@@ -162,7 +164,8 @@ internal fun DayChips(days: List<Boolean>, onToggle: (Int) -> Unit, tagPrefix: S
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clickable(
+                    .toggleable(
+                        value = on,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = false, radius = 22.dp),
                         role = Role.Checkbox

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.OptiSelectorTokens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** An optional action on a toast (`.toastMsg button`, index.html:495-496), e.g. "Undo". */
 data class ToastAction(val label: String, val onClick: () -> Unit)
@@ -76,15 +79,26 @@ fun QuestaToastHost(state: ToastState, modifier: Modifier = Modifier) {
     }
 }
 
+private object NormalSpeed : MotionDurationScale {
+    override val scaleFactor: Float get() = 1f
+}
+
 /**
  * `.toastMsg` (index.html:493-494): `#1d0f38`, a 1 dp accent border, radius 20, `padding:7px 14px`,
  * 13 sp bold ink, and the 2.4 s `pop` (fade in from +8, hold, fade out to -6), then removed.
+ * The phone's animation speed does not change the 2.4 s: with animations off the message just
+ * stands still for that long (it used to vanish at once, "Undo" with it).
  */
 @Composable
 private fun ToastMsg(item: ToastItem, onDone: () -> Unit) {
     val t = remember { Animatable(0f) }
     LaunchedEffect(item.id) {
-        t.animateTo(1f, tween(OptiDims.TOAST_MS.toInt(), easing = LinearEasing))
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+            t.snapTo(0.1f) // faded in, not drifting yet
+            delay(OptiDims.TOAST_MS)
+        } else {
+            withContext(NormalSpeed) { t.animateTo(1f, tween(OptiDims.TOAST_MS.toInt(), easing = LinearEasing)) }
+        }
         onDone()
     }
     val (a, dy) = toastPop(t.value)

@@ -26,9 +26,6 @@ object AttachmentUiRules {
     /** The editor shows the "Add image" tile while the task has fewer than the max. */
     fun showAddTile(count: Int): Boolean = remaining(count) > 0
 
-    /** Adding needs a saved task: a new task has no id until its first save. */
-    fun canAdd(taskId: String?, count: Int): Boolean = !taskId.isNullOrEmpty() && showAddTile(count)
-
     /**
      * The gallery picker. `PickMultipleVisualMedia(maxItems)` requires maxItems > 1, so with one
      * slot left the single picker is used. 0 = no picker.

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import org.junit.Assert.assertNull
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -66,5 +67,14 @@ class SafeTagColorTest {
     @Test
     fun validNamedColour_isParsed() {
         assertEquals(Color(0xFFFF0000), safeTagColor("red"))
+    }
+
+    @Test
+    fun parseTagColor_readsCssColoursAndLeavesTheRestNull() {
+        assertEquals(Color(0xFFBDA8FF), parseTagColor("#bda8ff"))
+        assertEquals(Color(0xFFFFAA00), parseTagColor("#fa0"))
+        assertEquals(Color(0xFFFF0000), parseTagColor("red"))
+        assertNull(parseTagColor("var(--x)"))
+        assertNull(parseTagColor(null))
     }
 }

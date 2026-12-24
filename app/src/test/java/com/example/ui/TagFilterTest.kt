@@ -158,4 +158,19 @@ class TagFilterTest {
         // chip bar falls back to the raw token when the tag row is gone: it must still filter
         assertTrue(taskMatchesTag(task(tagTokens = listOf("gone-id")), "gone-id", nameById))
     }
+
+    @Test
+    fun filter_noneIncludesTasksWhoseOnlyTagWasDeleted() {
+        assertTrue(taskMatchesTag(task(tagTokens = listOf("gone-id")), "None", nameById))
+        assertFalse(taskMatchesTag(task(tagTokens = listOf("gone-id", "msyepixjvzfh8")), "None", nameById))
+    }
+
+    @Test
+    fun filter_hashTagInNotesCountsAsAWholeWordOnly() {
+        assertTrue(taskMatchesTag(task(notes = "read #Art books"), "art", nameById))
+        assertTrue(taskMatchesTag(task(notes = "#art, later"), "art", nameById))
+        assertTrue(taskMatchesTag(task(notes = "#artist and #art"), "art", nameById))
+        assertFalse(taskMatchesTag(task(notes = "#artist"), "art", nameById))
+        assertFalse(taskMatchesTag(task(notes = "#art-show"), "art", nameById))
+    }
 }

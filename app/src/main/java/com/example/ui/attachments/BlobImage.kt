@@ -13,7 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,20 +41,21 @@ import java.io.File
 internal sealed interface Decoded {
     data object Pending : Decoded
     data class Ok(val bitmap: ImageBitmap) : Decoded
-    data object Failed : Decoded
+    /** No picture. [badFile]: the file is there but is no image; false: no file, or no memory for it now. */
+    data class Failed(val badFile: Boolean) : Decoded
 }
 
-internal fun decodeSampled(file: File, maxEdgePx: Int): ImageBitmap? = try {
+internal fun decodeSampled(file: File, maxEdgePx: Int): Decoded = try {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     val opts = BitmapFactory.Options().apply {
         inSampleSize = ZoomMath.inSampleSize(bounds.outWidth, bounds.outHeight, maxEdgePx, maxEdgePx)
     }
-    BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
+    BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()?.let { Decoded.Ok(it) } ?: Decoded.Failed(badFile = true)
 } catch (e: Exception) {
-    null
+    Decoded.Failed(badFile = true)
 } catch (e: OutOfMemoryError) {
-    null
+    Decoded.Failed(badFile = false)
 }
 
 /** Pending while the blob is Loading or decoding; Failed for Missing or an undecodable file. */
@@ -62,14 +63,13 @@ internal fun decodeSampled(file: File, maxEdgePx: Int): ImageBitmap? = try {
 internal fun rememberDecoded(state: BlobState, maxEdgePx: Int): Decoded {
     val file = (state as? BlobState.Ready)?.file
     val missing = state is BlobState.Missing
-    val decoded by produceState<Decoded>(if (missing) Decoded.Failed else Decoded.Pending, file, missing, maxEdgePx) {
-        value = when {
-            missing -> Decoded.Failed
-            file == null -> Decoded.Pending
-            else -> withContext(Dispatchers.IO) { decodeSampled(file, maxEdgePx) }?.let { Decoded.Ok(it) } ?: Decoded.Failed
-        }
+    val start = if (missing) Decoded.Failed(badFile = false) else Decoded.Pending
+    // key: another file starts anew, so the result of the last file is never taken for this one's
+    return key(file, missing, maxEdgePx) {
+        produceState<Decoded>(start) {
+            if (file != null) value = withContext(Dispatchers.IO) { decodeSampled(file, maxEdgePx) }
+        }.value
     }
-    return decoded
 }
 
 /**
@@ -85,14 +85,14 @@ internal fun BlobThumb(
     corner: Dp = 6.dp,
     contentDescription: String? = null,
 ) {
-    val state by remember(repo, sha) { repo.thumb(sha) }.collectAsState(BlobState.Loading)
+    val state = key(repo, sha) { remember { repo.thumb(sha) }.collectAsState(BlobState.Loading).value }
     val px = with(LocalDensity.current) { size.roundToPx() }
     val decoded = rememberDecoded(state, px)
     // A local thumb that does not decode (e.g. a truncated download; thumbs are not sha-checked)
     // is deleted and marked Missing, so the next sync round downloads it again.
     val readyFile = (state as? BlobState.Ready)?.file
     LaunchedEffect(decoded, readyFile) {
-        if (decoded == Decoded.Failed && readyFile != null) repo.invalidateThumb(sha)
+        if (decoded is Decoded.Failed && decoded.badFile && readyFile != null) repo.invalidateThumb(sha)
     }
     Box(
         modifier = modifier
@@ -108,7 +108,7 @@ internal fun BlobThumb(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            Decoded.Failed -> Icon(
+            is Decoded.Failed -> Icon(
                 Icons.Outlined.HideImage,
                 contentDescription = stringResource(R.string.attach_missing),
                 tint = OptiRootTokens.Muted,
