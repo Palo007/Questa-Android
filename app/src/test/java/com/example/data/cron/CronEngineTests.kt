@@ -1,11 +1,14 @@
 package com.example.data.cron
 
+import com.example.data.HistoryBackfill
 import com.example.data.LocalDay
 import com.example.data.PauseState
+import com.example.data.RepsReplay
 import com.example.data.RpgEngine
 import com.example.data.Week
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.ChecklistItem
+import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.SerializationEngine
@@ -349,15 +352,15 @@ class CreditYesterdayTest {
 class LogHabitRepsTest {
     private val char = CharacterEntity(xp = 5, hp = 40.0, gold = 1.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-    @Test fun logHabit_pureTally_withRepsHistory_mergedPerUtcDay() {
+    @Test fun logHabit_pureTally_withRepsHistory_mergedPerLocalDay() {
         val h = TaskEntity(id = "h", type = "habit", title = "10 pushups", difficulty = "log", value = 2.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val t1 = at(2026, 9, 25, 9)
-        val (c1, a) = RpgEngine.scoreHabitUp(char, h, HLC, t1)
+        val (c1, a) = RpgEngine.scoreHabitUp(char, h, HLC, t1, BRATISLAVA)
         assertEquals(char, c1)
         assertEquals(1, a.cUp)
         assertEquals(2.0, a.value, 0.0)
         assertEquals(TaskHistoryPoint(date = t1, value = 2.0, reps = 10, repCounted = true, scored = false), a.history.single())
-        val (_, b) = RpgEngine.scoreHabitDown(char, a, HLC, t1 + 60_000)
+        val (_, b) = RpgEngine.scoreHabitDown(char, a, HLC, t1 + 60_000, BRATISLAVA)
         assertEquals(1, b.cDown)
         assertEquals(20, b.history.single().reps)
         assertEquals(t1 + 60_000, b.history.single().date)
@@ -365,10 +368,10 @@ class LogHabitRepsTest {
 
     @Test fun scoredTaps_recordScoredUpDown() {
         val h = TaskEntity(id = "h", type = "habit", title = "Water", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val (_, up) = RpgEngine.scoreHabitUp(char, h, HLC, at(2026, 9, 25, 9))
+        val (_, up) = RpgEngine.scoreHabitUp(char, h, HLC, at(2026, 9, 25, 9), BRATISLAVA)
         val p = up.history.single()
         assertEquals(1, p.scoredUp); assertEquals(1, p.reps); assertEquals(true, p.scored); assertEquals(up.value, p.value!!, 0.0)
-        val (_, down) = RpgEngine.scoreHabitDown(char, up, HLC, at(2026, 9, 26, 9))
+        val (_, down) = RpgEngine.scoreHabitDown(char, up, HLC, at(2026, 9, 26, 9), BRATISLAVA)
         assertEquals(2, down.history.size)
         assertEquals(1, down.history[1].scoredDown)
         assertNull(down.history[1].reps)
@@ -388,8 +391,37 @@ class LogHabitRepsTest {
     @Test fun backdatedPoint_isSortedIn() {
         val h = TaskEntity(id = "h", type = "habit", title = "x", difficulty = "log",
             history = listOf(TaskHistoryPoint(date = at(2026, 9, 25, 9))), createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
-        val out = RpgEngine.logHistory(h.history, RpgEngine.HistoryPatch(value = 1.0), at(2026, 9, 23, 9))
+        val out = RpgEngine.logHistory(h.history, RpgEngine.HistoryPatch(value = 1.0), at(2026, 9, 23, 9), BRATISLAVA)
         assertEquals(listOf(at(2026, 9, 23, 9), at(2026, 9, 25, 9)), out.map { it.date })
+    }
+}
+
+/** F17: a history point belongs to the local day; the web app has the same cases (history-local-day.test.js). */
+class HistoryLocalDayTest {
+    private fun points(zone: ZoneId, vararg p: Pair<RpgEngine.HistoryPatch, Long>) =
+        p.fold(emptyList<TaskHistoryPoint>()) { h, (patch, ms) -> RpgEngine.logHistory(h, patch, ms, zone) }
+    private val done = RpgEngine.HistoryPatch(completed = true)
+
+    @Test fun halfPastMidnight_isItsOwnDay() {
+        val missed = RpgEngine.HistoryPatch(completed = false)
+        val h = points(BRATISLAVA, missed to at(2026, 10, 6, 12), done to at(2026, 10, 7, 0, 30))
+        assertEquals(listOf(false, true), h.map { it.completed })
+        val tap = RpgEngine.HistoryPatch(scoredUp = 1)
+        val taps = points(BRATISLAVA, tap to at(2026, 10, 7, 0, 30), tap to at(2026, 10, 7, 9))
+        assertEquals(2, taps.single().scoredUp)
+    }
+
+    @Test fun newYork_eveningAndMorningInTurn_keepFourteenDays() {
+        val days = (1..14).map { done to at(2026, 10, it, if (it % 2 == 1) 20 else 8, zone = NEW_YORK) }
+        assertEquals(14, points(NEW_YORK, *days.toTypedArray()).size)
+    }
+
+    @Test fun theRepairsUseTheSameDay() {
+        val task = TaskEntity(id = "h", type = "habit", title = "x", createdAt = 1L, updatedAt = 1L)
+        fun rows(kind: String) = listOf(at(2026, 10, 1, 20, zone = NEW_YORK), at(2026, 10, 2, 8, zone = NEW_YORK))
+            .mapIndexed { i, ms -> EventLogEntity(id = i + 1L, timestamp = ms, kind = kind, taskId = "h", reps = 5, direction = 1) }
+        assertEquals(2, RepsReplay.replay(task, rows("habitReps"), NEW_YORK).size)
+        assertEquals(2, HistoryBackfill.repair(task, rows("complete"), NEW_YORK).size)
     }
 }
 

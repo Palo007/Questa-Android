@@ -167,7 +167,7 @@ object RpgEngine {
      * the clamp, :2491-2493, so a complete/un-complete round trip at the 99 ceiling no longer
      * walks the value down), stamps the todo `completedAt` (:2520), and stamps `_histCreated` for
      * dailies only (:2515): `true` = this completion PUSHED the day's point, `false` = it merged
-     * into an existing same-UTC-day one. This resolves the Stage 6 / T6.7
+     * into an existing same-day one. This resolves the Stage 6 / T6.7
      * [DEFERRED_OPEN_QUESTION] about `completeTask`'s history point and `_gr`.
      */
     fun completeTask(
@@ -219,6 +219,7 @@ object RpgEngine {
                         checklist = if (cl.isNotEmpty()) cl.map { snapItem(it, it.done) } else null,
                     ),
                     nowMs,
+                    zone,
                 )
                 // app.js:2513-2515 `t._histCreated = ((t.history||[]).length > _hLen)`: true when
                 // the point was PUSHED, false when it merged into an existing one (a cron miss,
@@ -226,7 +227,7 @@ object RpgEngine {
                 histCreated = newHistory.size > task.history.size
             }
             "todo" -> {
-                newHistory = logHistory(task.history, HistoryPatch(value = newValue, completed = true, reward = gr), nowMs)
+                newHistory = logHistory(task.history, HistoryPatch(value = newValue, completed = true, reward = gr), nowMs, zone)
                 // The PWA touches `_histCreated` only in the daily branch: a todo is never stamped.
                 histCreated = task.histCreated
             }
@@ -342,12 +343,12 @@ object RpgEngine {
      * reps history point (`scored: false`); a scored tap records `scoredUp`, reps and `scored: true`.
      * [atMs] is the history date (Opti `meta.atMs`, or `Date.now()`).
      */
-    fun scoreHabitUp(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long): Pair<CharacterEntity, TaskEntity> {
+    fun scoreHabitUp(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long, zone: ZoneId): Pair<CharacterEntity, TaskEntity> {
         val reps = tapReps(task)
         if (task.difficulty.lowercase() == "log") {
             val updatedTask = task.copy(
                 cUp = task.cUp + 1,
-                history = logHistory(task.history, HistoryPatch(value = task.value, reps = reps, repCounted = true, scored = false), atMs),
+                history = logHistory(task.history, HistoryPatch(value = task.value, reps = reps, repCounted = true, scored = false), atMs, zone),
                 updatedAt = now
             )
             return Pair(character, updatedTask)
@@ -366,7 +367,7 @@ object RpgEngine {
         val updatedTask = task.copy(
             value = newValue,
             cUp = task.cUp + 1,
-            history = logHistory(task.history, HistoryPatch(value = newValue, scoredUp = 1, reps = reps, repCounted = true, scored = true), atMs),
+            history = logHistory(task.history, HistoryPatch(value = newValue, scoredUp = 1, reps = reps, repCounted = true, scored = true), atMs, zone),
             updatedAt = now
         )
 
@@ -374,11 +375,11 @@ object RpgEngine {
     }
 
     /** app.js:2476-2507 `scoreHabit(id, -1)`. */
-    fun scoreHabitDown(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long): Pair<CharacterEntity, TaskEntity> {
+    fun scoreHabitDown(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long, zone: ZoneId): Pair<CharacterEntity, TaskEntity> {
         if (task.difficulty.lowercase() == "log") {
             val updatedTask = task.copy(
                 cDown = task.cDown + 1,
-                history = logHistory(task.history, HistoryPatch(value = task.value, reps = tapReps(task), repCounted = true, scored = false), atMs),
+                history = logHistory(task.history, HistoryPatch(value = task.value, reps = tapReps(task), repCounted = true, scored = false), atMs, zone),
                 updatedAt = now
             )
             return Pair(character, updatedTask)
@@ -391,7 +392,7 @@ object RpgEngine {
         val updatedTask = task.copy(
             value = newValue,
             cDown = task.cDown + 1,
-            history = logHistory(task.history, HistoryPatch(value = newValue, scoredDown = 1), atMs),
+            history = logHistory(task.history, HistoryPatch(value = newValue, scoredDown = 1), atMs, zone),
             updatedAt = now
         )
 
@@ -406,10 +407,10 @@ object RpgEngine {
      * HLC stamp [now]. Pre-CR-KT-023 Kotlin wrote no history point here, so Analytics' reps metric
      * never saw bulk reps ([RepsReplay] restores the old ones).
      */
-    fun addReps(task: TaskEntity, n: Int, now: Long, atMs: Long): TaskEntity = task.copy(
+    fun addReps(task: TaskEntity, n: Int, now: Long, atMs: Long, zone: ZoneId): TaskEntity = task.copy(
         cUp = if (n > 0) task.cUp + n else task.cUp,
         cDown = if (n > 0) task.cDown else task.cDown + (-n),
-        history = logHistory(task.history, HistoryPatch(value = task.value, reps = n, repCounted = true, scored = false), atMs),
+        history = logHistory(task.history, HistoryPatch(value = task.value, reps = n, repCounted = true, scored = false), atMs, zone),
         updatedAt = now,
     )
 
@@ -442,13 +443,13 @@ object RpgEngine {
     )
 
     /**
-     * app.js:2258-2280 `logHistory(t, patch, atMs)`. Same UTC day (`floor(ms/86400000)`, as
-     * Opti) as the last point: merge the listed keys into it (isDue/repeat are NOT merged, as
+     * app.js:2258-2280 `logHistory(t, patch, atMs)`. Same LOCAL day in [zone] (`dayStamp`,
+     * as Opti) as the last point: merge the listed keys into it (isDue/repeat are NOT merged, as
      * Opti); else push `{date, ...patch}` and re-sort by date when the push is out of order.
      */
-    fun logHistory(history: List<TaskHistoryPoint>, patch: HistoryPatch, atMs: Long): List<TaskHistoryPoint> {
+    fun logHistory(history: List<TaskHistoryPoint>, patch: HistoryPatch, atMs: Long, zone: ZoneId): List<TaskHistoryPoint> {
         val now = atMs
-        fun dayOf(ms: Long) = Math.floorDiv(ms, 86_400_000L)
+        fun dayOf(ms: Long) = LocalDay.dayStamp(ms, zone)
         val last = history.lastOrNull()
         if (last != null && dayOf(last.date) == dayOf(now)) {
             val merged = last.copy(
@@ -681,7 +682,7 @@ object RpgEngine {
                             value = newValue,
                             streak = 0,
                             missedOn = yesterdayStamp,
-                            history = logHistory(t.history, HistoryPatch(value = newValue, completed = false, isDue = true, repeat = t.repeat ?: emptyList()), yNoon)
+                            history = logHistory(t.history, HistoryPatch(value = newValue, completed = false, isDue = true, repeat = t.repeat ?: emptyList()), yNoon, input.zone)
                         )
                         logs.add(EventLogEntity(
                             timestamp = input.nowMs,

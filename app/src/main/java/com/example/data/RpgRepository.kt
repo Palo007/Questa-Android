@@ -532,7 +532,7 @@ class RpgRepository(
         inTransaction {
             taskDao.getAllTasksSync().forEach { task ->
                 val rows = byTask[task.id] ?: return@forEach
-                val repaired = HistoryBackfill.repair(task, rows)
+                val repaired = HistoryBackfill.repair(task, rows, zone)
                 if (repaired == task.history) return@forEach
                 val doneAt = task.doneAt
                 val cronResetToday = task.type == "daily" && !task.done && doneAt != null && doneAt != 0L &&
@@ -568,7 +568,7 @@ class RpgRepository(
         return inTransaction {
             val task = taskDao.getTaskByIdSync(taskId) ?: return@inTransaction null
             val atMs = physicalNow()
-            val updated = RpgEngine.addReps(task, n, hlcClock.now(), atMs)
+            val updated = RpgEngine.addReps(task, n, hlcClock.now(), atMs, zone())
             updateTask(updated)
             insertLog(EventLogEntity(
                 timestamp = atMs,
@@ -614,7 +614,7 @@ class RpgRepository(
             inTransaction {
                 taskDao.getAllTasksSync().forEach { task ->
                     val mine = byTask[task.id] ?: return@forEach
-                    val repaired = RepsReplay.replay(task, mine)
+                    val repaired = RepsReplay.replay(task, mine, zone())
                     replayed += mine.size
                     if (repaired != task.history) {
                         tasks++
@@ -635,7 +635,7 @@ class RpgRepository(
         val char = getCharacterSync()
         
         val atMs = physicalNow()
-        val (updatedChar, updatedTask) = RpgEngine.scoreHabitUp(char, task, hlcClock.now(), atMs)
+        val (updatedChar, updatedTask) = RpgEngine.scoreHabitUp(char, task, hlcClock.now(), atMs, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
 
@@ -658,7 +658,7 @@ class RpgRepository(
         val char = getCharacterSync()
         
         val atMs = physicalNow()
-        val (updatedChar, updatedTask) = RpgEngine.scoreHabitDown(char, task, hlcClock.now(), atMs)
+        val (updatedChar, updatedTask) = RpgEngine.scoreHabitDown(char, task, hlcClock.now(), atMs, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
 
@@ -866,7 +866,7 @@ class RpgRepository(
         val char = getCharacterSync()
         // Opti meta.atMs = the real tap ts (app.js:2468): the history point is dated [ts].
         val hlcNow = hlcClock.now()
-        val (updatedChar, updatedTask) = if (dir > 0) RpgEngine.scoreHabitUp(char, task, hlcNow, ts) else RpgEngine.scoreHabitDown(char, task, hlcNow, ts)
+        val (updatedChar, updatedTask) = if (dir > 0) RpgEngine.scoreHabitUp(char, task, hlcNow, ts, zone()) else RpgEngine.scoreHabitDown(char, task, hlcNow, ts, zone())
         insertCharacter(updatedChar)
         insertTask(updatedTask)
         val isLog = task.difficulty.lowercase() == "log"

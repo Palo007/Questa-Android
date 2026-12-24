@@ -165,14 +165,14 @@ class RpgEngineTest {
         val logHabit = TaskEntity(id = "log1", type = "habit", title = "Drink water", difficulty = "log", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
         // Up tap should increment cUp but give no rewards
-        val (scoredCharUp, scoredHabitUp) = RpgEngine.scoreHabitUp(char, logHabit, now = NOW, atMs = NOW)
+        val (scoredCharUp, scoredHabitUp) = RpgEngine.scoreHabitUp(char, logHabit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabitUp.cUp)
         assertEquals(0.0, scoredHabitUp.value, 0.001)
         assertEquals(0, scoredCharUp.xp)
         assertEquals(10.0, scoredCharUp.gold, 0.001)
 
         // Down tap should increment cDown but give no damage
-        val (scoredCharDown, scoredHabitDown) = RpgEngine.scoreHabitDown(char, logHabit, now = NOW, atMs = NOW)
+        val (scoredCharDown, scoredHabitDown) = RpgEngine.scoreHabitDown(char, logHabit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabitDown.cDown)
         assertEquals(0.0, scoredHabitDown.value, 0.001)
         assertEquals(50.0, scoredCharDown.hp, 0.001)
@@ -183,7 +183,7 @@ class RpgEngineTest {
         val char = CharacterEntity(lvl = 1, xp = 0, gold = 10.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val habit = TaskEntity(id = "h1", type = "habit", title = "Drink water", difficulty = "trivial", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitUp(char, habit, now = NOW, atMs = NOW)
+        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitUp(char, habit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(1, scoredHabit.cUp)
         assertEquals(0, scoredHabit.cDown)
         assertTrue(scoredHabit.value > habit.value)
@@ -196,7 +196,7 @@ class RpgEngineTest {
         val char = CharacterEntity(lvl = 1, xp = 0, hp = 50.0, gold = 10.0, updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val habit = TaskEntity(id = "h1", type = "habit", title = "Sweets", difficulty = "medium", value = 0.0, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
 
-        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitDown(char, habit, now = NOW, atMs = NOW)
+        val (scoredChar, scoredHabit) = RpgEngine.scoreHabitDown(char, habit, now = NOW, atMs = NOW, zone = ZONE)
         assertEquals(0, scoredHabit.cUp)
         assertEquals(1, scoredHabit.cDown)
         assertTrue(scoredHabit.value < habit.value)
