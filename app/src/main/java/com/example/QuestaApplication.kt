@@ -217,6 +217,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                     CanonicalJson.stringifyPretty(wiring.liveBackup.exporter().export(Section.entries.filter { it != Section.EVENTS }.toSet())),
                 )
             },
+            keepDamaged = { copies.saveDamaged(it) },
         )
         firstConnect = FirstConnect(
             syncManager, forceOps, { syncManager.buildLocalSnapshot() },

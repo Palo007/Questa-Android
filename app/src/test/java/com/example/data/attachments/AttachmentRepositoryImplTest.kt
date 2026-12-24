@@ -359,6 +359,24 @@ class AttachmentRepositoryImplTest {
         assertEquals("only once", both, remote.log.toList())
     }
 
+    @Test fun aPictureAnImportBringsBack_isQueuedAgain() = runBlocking {
+        val repoImpl = impl()
+        repoImpl.add("t1", uri)
+        val withPicture = repo.getTaskByIdSync("t1")!!
+        // Added offline, then Dropbox's data takes the device's place: the row is dropped.
+        repo.inTransaction { repo.updateTaskWithAttachments(withPicture.copy(attachments = emptyList())) }
+        repoImpl.uploadPending("tok")
+        assertTrue(db.attachmentUploadDao().pending().isEmpty())
+
+        repoImpl.queueingRestored { repo.inTransaction { repo.updateTaskWithAttachments(withPicture) } }
+        repoImpl.uploadPending("tok")
+        assertEquals(listOf("up /attachments/$fullSha.jpg", "up /attachments/${fullSha}_t.jpg"), remote.log.toList())
+
+        // A picture that was already named is not queued again.
+        repoImpl.queueingRestored { }
+        assertTrue(db.attachmentUploadDao().pending().isEmpty())
+    }
+
     @Test fun roundThatSeesMissingBeforeInFlightIsCleared_stillDownloads() = runBlocking {
         val repoImpl = impl()
         val st = repoImpl.stateOf(repoImpl.thumbFile(otherSha))

@@ -98,7 +98,8 @@ data class SettingsUiState(
     val exactAlarmsAllowed: Boolean? = null,
     val paused: Boolean = false,
     val lastExportTs: Long = 0L,
-    val safetyCopy: SafetyCopies.Copy? = null,
+    /** Newest first. */
+    val safetyCopies: List<SafetyCopies.Copy> = emptyList(),
     /** Opti `hlcSkewMs() > HLC_RATCHET_TOLERANCE_MS`. */
     val clockAhead: Boolean = false,
     /** The start-up migrations failed on this launch (8.I W3 review): data may be missing. */
@@ -174,6 +175,12 @@ object SettingsTexts {
     const val FC_PENDING = "Dropbox already has data: choose Pull or Push first"
     const val FC_OPEN = "Choose Pull or Push"
     const val FC_PUSH_CONFIRM = "Replace the Dropbox copy? A copy of it is kept on this device first."
+
+    const val OLDER_SAFETY_COPIES = "Older safety copies"
+
+    /** The button of one older copy. */
+    fun olderSafetyCopy(savedAt: String, ofDropbox: Boolean): String =
+        "Save " + (if (ofDropbox) "Dropbox" else "this device") + ", replaced " + savedAt
 
     fun safetyCopyLine(savedAt: String, ofDropbox: Boolean): String =
         "Safety copy of " + (if (ofDropbox) "what was in Dropbox" else "this device") + " from " + savedAt +

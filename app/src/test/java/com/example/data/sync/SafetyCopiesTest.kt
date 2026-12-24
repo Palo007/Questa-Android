@@ -26,6 +26,31 @@ class SafetyCopiesTest : Wp89TestBase() {
         assertEquals("d" + (SafetyCopies.KEEP + 1), c.all().first { !it.ofDropbox }.file.readText())
     }
 
+    @Test fun everyKeptCopyIsListedNewestFirst() {
+        val c = copies()
+        c.save(ofDropbox = false, "a")
+        c.save(ofDropbox = true, "b")
+        c.save(ofDropbox = false, "c")
+        assertEquals(listOf("c", "b", "a"), c.kept.value.map { it.file.readText() })
+    }
+
+    @Test fun aDamagedDropboxFileIsKeptBeforeAForcePush_butNotAsABackup() = runBlocking {
+        val d = device89()
+        d.link()
+        d.repository.insertTask(todo("mine"))
+        fake.seedState("{\"state\": broken")
+        val dir = createTempDirectory("safety").toFile()
+        val c = SafetyCopies(dir) { ++at }
+        val eng = ForceOpsEngine(
+            internals = d.manager, syncDataStore = d.syncDataStore, localSubset = { d.manager.buildLocalSnapshot() },
+            isConfigured = { true }, keepDamaged = { c.saveDamaged(it) },
+        )
+        assertEquals(SyncResult.Ok, eng.forcePush())
+        val kept = dir.listFiles().orEmpty().single()
+        assertEquals("{\"state\": broken", kept.readText())
+        assertTrue(c.all().isEmpty())
+    }
+
     private fun engine(d: Wp89Device, keep: suspend (kotlinx.serialization.json.JsonObject?) -> Unit) = ForceOpsEngine(
         internals = d.manager, syncDataStore = d.syncDataStore, localSubset = { d.manager.buildLocalSnapshot() },
         isConfigured = { true }, keepCopy = keep,

@@ -15,6 +15,7 @@ import com.example.QuestaApplication
 import com.example.data.boot.BootGate
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
+import com.example.data.attachments.AttachmentRepositoryImpl
 import com.example.data.sync.SafetyCopies
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.ExportSections
@@ -71,10 +72,8 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override val saveBtnTop: Flow<Boolean> = store.isSaveButtonTop
     override val notificationsEnabled: Flow<Boolean> = prefs.data.map { it[SyncKeys.NOTIFICATIONS_ENABLED] ?: false }
     override val lastExportTs: Flow<Long> = store.lastExportTs
-    override val safetyCopy: Flow<SafetyCopies.Copy?> get() = app.safetyCopies.latest
-    override suspend fun safetyCopyText(): String = withContext(Dispatchers.IO) {
-        app.safetyCopies.all().firstOrNull()?.file?.readText() ?: throw java.io.IOException("There is no safety copy")
-    }
+    override val safetyCopies: Flow<List<SafetyCopies.Copy>> get() = app.safetyCopies.kept
+    override suspend fun safetyCopyText(copy: SafetyCopies.Copy): String = withContext(Dispatchers.IO) { copy.file.readText() }
     override val startupStatus: Flow<String?> = StartupMigrations.status
     override val localEditAt: Flow<Long?> = store.localEditAt
 
@@ -180,7 +179,9 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     }
 
     override suspend fun importBackup(text: String, sections: Set<Section>, mode: ImportMode): ImportResult =
-        withContext(Dispatchers.Default) { importer.importBackupText(text, sections, mode) }
+        withContext(Dispatchers.Default) {
+            AttachmentRepositoryImpl.impl(app).queueingRestored { importer.importBackupText(text, sections, mode) }
+        }
 
     override suspend fun startDay() {
         // Same body and lock as BootGate B3 (RYA opener when bound, else the real startDay).

@@ -53,6 +53,8 @@ class ForceOpsEngine(
      * Dropbox state given. It throws when it cannot, and then nothing is replaced.
      */
     private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
+    /** The same for a damaged Dropbox file, which has no state to copy: its raw text. */
+    private val keepDamaged: suspend (raw: String) -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -104,6 +106,7 @@ class ForceOpsEngine(
                             syncDataStore.saveSyncStatus(dl.reason)
                             return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, dl.reason)
                         }
+                        dl.raw?.let { keepDamaged(it) }
                         dl.rev to null
                     }
                     DownloadResult.NotFound -> null to null

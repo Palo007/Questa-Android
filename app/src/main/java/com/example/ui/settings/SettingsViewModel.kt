@@ -69,9 +69,9 @@ interface SettingsBackend {
     val saveBtnTop: Flow<Boolean>
     val notificationsEnabled: Flow<Boolean>
     val lastExportTs: Flow<Long>
-    /** The newest safety copy ([com.example.data.sync.SafetyCopies]), and its text. */
-    val safetyCopy: Flow<SafetyCopies.Copy?> get() = flowOf(null)
-    suspend fun safetyCopyText(): String = ""
+    /** The safety copies ([com.example.data.sync.SafetyCopies]), newest first, and the text of one. */
+    val safetyCopies: Flow<List<SafetyCopies.Copy>> get() = flowOf(emptyList())
+    suspend fun safetyCopyText(copy: SafetyCopies.Copy): String = ""
     /** [com.example.startup.StartupMigrations.status]. */
     val startupStatus: Flow<String?>
     /** CR-KT-018: [com.example.data.sync.SyncDataStore.localEditAt]. */
@@ -247,9 +247,9 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                 }
         }
         viewModelScope.launch {
-            backend.safetyCopy
+            backend.safetyCopies
                 .catch { e -> if (e is CancellationException) throw e }
-                .collect { c -> _state.update { it.copy(safetyCopy = c) } }
+                .collect { c -> _state.update { it.copy(safetyCopies = c) } }
         }
         viewModelScope.launch {
             combine(backend.cardPrefs, backend.feedFilters, backend.hasAvatarImage) { c, f, a -> Triple(c, f, a) }
@@ -597,15 +597,19 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         _state.update { it.copy(diagnostics = null) }
     }
 
-    /** Asks the host for a Save dialog with Opti's file name; the host then writes [diagnosticsExportText]. */
     /** "Save safety copy": the host asks for a file under this name. */
     private val _safetyRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val safetyRequests: SharedFlow<String> = _safetyRequests.asSharedFlow()
-    override fun saveSafetyCopy() {
-        val c = _state.value.safetyCopy ?: return
-        _safetyRequests.tryEmit("questa-safety-" + c.savedAt + ".json")
+    /** The copy the open Save dialog is for. */
+    private var chosenCopy: SafetyCopies.Copy? = null
+    override fun saveSafetyCopy(copy: SafetyCopies.Copy) {
+        chosenCopy = copy
+        _safetyRequests.tryEmit("questa-safety-" + copy.savedAt + ".json")
     }
-    suspend fun safetyCopyText(): String = backend.safetyCopyText()
+    suspend fun safetyCopyText(): String =
+        backend.safetyCopyText(chosenCopy ?: throw java.io.IOException("Choose the safety copy again"))
+
+    /** Asks the host for a Save dialog with Opti's file name; the host then writes [diagnosticsExportText]. */
 
     private val _diagExportRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val diagExportRequests: SharedFlow<String> = _diagExportRequests.asSharedFlow()

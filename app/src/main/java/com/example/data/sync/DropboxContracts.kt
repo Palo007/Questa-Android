@@ -30,7 +30,10 @@ sealed interface DownloadResult {
      * A 2xx whose body is not a JSON object, or whose `state` is missing, null or not an object.
      * [newer]: a newer app wrote it. Nothing may replace it, a force push neither (F96).
      */
-    data class Corrupt(val reason: String, val rev: String? = null, val newer: Boolean = false) : DownloadResult
+    data class Corrupt(val reason: String, val rev: String? = null, val newer: Boolean = false) : DownloadResult {
+        /** The text as downloaded, for a copy before it is overwritten. Not in [toString]: it is the user's data. */
+        var raw: String? = null
+    }
 }
 
 /** Result of a raw file download (event month files). No wrapper validation (Opti `dbxDownloadRaw`). */
@@ -128,12 +131,13 @@ fun classifyDownload(status: Int, body: String?, apiResultHeader: String?, retry
     }
     val rev = revFromApiResult(apiResultHeader)
     val text = body ?: return DownloadResult.Corrupt("remote corrupt: empty body", rev)
+    fun damaged(reason: String) = DownloadResult.Corrupt(reason, rev).also { it.raw = text }
     val json = try {
         Json.parseToJsonElement(text) as? JsonObject
     } catch (e: Exception) {
         null
-    } ?: return DownloadResult.Corrupt("remote corrupt: not a JSON object", rev)
-    if (json["state"] !is JsonObject) return DownloadResult.Corrupt("remote corrupt: state is not an object", rev)
+    } ?: return damaged("remote corrupt: not a JSON object")
+    if (json["state"] !is JsonObject) return damaged("remote corrupt: state is not an object")
     // F96: this version would delete everything it does not know.
     if (Js.num(json["schema"]) > 1) return DownloadResult.Corrupt(NEWER_DATA_MESSAGE, rev, newer = true)
     return DownloadResult.Ok(rev = rev, body = text, json = json)
