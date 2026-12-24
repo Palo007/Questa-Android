@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -46,7 +47,7 @@ class ScrollAndFeedbackTest {
             LazyColumn(Modifier.height(200.dp).testTag("list"), state = list) {
                 if (header) items(4) { Box(Modifier.height(20.dp)) }
                 if (header && rows == 0) item(key = EMPTY_ROW) { Box(Modifier.height(20.dp)) }
-                items(rows) { Box(Modifier.height(40.dp)) }
+                items(rows) { Box(Modifier.fillMaxWidth().height(40.dp)) }
             }
         }
     }

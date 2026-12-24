@@ -43,9 +43,13 @@ class DragPickupTimingTest {
         TaskEntity(id = "h2", type = "habit", title = "Two", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()),
     )
 
-    private fun showHabits(sortMode: String = "manual", habits: List<TaskEntity> = this.habits) {
+    private fun showHabits(sortMode: String = "manual", habits: List<TaskEntity> = this.habits, scrollSlopDp: Float? = null) {
         rule.setContent {
-            CardTestHost(buzz = Buzz { buzzes += it }, drag = drag) {
+            val vc = androidx.compose.ui.platform.LocalViewConfiguration.current
+            val config = if (scrollSlopDp == null) vc else object : androidx.compose.ui.platform.ViewConfiguration by vc {
+                override val touchSlop = with(androidx.compose.ui.platform.LocalDensity.current) { scrollSlopDp.dp.toPx() }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides config) { CardTestHost(buzz = Buzz { buzzes += it }, drag = drag) {
                 androidx.compose.foundation.layout.Box(Modifier.height(600.dp)) {
                     HabitsTabContent(
                         tasks = habits,
@@ -56,7 +60,7 @@ class DragPickupTimingTest {
                         sortMode = sortMode,
                     )
                 }
-            }
+            } }
         }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
@@ -119,9 +123,9 @@ class DragPickupTimingTest {
         assertEquals(0, calls.edit)
     }
 
-    /** A slow scroll that starts on [tag]: 20 moves of 1.2 dp, 16 ms apart. */
+    /** A slow scroll that starts on [tag]: 20 moves of 1.2 dp, 16 ms apart. A phone scrolls from 8 dp, Robolectric from 16. */
     private fun slowScroll(tag: String) {
-        showHabits(habits = List(20) { habits[0].copy(id = "h$it", title = "Habit $it") })
+        showHabits(habits = List(20) { habits[0].copy(id = "h$it", title = "Habit $it") }, scrollSlopDp = 8f)
         fun top() = rule.onNodeWithTag("habit_card_h2").getUnclippedBoundsInRoot().top
         val before = top()
         rule.onNodeWithTag(tag).performTouchInput { down(center) }
