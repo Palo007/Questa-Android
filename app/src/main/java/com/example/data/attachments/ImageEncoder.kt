@@ -3,6 +3,8 @@ package com.example.data.attachments
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
@@ -80,8 +82,10 @@ class AndroidImageEncoder(private val open: (Uri) -> InputStream?) : ImageEncode
             inSampleSize = ImageMath.sampleSize(bounds.outWidth, bounds.outHeight, Attachment.FULL_MAX_EDGE)
         }
         val decoded = open(source)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
-        val full = upright(decoded, orientation, Attachment.FULL_MAX_EDGE)
-        if (full !== decoded) decoded.recycle()
+        val turned = upright(decoded, orientation, Attachment.FULL_MAX_EDGE)
+        if (turned !== decoded) decoded.recycle()
+        val full = onWhite(turned)
+        if (full !== turned) turned.recycle()
         val fullBytes = jpeg(full, Attachment.FULL_QUALITY)
         val (tw, th) = ImageMath.fit(full.width, full.height, Attachment.THUMB_MAX_EDGE)
         val thumb = Bitmap.createScaledBitmap(full, tw, th, true)
@@ -103,6 +107,14 @@ class AndroidImageEncoder(private val open: (Uri) -> InputStream?) : ImageEncode
         // createBitmap may round a side by one pixel; pin the exact target size.
         return if (out.width == tw && out.height == th) out
         else Bitmap.createScaledBitmap(out, tw, th, true).also { if (it !== out) out.recycle() }
+    }
+
+    /** JPEG has no transparency; without this, clear parts turn black (the web app paints white too). */
+    private fun onWhite(src: Bitmap): Bitmap {
+        if (!src.hasAlpha()) return src
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        Canvas(out).apply { drawColor(Color.WHITE); drawBitmap(src, 0f, 0f, null) }
+        return out
     }
 
     private fun jpeg(b: Bitmap, quality: Int): ByteArray =

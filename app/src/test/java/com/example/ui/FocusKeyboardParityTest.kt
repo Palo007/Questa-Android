@@ -22,10 +22,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import com.example.darkSystemBars
 import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TagEntity
@@ -401,6 +404,28 @@ class FocusKeyboardParityTest {
         rule.setContent { RepSheet("Push-ups", positive = true, onClose = {}, onCommit = {}) }
         rule.onNodeWithTag("bulk_reps_input").performClick()
         assertEquals(InputType.TYPE_CLASS_NUMBER, focusedEditorInfo().cls())
+    }
+
+    /** Found on the phone: the tap put the cursor behind the old number, so typing 3 gave 30. */
+    @Test fun `a tap on the rep number selects it, also the second time`() {
+        rule.setContent { Box(Modifier.width(392.dp)) { RepSheet("Push-ups", positive = true, onClose = {}, onCommit = {}) } }
+        val input = rule.onNodeWithTag("bulk_reps_input")
+        input.performTouchInput { click() }
+        rule.waitForIdle()
+        input.performTouchInput { click(centerRight) }
+        rule.waitForIdle()
+        assertEquals(TextRange(0, 1), input.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        input.performTextInput("3")
+        rule.waitForIdle()
+        assertEquals("3", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    /** Found on the phone: in light mode the clock and the icons were dark on Questa's dark background. */
+    @Test @Config(qualifiers = "notnight") fun `the bar icons stay light in light mode`() {
+        rule.runOnUiThread { rule.activity.darkSystemBars() }
+        val c = androidx.core.view.WindowCompat.getInsetsController(rule.activity.window, rule.activity.window.decorView)
+        assertEquals(false, c.isAppearanceLightStatusBars)
+        assertEquals(false, c.isAppearanceLightNavigationBars)
     }
 
     // ---- Settings text fields (Opti onchange commit) ----

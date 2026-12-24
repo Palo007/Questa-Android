@@ -116,7 +116,7 @@ class AnalyticsGoldenTest {
 
     @Test
     fun `a number above Int in the title counts in full, as in the web`() {
-        val t = TaskEntity(id = "t", type = "habit", title = "Walk 3000000000 steps", history = listOf(TaskHistoryPoint(date = now, value = 1.0, scoredUp = 1)))
+        val t = TaskEntity(id = "t", type = "habit", title = "Walk 3000000000 steps", createdAt = 0L, updatedAt = 0L, history = listOf(TaskHistoryPoint(date = now, value = 1.0, scoredUp = 1)))
         assertEquals(3_000_000_000.0, AnalyticsCalc.allEvents(listOf(t)).single().reps, eps)
         val two = t.copy(title = "Walk 2000000000 steps", history = listOf(TaskHistoryPoint(date = now, value = 1.0, scoredUp = 2)))
         assertEquals(4_000_000_000.0, AnalyticsCalc.allEvents(listOf(two)).single().reps, eps)

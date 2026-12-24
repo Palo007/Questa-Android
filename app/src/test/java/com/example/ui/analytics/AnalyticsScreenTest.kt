@@ -162,7 +162,7 @@ class AnalyticsScreenTest {
     /** Taps down the right edge until the tip of the last point shows (its height depends on the data). */
     private fun pinLast(tag: String, tipText: String) {
         for (i in 0..20) {
-            rule.onNodeWithTag(tag).performTouchInput { click(Offset(right - 1f, top + (height - 1f) * i / 20f)) }
+            rule.onNodeWithTag(tag).performTouchInput { click(Offset(right, top + (height - 1f) * i / 20f)) }
             rule.waitForIdle()
             if (rule.onAllNodesWithText(tipText, substring = true).fetchSemanticsNodes().isNotEmpty()) return
         }
@@ -213,7 +213,7 @@ class AnalyticsScreenTest {
         rule.setContent { AnalyticsScreen(vm) }
         rule.waitUntil(10_000) { vm.data.value.loaded }
         rule.runOnUiThread { vm.saveView(ViewDraft(name = "x".repeat(80))) }
-        rule.waitUntil(10_000) { vm.data.value.views.size == 7 }
+        rule.waitUntil(10_000) { rule.waitForIdle(); vm.data.value.views.size == 7 } // the write needs the main looper
         rule.waitForIdle()
         rule.onAllNodesWithText("edit")[6].performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(10.dp).performClick()
         rule.waitForIdle()

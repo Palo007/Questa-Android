@@ -37,9 +37,13 @@ class LocalContent(private val repository: RpgRepository) {
             TaskEntity(id = "", type = "habit", title = "Practice Coding", notes = "Gain experience by sharpening your steel.", difficulty = "medium", createdAt = 0L, updatedAt = 0L),
             TaskEntity(id = "", type = "habit", title = "Eat Junk Food", notes = "Penalty for giving in to dark desires.", difficulty = "easy", createdAt = 0L, updatedAt = 0L),
             TaskEntity(id = "", type = "daily", title = "Morning Gym Routine", notes = "Maintain your physical power stat.", difficulty = "hard",
-                repeat = listOf(true, true, true, true, true, false, false), createdAt = 0L, updatedAt = 0L),
+                repeat = listOf(false, true, true, true, true, true, false), createdAt = 0L, updatedAt = 0L),
             TaskEntity(id = "", type = "todo", title = "Slay Stage 2 Code Review", notes = "Complete the native Kotlin migration UI layer.", difficulty = "hard", createdAt = 0L, updatedAt = 0L),
         )
+
+        /** The seed daily up to version 1.10: its days were one off (Sunday to Thursday). */
+        private val OLD_SEED_TASKS: List<TaskEntity> = SEED_TASKS.filter { it.type == "daily" }
+            .map { it.copy(repeat = listOf(true, true, true, true, true, false, false)) }
 
         val SEED_REWARDS: List<RewardEntity> = listOf(
             RewardEntity(id = "", title = "Play 1 hour of Elden Ring", cost = 15.0, notes = "A fitting reward for a productive warrior.", createdAt = 0L, updatedAt = 0L),
@@ -57,7 +61,7 @@ class LocalContent(private val repository: RpgRepository) {
             val historyClean = t.history.none { h ->
                 h.completed == true || (h.scoredUp ?: 0) > 0 || (h.scoredDown ?: 0) > 0 || (h.reps ?: 0) > 0 || h.scored == true
             }
-            return historyClean && SEED_TASKS.any { userShape(it) == userShape(t) }
+            return historyClean && (SEED_TASKS + OLD_SEED_TASKS).any { userShape(it) == userShape(t) }
         }
 
         fun isSeedReward(r: RewardEntity): Boolean =

@@ -1,7 +1,9 @@
 package com.example
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -30,6 +32,15 @@ import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+/**
+ * The bars at the top and bottom of the phone: Questa is always dark, so the icons are light, also when
+ * the phone is in light mode (the default follows the phone: dark icons on a dark screen).
+ */
+internal fun ComponentActivity.darkSystemBars() {
+  val dark = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true }
+  enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
+}
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,7 +85,7 @@ class MainActivity : ComponentActivity() {
     // WP-8.14: EXTRA_OPEN_SETTINGS ("dropbox" = the Sync block), e.g. the 8.13 connect shortcut.
     openSettingsFrom(intent)
 
-    enableEdgeToEdge()
+    darkSystemBars()
     setContent {
       MyApplicationTheme {
         // WP-8.14 (PX-88 provider): the card prefs from the DataStore; 8.18's cards read them.
@@ -196,6 +207,8 @@ internal suspend fun handleRedirectAfterStartup(
 internal fun applyOpenSettingsExtra(intent: android.content.Intent?, open: (com.example.ui.settings.SettingsRoute) -> Unit) {
   val route = settingsRouteForExtra(intent?.getStringExtra(EXTRA_OPEN_SETTINGS)) ?: return
   intent?.removeExtra(EXTRA_OPEN_SETTINGS)
+  // Recents delivers the first intent again, with the extra: the user only came back.
+  if (intent != null && intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
   open(route)
 }
 
@@ -263,7 +276,7 @@ private fun starterTasks(createdAt: Long, updatedAt: Long): List<TaskEntity> = l
     title = "Morning Gym Routine",
     notes = "Maintain your physical power stat.",
     difficulty = "hard",
-    repeat = listOf(true, true, true, true, true, false, false), // Mon-Fri
+    repeat = listOf(false, true, true, true, true, true, false), // Mon-Fri, index 0 is Sunday
     createdAt = createdAt,
     updatedAt = updatedAt
   ),

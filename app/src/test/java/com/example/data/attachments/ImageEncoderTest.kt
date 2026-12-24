@@ -76,6 +76,17 @@ class ImageEncoderTest {
         file.delete()
     }
 
+    /** JPEG has no transparency: white like the web app, not black. */
+    @Test fun encode_transparentPicture_getsAWhiteBackground() {
+        val src = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream().also { src.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val enc = AndroidImageEncoder { ByteArrayInputStream(bytes) }.encode(Uri.parse("content://x/5"))!!
+        for (b in listOf(enc.full, enc.thumb)) {
+            val p = BitmapFactory.decodeByteArray(b, 0, b.size).getPixel(20, 20)
+            assertTrue("white, was ${Integer.toHexString(p)}", Color.red(p) > 240 && Color.green(p) > 240 && Color.blue(p) > 240)
+        }
+    }
+
     @Test fun encode_smallImage_notUpscaled_andJunkIsNull() {
         val src = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
         val bytes = java.io.ByteArrayOutputStream().also { src.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()

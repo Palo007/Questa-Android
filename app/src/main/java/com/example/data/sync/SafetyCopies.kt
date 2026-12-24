@@ -30,7 +30,8 @@ class SafetyCopies(private val dir: File, private val clock: () -> Long) {
     @Synchronized
     fun save(ofDropbox: Boolean, text: String) {
         fun same() = all().filter { it.ofDropbox == ofDropbox }
-        write("${clock()}-${if (ofDropbox) DROPBOX else DEVICE}.json", text, same().firstOrNull())
+        val newest = same().firstOrNull()
+        write("${stampAfter(newest)}-${if (ofDropbox) DROPBOX else DEVICE}.json", text, newest)
         same().drop(KEEP).forEach { it.file.delete() }
         _kept.value = all()
         _latest.value = _kept.value.firstOrNull()
@@ -42,10 +43,14 @@ class SafetyCopies(private val dir: File, private val clock: () -> Long) {
      */
     @Synchronized
     fun saveDamaged(text: String) {
-        write("${clock()}-$DAMAGED.txt", text, allDamaged().firstOrNull())
+        val newest = allDamaged().firstOrNull()
+        write("${stampAfter(newest)}-$DAMAGED.txt", text, newest)
         allDamaged().drop(KEEP).forEach { it.file.delete() }
         _damaged.value = allDamaged().firstOrNull()
     }
+
+    /** Always the newest, also when an older copy is from the future: the oldest ones are deleted. */
+    private fun stampAfter(newest: Copy?): Long = maxOf(clock(), (newest?.savedAt ?: 0L) + 1)
 
     private fun write(name: String, text: String, newest: Copy?) {
         dir.mkdirs()
@@ -66,7 +71,7 @@ class SafetyCopies(private val dir: File, private val clock: () -> Long) {
 
     private fun allDamaged(): List<Copy> = files(DAMAGED_NAME)
 
-    private fun files(name: Regex): List<Copy> = dir.listFiles().orEmpty().mapNotNull { f ->
+    private fun files(name: Regex): List<Copy> = dir.listFiles().orEmpty().filter { it.isFile }.mapNotNull { f ->
         val m = name.matchEntire(f.name) ?: return@mapNotNull null
         Copy(f, m.groupValues[1].toLong(), m.groupValues[2] != DEVICE)
     }.sortedByDescending { it.savedAt }
