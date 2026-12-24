@@ -26,6 +26,17 @@ class SafetyCopiesTest : Wp89TestBase() {
         assertEquals("d" + (SafetyCopies.KEEP + 1), c.all().first { !it.ofDropbox }.file.readText())
     }
 
+    /** The clock was ahead when the older copies were made, and is right again now. */
+    @Test fun aNewCopyStays_alsoWhenTheOlderOnesAreFromTheFuture() {
+        val c = copies()
+        at = 1000L
+        repeat(SafetyCopies.KEEP) { c.save(ofDropbox = false, "old$it") }
+        at = 10L
+        c.save(ofDropbox = false, "new")
+        assertEquals("new", c.kept.value.first().file.readText())
+        assertEquals(SafetyCopies.KEEP, c.kept.value.size)
+    }
+
     @Test fun everyKeptCopyIsListedNewestFirst() {
         val c = copies()
         c.save(ofDropbox = false, "a")

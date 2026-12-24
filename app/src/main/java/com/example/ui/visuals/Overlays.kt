@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -194,7 +195,11 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
     // A tap on the number selects it, so typing replaces the 0. In an effect: after the tap itself,
     // which places the cursor.
     var focused by remember { mutableStateOf(false) }
+    // On a real phone the tap places the cursor after this effect, so onValueChange selects again until
+    // something is typed.
+    var selectAll by remember { mutableStateOf(false) }
     LaunchedEffect(focused) {
+        selectAll = focused
         if (focused) field = field.copy(selection = TextRange(0, field.text.length))
     }
     FullWindow(onDismiss = onClose) {
@@ -203,6 +208,7 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
                 .fillMaxSize()
                 .background(SheetScrim)
                 .pointerInput(onClose) { detectTapGestures { onClose() } }
+                .imePadding() // the keyboard covered the number and half of Confirm
                 .testTag("rep_scrim"),
         ) {
             val wide = maxWidth >= 520.dp
@@ -244,7 +250,10 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
                     val ishape = RoundedCornerShape(8.dp)
                     BasicTextField(
                         value = field,
-                        onValueChange = { v ->
+                        onValueChange = { typed ->
+                            val same = typed.text == field.text
+                            if (!same) selectAll = false
+                            val v = if (same && selectAll) typed.copy(selection = TextRange(0, typed.text.length)) else typed
                             val d = draft.input(v.text)
                             // above the maximum the field shows the number that will be logged
                             if ((jsParseInt(v.text) ?: 0) in -RepDraft.MAX..RepDraft.MAX) { draft = d; field = v } else set(d)

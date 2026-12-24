@@ -41,6 +41,20 @@ class LocalContentSeedTest : Wp89TestBase() {
         assertTrue(content(seeded()).isEffectivelyEmpty())
     }
 
+    /** repeat[0] is Sunday. */
+    @Test fun theSeedDaily_isDueMondayToFriday() = runBlocking {
+        val daily = seeded().repository.getAllTasksSync().first { it.type == "daily" }
+        assertEquals(listOf(1, 2, 3, 4, 5), (0..6).filter { com.example.data.RpgEngine.isDailyDueOn(daily, it) })
+    }
+
+    /** Up to version 1.10 the seed was due Sunday to Thursday: such a device is still untouched. */
+    @Test fun theSeedDailyOfOlderVersions_isEmptyToo() = runBlocking {
+        val d = seeded()
+        val daily = d.repository.getAllTasksSync().first { it.type == "daily" }
+        d.repository.insertTask(daily.copy(repeat = listOf(true, true, true, true, true, false, false)))
+        assertTrue(content(d).isEffectivelyEmpty())
+    }
+
     @Test fun oneTap_isNotEmpty() = runBlocking {
         val d = seeded()
         val habit = d.repository.getAllTasksSync().first { it.type == "habit" }

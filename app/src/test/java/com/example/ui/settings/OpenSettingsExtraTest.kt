@@ -42,6 +42,16 @@ class OpenSettingsExtraTest {
         assertEquals(1, opened.size)
     }
 
+    /** Recents hands out the first intent again, also after the app was stopped: that is no tap. */
+    @Test
+    fun `coming back from Recents opens nothing`() {
+        val opened = mutableListOf<SettingsRoute>()
+        val intent = Intent().putExtra(EXTRA_OPEN_SETTINGS, OPEN_SETTINGS_DROPBOX)
+            .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        applyOpenSettingsExtra(intent) { opened += it }
+        assertTrue(opened.isEmpty())
+    }
+
     @Test
     fun `no extra or no intent opens nothing`() {
         val opened = mutableListOf<SettingsRoute>()
