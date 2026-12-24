@@ -135,7 +135,7 @@ class CrKt016EditEventTest {
         }
         val abc = listOf(c("a", "A"), c("b", "B"), c("c", "C"))
         assertEquals("""[{"type":"removed","from":"A"}]""", items(abc, abc.drop(1)))
-        assertEquals("", items(abc, abc.reversed()))
+        assertEquals("", items(abc, abc.asReversed()))
         assertEquals("""[{"type":"added","to":"N"},{"type":"toggled","to":"B","done":true}]""", items(abc, listOf(abc[0], c("n", "N"), c("b", "B", true), abc[2])))
         // old subtasks without an id: by place
         assertEquals("""[{"type":"changed","from":"A","to":"A2"}]""", items(listOf(c("", "A"), c("", "B")), listOf(c("", "A2"), c("", "B"))))
