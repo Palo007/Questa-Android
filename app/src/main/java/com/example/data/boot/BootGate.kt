@@ -2,6 +2,7 @@ package com.example.data.boot
 
 import com.example.data.clock.DayStamp
 import com.example.data.clock.StartupBarrier
+import com.example.data.sync.SyncLock
 import com.example.data.sync.SyncResult
 import com.example.data.sync.merge.OptiSnapshotMerger
 import kotlinx.coroutines.CancellationException
@@ -22,6 +23,10 @@ import java.time.ZoneId
 
 /** app.js:2826 `BOOT_ROLLOVER_TIMEOUT_MS`. */
 const val BOOT_ROLLOVER_TIMEOUT_MS = 8_000L
+
+/** F72: with a round still running after [BOOT_ROLLOVER_TIMEOUT_MS], the longest wait in total. */
+const val BOOT_ROLLOVER_MAX_MS = 30_000L
+private const val ROUND_POLL_MS = 1_000L
 
 /** app.js:2815-2817 (pure; kept as the testable unit, as Opti keeps it). */
 fun shouldDeferDayRollover(configured: Boolean, elapsedMs: Long, timeoutMs: Long): Boolean =
@@ -49,6 +54,10 @@ object BootGate {
     /** `_bootRolloverPending` (app.js:2783). */
     val pending: StateFlow<Boolean> = _pending.asStateFlow()
 
+    private val _waitsForRound = MutableStateFlow(false)
+    /** F72: pending for longer than 8 s because a round is running; the banner offers "Start now". */
+    val waitsForRound: StateFlow<Boolean> = _waitsForRound.asStateFlow()
+
     /** The day of the latest [runDayRollover] ENTRY (B3); 0 = none yet. */
     val rolloverDay: StateFlow<DayStamp> = _rolloverDay.asStateFlow()
 
@@ -64,6 +73,9 @@ object BootGate {
 
     /** D27 read; assigned by 8.I (W1 step 2). Any exception reads as false (B9). */
     @Volatile var configuredProvider: () -> Boolean = { false }
+
+    /** F72: is a sync round running? A test seam. */
+    @Volatile internal var roundRunning: () -> Boolean = { SyncLock.isHeld }
 
     /** The B7 log sink; bound by 8.I at the W3 close (W1 hooks). Default no-op. */
     @Volatile var lifecycleLog: (kind: String, detail: String) -> Unit = { _, _ -> }
@@ -101,6 +113,7 @@ object BootGate {
     // ---- private state (guarded by lock) ----
     private var done = false // _dayRolloverDone (app.js:2827)
     private var armedConfigured = false
+    private var waitedMs = 0L
     private var timerJob: Job? = null
     private var startDayJob: Job? = null
 
@@ -126,11 +139,10 @@ object BootGate {
         timerJob = null
         armedConfigured = configured
         if (configured || !barrierDone) {
+            _waitsForRound.value = false
             _pending.value = true
-            timerJob = scope.launch {
-                delay(BOOT_ROLLOVER_TIMEOUT_MS)
-                onTimer()
-            }
+            waitedMs = 0L
+            waitLocked(BOOT_ROLLOVER_TIMEOUT_MS)
             return
         }
         runDayRolloverLocked()
@@ -210,15 +222,34 @@ object BootGate {
         bootStartDayLocked(configured, StartupBarrier.done.value)
     }
 
-    /** B6 -- `setTimeout(_runDayRollover, 8000)` (app.js:2865, :2885). */
-    internal fun onTimer() {
-        synchronized(lock) {
-            if (_pending.value) runDayRolloverLocked()
+    private fun waitLocked(ms: Long) {
+        timerJob = scope.launch {
+            delay(ms)
+            waitedMs += ms
+            onTimer()
         }
     }
 
-    /** B3 -- `_runDayRollover` (app.js:2838-2843). */
-    internal fun runDayRollover() {
+    /**
+     * B6 -- web `_bootRolloverTimeout`. F72: while a round is running the day waits for its end
+     * ([onFirstRoundSettled]), up to [BOOT_ROLLOVER_MAX_MS] in total: without the data of the other
+     * device a daily finished there counts as missed or is paid twice. The poll ends the wait also
+     * when the lock was held by something that is not a round (a Settings save settles nothing).
+     */
+    internal fun onTimer() {
+        synchronized(lock) {
+            if (!_pending.value) return
+            if (waitedMs < BOOT_ROLLOVER_MAX_MS && roundRunning()) {
+                _waitsForRound.value = true
+                waitLocked(ROUND_POLL_MS)
+            } else {
+                runDayRolloverLocked()
+            }
+        }
+    }
+
+    /** B3 -- `_runDayRollover` (app.js:2838-2843); F72: also the button "Start now". */
+    fun runDayRollover() {
         synchronized(lock) { runDayRolloverLocked() }
     }
 
@@ -230,6 +261,7 @@ object BootGate {
         // Set at ENTRY and emitted before pending changes (B3; BootGateForegroundTest row 8).
         _rolloverDay.value = dayStamp(clock())
         _pending.value = false
+        _waitsForRound.value = false
         val prev = startDayJob
         val body = startDay
         val drain = tapDrain
@@ -264,6 +296,9 @@ object BootGate {
             done = false
             armedConfigured = false
             _pending.value = false
+            _waitsForRound.value = false
+            waitedMs = 0L
+            roundRunning = { SyncLock.isHeld }
             _rolloverDay.value = 0
             _loadDayStamp.value = 0
             this.scope = scope

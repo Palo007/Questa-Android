@@ -1,10 +1,14 @@
 package com.example.ui.gestures
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -19,11 +23,23 @@ val LocalInputGated = compositionLocalOf { false }
 /**
  * §5.0 B13: Opti `_bootGateBanner()` (app.js:2789): `<div class="syncGate">syncing…</div>` at the
  * top of the view while the gate is pending (`.syncGate{padding:6px 11px;font-size:11px;
- * color:var(--muted);text-align:center;letter-spacing:.04em}`, index.html:142).
+ * color:var(--muted);text-align:center;letter-spacing:.04em}`, index.html:142). F72: when the day
+ * waits longer for a running round ([waiting]) it says so and has the button "Start now".
  */
 @Composable
-fun SyncGateBanner(pending: Boolean) {
+fun SyncGateBanner(pending: Boolean, waiting: Boolean = false, onStartNow: () -> Unit = {}) {
     if (!pending) return
+    if (waiting) {
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp).testTag("sync_gate_banner"),
+        ) {
+            Text(WAITING_BANNER, fontSize = 11.sp, color = TextSecondary, letterSpacing = 0.04.em)
+            TextButton(onClick = onStartNow, modifier = Modifier.testTag("sync_gate_start_now")) { Text("Start now", fontSize = 12.sp) }
+        }
+        return
+    }
     Text(
         SYNC_GATE_BANNER,
         fontSize = 11.sp,
@@ -67,3 +83,4 @@ fun StartupFailedPlaceholder(onOpenSettings: () -> Unit) {
 }
 
 const val SYNC_GATE_BANNER = "syncing…"
+const val WAITING_BANNER = "Waiting for your other devices"

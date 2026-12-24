@@ -111,6 +111,41 @@ class BootGateOpensTest {
         assertFalse(BootGate.pending.value)
     }
 
+    /** F72: the web app has the same cases (boot-gate-wait.test.js). */
+    @Test fun aSlowRound_isWaitedFor() = runTest {
+        val f = GateFixture(this, at(2026, 9, 25, 9))
+        BootGate.roundRunning = { true }
+        BootGate.bootStartDay(configured = true, barrierDone = true)
+        advanceTimeBy(BOOT_ROLLOVER_TIMEOUT_MS - 1); runCurrent()
+        assertFalse(BootGate.waitsForRound.value)
+        advanceTimeBy(4_000); runCurrent()
+        assertTrue(BootGate.pending.value); assertTrue(BootGate.waitsForRound.value)
+        assertEquals(0, f.startDays.get())
+        BootGate.onFirstRoundSettled(SyncResult.Ok); runCurrent()
+        assertFalse(BootGate.pending.value); assertFalse(BootGate.waitsForRound.value)
+        advanceTimeBy(BOOT_ROLLOVER_MAX_MS); runCurrent()
+        assertEquals(1, f.startDays.get())
+    }
+
+    @Test fun aSlowRound_isWaitedFor30sAtMost_orUntilStartNow() = runTest {
+        val f = GateFixture(this, at(2026, 9, 25, 9))
+        BootGate.roundRunning = { true }
+        BootGate.bootStartDay(configured = true, barrierDone = true)
+        advanceTimeBy(BOOT_ROLLOVER_MAX_MS - 1); runCurrent()
+        assertTrue(BootGate.pending.value)
+        advanceTimeBy(2); runCurrent()
+        assertFalse(BootGate.pending.value)
+        assertEquals(1, f.startDays.get())
+        BootGate.resetForTest(this, { f.now }, ZONE)
+        BootGate.bindStartDay { f.startDays.incrementAndGet() }
+        BootGate.roundRunning = { true }
+        BootGate.bootStartDay(configured = true, barrierDone = true)
+        advanceTimeBy(9_000); runCurrent()
+        BootGate.runDayRollover(); runCurrent()
+        assertFalse(BootGate.pending.value)
+        assertEquals(2, f.startDays.get())
+    }
+
     /** An error on the new day (a full disk) closed the app at every start. */
     @Test fun aFailingNewDay_isShown_andTriedAgainAtTheNextStart() = runTest {
         val day = at(2026, 9, 25, 9)
