@@ -1,6 +1,10 @@
 package com.example.data.sync
 
+import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.TaskEntity
+import com.example.data.sync.merge.ClampPolicy
+import com.example.data.sync.merge.ConflictThrottle
+import com.example.data.sync.merge.MergeContext
 import com.example.data.sync.merge.OptiSnapshotMerger
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -103,6 +107,65 @@ class ForcePushHoldsTest : Wp89TestBase() {
         }
         assertEquals(content, fake.stateFile!!.content)
         assertEquals(right, titles(a))
+    }
+
+    @Test fun aFreshStartHolds_theOldCharacterDoesNotComeBack() = runBlocking {
+        val (a, b) = pair()
+        suspend fun lvl(d: Wp89Device) = d.repository.getCharacterSync().lvl
+        fun remoteLvl() = remote()["char"]!!.jsonObject["lvl"]!!.jsonPrimitive.content.toDouble().toInt()
+        a.repository.insertCharacter(a.repository.getCharacterSync().copy(lvl = 9, xp = 50, updatedAt = a.hlc.now()))
+        a.manager.sync(); b.manager.sync(); a.manager.sync()
+        assertEquals(9, lvl(b))
+        a.repository.insertCharacter(CharacterEntity(updatedAt = a.hlc.now()))
+        assertEquals(SyncResult.Ok, a.force.forcePush())
+        b.manager.sync(); a.manager.sync(); b.manager.sync()
+        assertEquals("level 1 everywhere", listOf(1, 1, 1), listOf(remoteLvl(), lvl(a), lvl(b)))
+        b.repository.insertCharacter(b.repository.getCharacterSync().copy(xp = 7, updatedAt = b.hlc.now()))
+        b.manager.sync(); a.manager.sync()
+        assertEquals("new progress counts", 7, a.repository.getCharacterSync().xp)
+    }
+
+    @Test fun aFailedPushChangesNothing_nowAndLater() = runBlocking {
+        val (a, b) = pair()
+        wrongBy(b)
+        val before = a.manager.buildLocalSnapshot()
+        fake.scriptNext("/2/files/upload", 400, "no")
+        assertTrue(a.force.forcePush() is SyncResult.Error)
+        assertEquals("no new stamps, no deletion marks", before, a.manager.buildLocalSnapshot())
+        a.manager.sync(); b.manager.sync()
+        assertEquals("what B did is still there", listOf("keep", "unwanted", "wrong"), titles(remote()))
+        assertEquals(listOf("keep", "unwanted", "wrong"), titles(a))
+    }
+
+    @Test fun aChangeMadeDuringTheUploadIsKept() = runBlocking {
+        val (a, b) = pair()
+        wrongBy(b)
+        fake.beforeStateUpload = { fake.beforeStateUpload = null; runBlocking { edit(a, "k", "edited meanwhile") } }
+        assertEquals(SyncResult.Ok, a.force.forcePush())
+        assertTrue(titles(a).contains("edited meanwhile"))
+        a.manager.sync(); b.manager.sync(); a.manager.sync()
+        for (t in listOf(titles(remote()), titles(a), titles(b))) assertEquals(listOf("deleted by B", "edited meanwhile", "right"), t)
+    }
+
+    /** The same cases as C9 in the web's tests/char-merge.test.js. */
+    @Test fun theMarkOfAFreshStart_onlyAnOlderCharacterYields() {
+        val at = 1_790_251_200_000L
+        fun st(c: String, mark: Boolean = false) = Json.parseToJsonElement(
+            """{"char":$c,"tasks":[],"rewards":[],"tags":[],"devices":[],"lastCron":20260924,"deletions":${if (mark) """[{"id":"char","at":$at}]""" else "[]"}}""").jsonObject
+        fun real(t: Long) = """{"lvl":14,"xp":20,"gold":30,"hp":40,"maxHp":50,"updatedAt":$t}"""
+        val old = real(at - 5); val later = real(at + 5)
+        val fresh = """{"lvl":1,"xp":0,"gold":0,"hp":50,"maxHp":50,"updatedAt":$at}"""
+        fun lvl(b: JsonObject, l: JsonObject, r: JsonObject): Int {
+            val ctx = MergeContext(localDev = "devA", remoteDev = "devB", futureCeil = at + ClampPolicy.MAX_FUTURE_SKEW_MS, nowPhysical = at,
+                localToday = 20260924, zone = java.time.ZoneId.of("UTC"), throttle = ConflictThrottle())
+            return OptiSnapshotMerger().merge(b, l, r, ctx) { }["char"]!!.jsonObject["lvl"]!!.jsonPrimitive.content.toInt()
+        }
+        assertEquals("a marked fresh remote wins", 1, lvl(st(old), st(old), st(fresh, true)))
+        assertEquals("also without a base", 1, lvl(st("{}"), st(old), st(fresh, true)))
+        assertEquals("a marked fresh local too", 1, lvl(st(fresh, true), st(fresh, true), st(old)))
+        assertEquals("changed after the mark: stays", 14, lvl(st(old), st(later), st(fresh, true)))
+        assertEquals("the same from the other side", 14, lvl(st(fresh, true), st(fresh, true), st(later)))
+        assertEquals("without a mark the real one stays", 14, lvl(st(old), st(old), st(fresh)))
     }
 
     @Test fun theStampedFields() {

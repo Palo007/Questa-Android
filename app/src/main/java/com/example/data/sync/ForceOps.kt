@@ -125,18 +125,19 @@ class ForceOpsEngine(
 
     /**
      * One upload of the local subset against exactly [rev] (null = add mode), then the base. It is
-     * stamped first to hold against [was], the state in Dropbox (F73).
+     * stamped to hold against [was], the state in Dropbox (F73); this device gets the stamps after it.
      * Returns null on a rev conflict (the caller decides whether to retry). Caller holds the lock.
      */
     internal suspend fun pushOnceAgainst(rev: String?, was: JsonObject?): SyncResult? {
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         try {
             if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
-            internals.holdForced(was)
-            val body = CanonicalJson.canonicalJsonString(localSubset())
+            val sent = localSubset()
+            val forced = internals.forcedState(sent, was)
+            val body = CanonicalJson.canonicalJsonString(forced)
             return when (val up = internals.uploadFrozen(body, rev)) {
                 is UploadOutcome.Ok -> {
-                    val baseOk = try { internals.writeBase(up.rev, body); true } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                    val baseOk = try { internals.keepForced(sent, forced); internals.writeBase(up.rev, body); true } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
                     syncDataStore.saveSyncStatus(if (baseOk) null else SyncManager.BASE_WRITE_FAILED_MESSAGE, wrapperClock())
                     if (baseOk) SyncResult.Ok else SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
                 }

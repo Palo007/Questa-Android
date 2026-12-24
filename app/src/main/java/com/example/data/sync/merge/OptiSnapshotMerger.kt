@@ -117,7 +117,7 @@ class OptiSnapshotMerger : SnapshotMerger {
         out["monthlyBackups"] = monthlyBackups(local["monthlyBackups"], remote["monthlyBackups"])
         out["lastCron"] = mergedLastCron
         out["deletions"] = JsonArray(tomb.values.map { (id, at) -> JsonObject(linkedMapOf("id" to id, "at" to Js.jsonNum(at))) })
-        out["char"] = mergeChar(b, local, remote, mergedLastCron, ctx, sink)
+        out["char"] = mergeChar(b, local, remote, mergedLastCron, tombAt[Js.mapKey(JsonPrimitive(CharTiebreak.CHAR_MARK))], ctx, sink)
         return JsonObject(out)
     }
 
@@ -711,11 +711,11 @@ class OptiSnapshotMerger : SnapshotMerger {
     // char (:2201-2321)
     // ---------------------------------------------------------------------------------------
 
-    private fun mergeChar(base: JsonObject, local: JsonObject, remote: JsonObject, mergedLastCron: JsonElement, ctx: MergeContext, sink: ConflictSink): JsonElement {
+    private fun mergeChar(base: JsonObject, local: JsonObject, remote: JsonObject, mergedLastCron: JsonElement, goneAt: Double?, ctx: MergeContext, sink: ConflictSink): JsonElement {
         val b = base["char"].orEmptyObj()
         val l = local["char"].orEmptyObj()
         val r = remote["char"].orEmptyObj()
-        when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil)) {
+        when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil, goneAt)) {
             Side.BASE -> return b
             Side.LOCAL -> return l
             Side.REMOTE -> return r
