@@ -155,6 +155,31 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun aRound_takesThePendingWriteWithIt() = runTest {
+        val writes = newWritesFlow()
+        val rounds = mutableListOf<SyncTrigger>()
+        val scheduler = SyncScheduler(
+            scope = backgroundScope,
+            localWrites = writes,
+            syncFn = { rounds += it; SyncResult.Ok }
+        )
+        scheduler.startDebounceCollector()
+        runCurrent()
+
+        writes.tryEmit(Unit)
+        runCurrent()
+        scheduler.requestSync(SyncTrigger.BACKGROUND)
+        advanceTimeBy(SyncScheduler.SYNC_DEBOUNCE_MS + 500)
+        runCurrent()
+        assertEquals(listOf(SyncTrigger.BACKGROUND), rounds)
+
+        writes.tryEmit(Unit)
+        advanceTimeBy(SyncScheduler.SYNC_DEBOUNCE_MS + 500)
+        runCurrent()
+        assertEquals("a later write has its own round", listOf(SyncTrigger.BACKGROUND, SyncTrigger.DEBOUNCE), rounds)
+    }
+
+    @Test
     fun transientError_isTriedOnceMore_notForEver() = runTest {
         var callCount = 0
         val scheduler = SyncScheduler(

@@ -98,7 +98,7 @@ class SyncScheduler(
     private var rerunRequested = false
     private var rerunTrigger = SyncTrigger.FOREGROUND
 
-    private var debounceJob: Job? = null
+    @Volatile private var debounceJob: Job? = null
     private var backoffJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -135,8 +135,14 @@ class SyncScheduler(
 
     private fun registerConnectivityTrigger() {
         val connectivityManager = context?.getSystemService(ConnectivityManager::class.java) ?: return
+        // Registering reports the network that is already there at once. That is no change, and the
+        // start has its own round.
+        var atStart = connectivityManager.activeNetwork
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val known = network == atStart
+                atStart = null
+                if (known) return
                 requestSync(SyncTrigger.NETWORK)
             }
         }
@@ -218,6 +224,8 @@ class SyncScheduler(
      * re-acquiring the gate, which would let a third concurrent caller sneak in an extra run.
      */
     private suspend fun runOnce(trigger: SyncTrigger) {
+        // This round takes every write so far with it. A later write starts a new wait.
+        debounceJob?.cancel()
         val result = try {
             syncFn(trigger)
         } catch (e: kotlinx.coroutines.CancellationException) {
