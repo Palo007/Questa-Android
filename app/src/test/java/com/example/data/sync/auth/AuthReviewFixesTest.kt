@@ -6,6 +6,8 @@ import com.example.data.local.AppDatabase
 import com.example.data.sync.DropboxService
 import com.example.data.sync.FakeDropboxServer
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveTokens
+import com.example.data.sync.setDropboxEnabled
 import com.example.data.sync.SyncManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -59,7 +61,7 @@ class AuthReviewFixesTest {
         endpoint = FakeTokenEndpoint()
         InterlockPolicy.unlocked = false
         InterlockPolicy.allowlist = setOf(scratch)
-        manager = SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = endpoint.client))
+        manager = SyncManager(context, repo, ds, tokens, DropboxOAuth(http = endpoint.client))
         fake = FakeDropboxServer()
         originalClient = DropboxService.client
         DropboxService.client = fake.asClient()

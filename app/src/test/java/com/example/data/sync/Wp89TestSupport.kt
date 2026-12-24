@@ -41,7 +41,7 @@ class Wp89Device(
         syncDataStore, db, hlc
     )
     val tokens = InMemorySecureTokenStore()
-    val manager = SyncManager(context, repository, syncDataStore, null, tokens, merger = merger, hlcClock = hlc, roundSteps = emptyList())
+    val manager = SyncManager(context, repository, syncDataStore, tokens, merger = merger, hlcClock = hlc, roundSteps = emptyList())
     val backupPrefs = BackupPrefs(prefsStore)
     var normalSyncCalls = 0
     val force = ForceOpsEngine(

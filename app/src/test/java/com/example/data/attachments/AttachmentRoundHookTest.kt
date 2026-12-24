@@ -32,7 +32,7 @@ class AttachmentRoundHookTest : Wp89TestBase() {
         val d = device89("dev-a")
         d.link()
         val m = SyncManager(
-            context, d.repository, d.syncDataStore, null, d.tokens,
+            context, d.repository, d.syncDataStore, d.tokens,
             merger = FakeStableMerger(), hlcClock = d.hlc, roundSteps = emptyList(), blobSync = rec,
         )
         return m.sync()

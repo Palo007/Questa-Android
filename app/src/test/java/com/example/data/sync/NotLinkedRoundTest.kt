@@ -91,7 +91,7 @@ class NotLinkedRoundTest : RoundTestBase() {
             }
         }
         val endpoint = FakeTokenEndpoint()
-        SyncManager(context, d.repository, d.syncDataStore, null, store, DropboxOAuth(http = endpoint.client), hlcClock = d.hlc).disconnect()
+        SyncManager(context, d.repository, d.syncDataStore, store, DropboxOAuth(http = endpoint.client), hlcClock = d.hlc).disconnect()
         assertEquals(false, onAtClear)
     }
 

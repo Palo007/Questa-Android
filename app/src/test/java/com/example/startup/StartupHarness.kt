@@ -51,7 +51,7 @@ class StartupHarness(val context: Context) {
         db = d
         repo = r
         baseStore = RoomBaseStore(db.syncBaseDao())
-        manager = SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = endpoint.client))
+        manager = SyncManager(context, repo, ds, tokens, DropboxOAuth(http = endpoint.client))
     }
 
     fun failOnce(step: String) {

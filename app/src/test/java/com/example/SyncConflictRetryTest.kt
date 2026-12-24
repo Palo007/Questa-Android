@@ -9,6 +9,8 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.DropboxService
 import com.example.data.sync.FakeDropboxServer
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.clearDropbox
+import com.example.data.sync.saveEvtLastUploadTs
 import com.example.data.sync.SyncManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -67,7 +69,7 @@ class SyncConflictRetryTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             syncDataStore, db
         )
-        syncManager = SyncManager(context, repository, syncDataStore, null, tokens)
+        syncManager = SyncManager(context, repository, syncDataStore, tokens)
 
         fakeServer = FakeDropboxServer()
         originalClient = DropboxService.client
@@ -187,41 +189,6 @@ class SyncConflictRetryTest {
         // /state.json must be left exactly as it was -- no partial/half-merged write ever lands.
         assertEquals(originalRev, fakeServer.stateFile!!.rev)
         assertEquals(originalContent, fakeServer.stateFile!!.content)
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // WP-5.1 (spec §7 D10) -- retries-exhausted no longer only returns a silent SyncResult.Error:
-    // pushStateWithConflictRetry's exhaustion branch now also invokes the `onConflictExhausted`
-    // constructor callback BEFORE returning, so a caller with a scheduler (SyncScheduler) can react
-    // by arming its own conflict-backoff retry instead of treating the Error as a dead end. This
-    // constructs a SEPARATE SyncManager instance (sharing the same repository/syncDataStore/fake
-    // server as `syncManager` above) wired with a callback that just flips a flag, since asserting
-    // the callback fires is independent of asserting the return value itself (already covered by
-    // `syncNow_fourthConsecutiveConflict_exhaustsRetries_surfacesAsError` above).
-    // -----------------------------------------------------------------------------------------
-
-    @Test
-    fun syncNow_retriesExhausted_alsoInvokesOnConflictExhaustedCallback() = runBlocking {
-        seedRemoteState()
-        seedLocalOnlyTask()
-        fakeServer.forceStateConflicts = 10
-
-        var callbackInvoked = false
-        val callbackWiredManager = SyncManager(
-            context = ApplicationProvider.getApplicationContext(),
-            repository = repository,
-            syncDataStore = syncDataStore,
-            onConflictExhausted = { callbackInvoked = true },
-            tokenStore = tokens
-        )
-
-        val result = callbackWiredManager.syncNow()
-
-        assertTrue(
-            "exhaustion must still return SyncResult.Error (onConflictExhausted must not change syncNow()'s return value)",
-            result is SyncManager.SyncResult.Error
-        )
-        assertTrue("onConflictExhausted callback must be invoked on retry exhaustion", callbackInvoked)
     }
 
     // -----------------------------------------------------------------------------------------

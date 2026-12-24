@@ -10,6 +10,7 @@ import com.example.data.local.entities.TagEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SerializationEngine
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveExportIntervalDays
 import com.example.data.sync.SyncManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking

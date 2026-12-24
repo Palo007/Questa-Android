@@ -55,10 +55,6 @@ class SyncScheduler(
     // `repository.localWrites` in production; SyncSchedulerTest injects a bare
     // `MutableSharedFlow<Unit>` instead.
     private val localWrites: Flow<Unit>,
-    // WP-5.1 "Interconnections" -- WP-5.2 needs a "sync just completed" signal to decide whether
-    // to run auto-backup. Invoked after a successful [syncFn] call that went through the
-    // single-flight gate. Coordinate this signature with WP-5.2 rather than modifying this class.
-    private val onSyncSuccess: (suspend () -> Unit)? = null,
     // Test seam (deviation, documented per this WP's "Additional implementation notes" -- design
     // SyncScheduler so its syncNow dependency is injectable/fakeable): production code always uses
     // the default, which delegates to `syncManager.syncNow()`. SyncSchedulerTest injects a fake
@@ -180,8 +176,7 @@ class SyncScheduler(
      * PWA's `_pushWithConflictRetry` exhaustion self-heal (`sync.js:1158-1163`,
      * `setTimeout(syncNow, SYNC_CONFLICT_BACKOFF_MS)`): schedules exactly one more sync attempt
      * [SYNC_CONFLICT_BACKOFF_MS] from now, through the same [requestSync] single-flight gate as
-     * every other trigger. Public so [SyncManager]'s `onConflictExhausted` callback (or a test) can
-     * invoke it directly, in addition to [runOnce]'s own result-based detection below.
+     * every other trigger. Public so a test can invoke it directly; [handleResult] calls it.
      */
     fun scheduleConflictBackoff() {
         backoffJob?.cancel()
@@ -252,15 +247,12 @@ class SyncScheduler(
         if (again) runOnce(next)
     }
 
-    private suspend fun handleResult(result: SyncResult?, trigger: SyncTrigger) {
+    private fun handleResult(result: SyncResult?, trigger: SyncTrigger) {
         when {
-            result == SyncResult.Ok || result == SyncResult.NothingToPush -> onSyncSuccess?.invoke()
             result is SyncResult.Error && result.kind == ErrorKind.CONFLICT -> {
                 // Mirrors PWA: a conflict-retry-exhausted attempt is NOT a terminal failure to this
                 // scheduler -- it self-schedules a backoff retry instead (see
-                // scheduleConflictBackoff's doc). This inspects syncFn()'s own return value, so it
-                // fires regardless of whether the underlying SyncManager was additionally wired
-                // with the `onConflictExhausted` constructor callback.
+                // scheduleConflictBackoff's doc).
                 scheduleConflictBackoff()
             }
             // Once: a retry that fails too waits for the next trigger.

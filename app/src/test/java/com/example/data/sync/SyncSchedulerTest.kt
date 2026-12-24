@@ -200,20 +200,4 @@ class SyncSchedulerTest {
         runCurrent()
         assertEquals(2, callCount)
     }
-
-    @Test
-    fun successfulSync_invokesOnSyncSuccessHook() = runTest {
-        var successHookCalls = 0
-        val scheduler = SyncScheduler(
-            scope = backgroundScope,
-            localWrites = newWritesFlow(),
-            onSyncSuccess = { successHookCalls++ },
-            syncFn = { SyncResult.Ok }
-        )
-
-        scheduler.requestSync()
-        runCurrent()
-
-        assertEquals(1, successHookCalls)
-    }
 }

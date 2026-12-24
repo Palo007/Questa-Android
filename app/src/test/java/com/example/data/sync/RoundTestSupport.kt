@@ -49,7 +49,7 @@ class RoundDevice(
     )
     val tokens = InMemorySecureTokenStore()
     val manager: SyncManager = SyncManager(
-        context, repository, syncDataStore, null, tokens, oauth,
+        context, repository, syncDataStore, tokens, oauth,
         merger = merger, baseStore = baseStoreOverride, hlcClock = hlc, roundSteps = roundSteps, sleeper = sleeper, mergeClock = mergeClock,
     )
 

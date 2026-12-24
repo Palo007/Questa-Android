@@ -2,6 +2,9 @@ package com.example.startup
 
 import androidx.datastore.preferences.core.edit
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveAuthState
+import com.example.data.sync.saveEvtLastUploadTs
+import com.example.data.sync.saveTokens
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.auth.AuthTestSupport

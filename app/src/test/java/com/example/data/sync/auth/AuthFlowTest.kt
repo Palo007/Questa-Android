@@ -5,6 +5,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveEvtLastUploadTs
+import com.example.data.sync.saveSyncMetadata
+import com.example.data.sync.saveTokens
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.SyncManager
 import com.example.data.sync.syncDataStore
@@ -51,7 +54,7 @@ class AuthFlowTest {
         endpoint = FakeTokenEndpoint()
         InterlockPolicy.unlocked = false
         InterlockPolicy.allowlist = setOf(scratch)
-        manager = SyncManager(context, repo, ds, null, tokens, DropboxOAuth(http = endpoint.client))
+        manager = SyncManager(context, repo, ds, tokens, DropboxOAuth(http = endpoint.client))
     }
 
     @After fun tearDown() {

@@ -10,6 +10,8 @@ import com.example.data.sync.DropboxService
 import com.example.data.sync.EventSyncEngine
 import com.example.data.sync.FakeDropboxServer
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.clearDropbox
+import com.example.data.sync.saveEvtLastUploadTs
 import com.example.data.sync.SyncManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -70,7 +72,7 @@ class EventSyncPushPullTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             syncDataStore, db // WP-8.6: the round's transaction and base use this database
         )
-        syncManager = SyncManager(context, repository, syncDataStore, null, tokens)
+        syncManager = SyncManager(context, repository, syncDataStore, tokens)
 
         fakeServer = FakeDropboxServer()
         originalClient = DropboxService.client

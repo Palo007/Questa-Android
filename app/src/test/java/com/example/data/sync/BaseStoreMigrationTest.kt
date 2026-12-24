@@ -162,7 +162,7 @@ class BaseStoreMigrationTest {
         // The base/rev pair still migrates and its keys still clear (independent concern)...
         assertEquals("rev-x", baseStore.read()?.rev)
         assertNull(syncDataStore.dropboxLastRev.first())
-        // ...but LOCAL_DELETIONS itself must survive, unparsed and unlost: localDeletionsOrNull()
+        // ...but LOCAL_DELETIONS itself must survive, unparsed and unlost: localDeletionsRecovery()
         // returns null for an unparseable value BOTH before and after runIfNeeded, which would
         // also be true if the key had been cleared -- so additionally assert via the raw
         // DataStore-backed rawLocalDeletions() accessor that the ORIGINAL bytes are still there,

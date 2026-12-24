@@ -36,7 +36,7 @@ class SyncDataStore(
     private val context: Context,
     private val internalDataStore: DataStore<Preferences>? = null
 ) : com.example.data.RepsReplayStore {
-    private val dataStore: DataStore<Preferences>
+    internal val dataStore: DataStore<Preferences>
         get() = internalDataStore ?: context.syncDataStore
 
     companion object {
@@ -114,12 +114,6 @@ class SyncDataStore(
     override suspend fun releaseReplay() {
         dataStore.edit { it[REPS_REPLAY_DONE] = false }
     }
-
-    /** CR-KT-023 (diagnostics/tests): the pinned boundary, or null. */
-    suspend fun repsReplayBoundary(): Long? = dataStore.data.first()[REPS_REPLAY_BOUNDARY]
-
-    /** CR-KT-023 (diagnostics/tests): whether the replay has run. */
-    suspend fun isRepsReplayDone(): Boolean = dataStore.data.first()[REPS_REPLAY_DONE] == true
 
     val isSaveButtonTop: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[SAVE_BUTTON_TOP] ?: false // WP-8.15 review 33: Opti freshState/migrate() saveBtnTop:false
@@ -208,39 +202,6 @@ class SyncDataStore(
         return dataStore.data.map { it[OAUTH_VERIFIER] }.first()
     }
 
-    suspend fun saveTokens(accessToken: String, refreshToken: String, expiresIn: Long, nowMs: Long = SyncClocks.transport()) {
-        val expiresAt = nowMs + expiresIn * 1000L
-        dataStore.edit { prefs ->
-            prefs[DROPBOX_ACCESS_TOKEN] = accessToken
-            prefs[DROPBOX_REFRESH_TOKEN] = refreshToken
-            prefs[DROPBOX_EXPIRES_AT] = expiresAt
-            prefs[DROPBOX_ENABLED] = true
-        }
-    }
-
-    // WP-8.1 (PX-07): Opti `enabled`. Set false on invalid_grant without touching the tokens.
-    suspend fun setDropboxEnabled(enabled: Boolean) {
-        dataStore.edit { prefs -> prefs[DROPBOX_ENABLED] = enabled }
-    }
-
-    suspend fun clearDropbox() {
-        dataStore.edit { prefs ->
-            prefs.remove(DROPBOX_ACCESS_TOKEN)
-            prefs.remove(DROPBOX_REFRESH_TOKEN)
-            prefs.remove(DROPBOX_EXPIRES_AT)
-            prefs.remove(DROPBOX_ENABLED)
-            prefs.remove(DROPBOX_LAST_REV)
-            prefs.remove(DROPBOX_BASE_SNAPSHOT)
-        }
-    }
-
-    suspend fun saveSyncMetadata(rev: String, baseSnapshot: String) {
-        dataStore.edit { prefs ->
-            prefs[DROPBOX_LAST_REV] = rev
-            prefs[DROPBOX_BASE_SNAPSHOT] = baseSnapshot
-        }
-    }
-
     // review r1 major 7: each array element is decoded independently, so ONE malformed entry
     // (a partial write, a future/older-build shape) no longer discards every other recorded
     // deletion -- previously a single bad element made the whole list read back empty, and the
@@ -302,18 +263,12 @@ class SyncDataStore(
         return parseLocalDeletionsDetailed(raw)
     }
 
-    /** Back-compat convenience: `null` iff every element failed and nothing was recoverable at all. */
-    suspend fun localDeletionsOrNull(): List<Pair<String, Long>>? {
-        val recovery = localDeletionsRecovery()
-        return if (recovery.anyFailure && recovery.recovered.isEmpty()) null else recovery.recovered
-    }
-
     // WP-8.2 (§4.3, BaseStoreMigration): removes the legacy keys BaseStoreMigration.runIfNeeded
     // moves into Room (sync_base + tombstones), so a second run is a correct no-op (the reads that
     // drive it come back null/empty). DROPBOX_ENABLED / DROPBOX_ACCESS_TOKEN / etc. are untouched --
     // only the base/rev/deletions keys owned by this WP. Split in two (review r1 major 7) so the
     // caller can clear the base/rev pair unconditionally while clearing LOCAL_DELETIONS only after
-    // confirming it could actually read every recoverable entry (see localDeletionsOrNull).
+    // confirming it could actually read every recoverable entry (see [LocalDeletionsRecovery.anyFailure]).
     suspend fun clearBaseSnapshotKeys() {
         dataStore.edit { prefs ->
             prefs.remove(DROPBOX_LAST_REV)
@@ -332,30 +287,8 @@ class SyncDataStore(
         dataStore.edit { prefs -> prefs[LOCAL_DELETIONS] = json }
     }
 
-    // WP-8.2 test support (review r1 major 7): the unparsed raw value, so a test can assert a
-    // malformed LOCAL_DELETIONS value was left IN PLACE (not merely "still unparseable", which
-    // would also be true of a cleared key) after a failed BaseStoreMigration recovery attempt.
-    suspend fun rawLocalDeletions(): String? = dataStore.data.map { it[LOCAL_DELETIONS] }.first()
-
-    suspend fun clearDeletionsUpTo(timestamp: Long) {
-        val current = localDeletions.first()
-        val remaining = current.filter { it.second > timestamp }
-        val json = JsonArray(remaining.map { (id, ts) ->
-            buildJsonObject {
-                put("id", JsonPrimitive(id))
-                put("ts", JsonPrimitive(ts))
-            }
-        }).toString()
-        dataStore.edit { prefs ->
-            prefs[LOCAL_DELETIONS] = json
-        }
-    }
-
     // Stage 4 / T4.2-T4.3 Flow/save accessors
     val evtLastUploadTs: Flow<Long> = dataStore.data.map { it[EVT_LAST_UPLOAD_TS] ?: 0L }
-    suspend fun saveEvtLastUploadTs(ts: Long) {
-        dataStore.edit { it[EVT_LAST_UPLOAD_TS] = ts }
-    }
 
     /** WP-8.6 EventWatermark: raise EVT_LAST_UPLOAD_TS to [ts] (never lowers), if [allowed]. One edit. */
     suspend fun advanceEvtLastUploadTs(ts: Long, allowed: (Preferences) -> Boolean = { true }) {
@@ -430,9 +363,6 @@ class SyncDataStore(
 
     // WP-5.2 Flow/save accessors
     val exportIntervalDays: Flow<Int> = dataStore.data.map { it[EXPORT_INTERVAL_DAYS] ?: 0 }
-    suspend fun saveExportIntervalDays(days: Int) {
-        dataStore.edit { it[EXPORT_INTERVAL_DAYS] = days }
-    }
 
     val lastExportTs: Flow<Long> = dataStore.data.map { it[LAST_EXPORT_TS] ?: 0L }
     suspend fun saveLastExportTs(ts: Long) {
@@ -466,21 +396,11 @@ class SyncDataStore(
         dataStore.edit { it[SyncKeys.PICTURES_LINK] = link }
     }
 
-    suspend fun saveAccountId(id: String?) {
-        dataStore.edit { prefs ->
-            if (id.isNullOrEmpty()) prefs.remove(SyncKeys.ACCOUNT_ID) else prefs[SyncKeys.ACCOUNT_ID] = id
-        }
-    }
-
     /** Absent -> NOT_LINKED. An unknown stored name also reads as NOT_LINKED. */
     val authState: Flow<com.example.data.sync.auth.AuthState> = dataStore.data.map { prefs ->
         val raw = prefs[SyncKeys.AUTH_STATE]
         com.example.data.sync.auth.AuthState.values().firstOrNull { it.name == raw }
             ?: com.example.data.sync.auth.AuthState.NOT_LINKED
-    }
-
-    suspend fun saveAuthState(state: com.example.data.sync.auth.AuthState) {
-        dataStore.edit { it[SyncKeys.AUTH_STATE] = state.name }
     }
 
     /**

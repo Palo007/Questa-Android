@@ -13,6 +13,8 @@ import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.isRepsReplayDone
+import com.example.data.sync.repsReplayBoundary
 import com.example.ui.analytics.AnData
 import com.example.ui.analytics.AnPrefs
 import com.example.ui.analytics.AnView

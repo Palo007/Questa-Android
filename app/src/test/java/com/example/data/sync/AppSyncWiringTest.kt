@@ -55,7 +55,7 @@ class AppSyncWiringTest : Wp89TestBase() {
     @Test fun manualExport_usesTheLiveBackupSource() = runBlocking {
         val d = device89()
         val now = 1_760_000_000_000L
-        val manager = SyncManager(context, d.repository, d.syncDataStore, null, d.tokens,
+        val manager = SyncManager(context, d.repository, d.syncDataStore, d.tokens,
             hlcClock = d.hlc, roundSteps = emptyList(), physicalClock = { now }, backupSource = d.live)
         val text = manager.exportSnapshotToFile().getOrThrow()
         assertEquals(d.live.backupText(d.live.exporter { now }), text)
@@ -63,7 +63,7 @@ class AppSyncWiringTest : Wp89TestBase() {
 
     @Test fun disconnect_clearsThePendingForcePush() = runBlocking {
         val d = device89()
-        val manager = SyncManager(context, d.repository, d.syncDataStore, null, d.tokens,
+        val manager = SyncManager(context, d.repository, d.syncDataStore, d.tokens,
             hlcClock = d.hlc, roundSteps = emptyList(),
             clearPendingForcePush = { d.backupPrefs.setPendingForcePush(false) })
         d.backupPrefs.setPendingForcePush(true)

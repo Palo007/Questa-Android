@@ -5,6 +5,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.auth.resetToBuildConfig
+import com.example.data.sync.saveEvtLastUploadTs
+import com.example.data.sync.saveSyncMetadata
+import com.example.data.sync.saveTokens
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.auth.InterlockPolicy
 import kotlinx.coroutines.flow.first

@@ -30,13 +30,6 @@ class SyncManager(
     private val context: Context,
     private val repository: RpgRepository,
     private val syncDataStore: SyncDataStore,
-    // WP-5.1 (spec §7 D10) -- invoked at pushStateWithConflictRetry's exhaustion branch, BEFORE
-    // returning SyncResult.Error, so a caller that has a scheduler (SyncScheduler) can react to the
-    // exhaustion by arming its own conflict-backoff retry (mirrors PWA's
-    // `setTimeout(syncNow, SYNC_CONFLICT_BACKOFF_MS)`, sync.js:1162) instead of treating the
-    // returned Error as terminal. `syncNow()` itself still returns the Error either way -- see
-    // pushStateWithConflictRetry's doc for why this callback does not change that return value.
-    private val onConflictExhausted: (() -> Unit)? = null,
     // WP-8.1 (PX-09): the only token home. Tests pass an InMemorySecureTokenStore.
     internal val tokenStore: SecureTokenStore = AndroidKeystoreTokenStore(context),
     private val dropboxOAuth: DropboxOAuth = DropboxOAuth(),
@@ -689,7 +682,6 @@ class SyncManager(
                     if (attempt >= SYNC_CONFLICT_RETRY_LIMIT) {
                         // sync.js:2542-2548: soft lastError and a delayed retry (the scheduler arms it).
                         syncDataStore.saveSyncStatus(CONFLICT_MESSAGE)
-                        onConflictExhausted?.invoke()
                         return Attempt.Done(RoundResult.Error(ErrorKind.CONFLICT, CONFLICT_MESSAGE))
                     }
                     val fresh: DownloadResult.Ok? = when (val dl = DropboxService.downloadState(accessToken)) {
