@@ -386,9 +386,9 @@ class RyaConfirmActionTest : RyaTestBase() {
         openSheet(vm, "d1", "d2")
         vm.toggleRyaTick("d1"); vm.toggleRyaTick("d2")
         vm.confirmRya(vm.rya.value!!).join()
-        assertEquals(listOf("Credited 2 dailys from yesterday"), toasts.settled())
+        assertEquals(listOf("Credited 2 dailies from yesterday"), toasts.settled())
         assertEquals(0, missLogs())
-        assertEquals("Credited 2 dailys from yesterday", ryaToastText(2))
+        assertEquals("Credited 2 dailies from yesterday", ryaToastText(2))
     }
 
     @Test fun r3_lastCronMergedToToday_creditsPersist_cronNoOp() = runBlocking {

@@ -191,6 +191,23 @@ class AnalyticsScreenTest {
     }
 
     @Test
+    fun `a bar that does not count reps does not say reps`() {
+        rule.setContent { Box(Modifier.width(300.dp)) { BarsChart(listOf("bar 0."), listOf(1.0), unit = "") } }
+        pinLast("an_bars", "bar 0.")
+        rule.onAllNodesWithText("reps", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the note says what Updated means`() {
+        rule.setContent { AnalyticsScreen(vm) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("an_list").performScrollToIndex(1)
+        rule.onNodeWithTag("an_details").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("you last used or edited the item then (a tap or a tick counts too)", substring = true).assertExists()
+    }
+
+    @Test
     fun `new data in the middle of a slider drag does not lose the commit`() {
         val now = AnalyticsGoldenTest.now
         var geom by mutableStateOf(AnalyticsCalc.SliderGeom(now - 100 * AnalyticsCalc.DAY, now, now))

@@ -46,9 +46,9 @@ data class RyaSheetState(
     val day: DayStamp = armDay,
 )
 
-/** §5.0 B12 step 6 (T-4): Opti's toast, app.js:2768 ("daily" / "dailys"). */
+/** §5.0 B12 step 6 (T-4): Opti's toast, app.js:2768 ("daily" / "dailies"). */
 fun ryaToastText(credited: Int): String =
-    "Credited " + credited + " daily" + (if (credited == 1) "" else "s") + " from yesterday"
+    "Credited " + credited + (if (credited == 1) " daily" else " dailies") + " from yesterday"
 
 /** §5.0 B13: Opti's gated-input toast (app.js:2464, :3078, :5828). */
 const val SYNCING_TOAST = "Syncing…"

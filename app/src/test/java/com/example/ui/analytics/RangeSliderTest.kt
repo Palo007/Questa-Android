@@ -56,15 +56,16 @@ class RangeSliderTest {
     }
 
     @Test
-    fun `anWindow floors at the first event, clamps to today, and reads fromOff 0 as 90 days`() {
+    fun `anWindow floors at the first event, clamps to today, and reads only a missing fromOff as 90 days`() {
         val mn = now - 300 * day
         assertEquals((now - 30 * day) to (now - 2 * day), AnalyticsCalc.window(AnPrefs(fromOff = 30, toOff = 2, snap = null), mn, now))
         assertEquals(mn to now, AnalyticsCalc.window(AnPrefs(fromOff = 900, toOff = 0, snap = null), mn, now))
         assertEquals((now - 900 * day) to now, AnalyticsCalc.window(AnPrefs(fromOff = 900, toOff = 0, snap = null), mn, now, noFloor = true))
         assertEquals(mn to now, AnalyticsCalc.window(AnPrefs(snap = "all"), mn, now))
         assertEquals(0L to now, AnalyticsCalc.window(AnPrefs(snap = "all"), mn, now, noFloor = true))
-        // [DEFERRED_OPEN_QUESTION] Opti `p.fromOff||90`: a window starting today reads as 90 days.
-        assertEquals((now - 90 * day) to now, AnalyticsCalc.window(AnPrefs(fromOff = 0, toOff = 0, snap = null), mn, now))
+        assertEquals((now - 90 * day) to now, AnalyticsCalc.window(AnPrefs(fromOff = null, toOff = 0, snap = null), mn, now))
+        // 0 is a choice, both handles at today: one instant, not 90 days
+        assertEquals(now to now, AnalyticsCalc.window(AnPrefs(fromOff = 0, toOff = 0, snap = null), mn, now))
         // to before from collapses to one instant
         assertEquals((now - 10 * day) to (now - 10 * day), AnalyticsCalc.window(AnPrefs(fromOff = 5, toOff = 10, snap = null), mn, now))
     }

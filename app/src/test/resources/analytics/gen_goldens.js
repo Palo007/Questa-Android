@@ -8,7 +8,9 @@
 // It writes fixture.json (Opti-shaped tasks/tags/rewards/metrics/views) and goldens.json next to
 // this file. AnalyticsGoldenTest parses the same fixture through SerializationEngine and checks
 // the Kotlin AnalyticsCalc against goldens.json. The function bodies are sliced from app.js at
-// 7d5d4f3 by line range (the commit is immutable, so the ranges cannot drift).
+// 7d5d4f3 by line range (the commit is immutable, so the ranges cannot drift). FIXES are the
+// faults of that version that both apps have since corrected (2026-12-24); the rules that this
+// fixture does not reach are in both-apps.json, which the web app's tests read too.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +32,19 @@ const code = [
   lines(5069, 5088), // anHeatmapHTML
   lines(8429, 8429), // esc
 ].join('\n');
+const FIXES = [
+  ['(p.fromOff||90)', '(p.fromOff==null?90:p.fromOff)'],                                  // 0 = the left handle at today
+  ['||!e.scored)return;', '||!(e.scored||M.reps(e)>0))return;'],                         // a day with only the rep sheet is an activity day
+  ['if(e.completed) w+=1;', 'if(e.completed) w+=1; if(!w&&e.reps>0) w=1;'],
+  ["const r=('reps'in e)?(e.reps||0):0; const val=r||e.scoredUp||0;", 'const val=isNaN(e.reps)?(e.scoredUp||0):e.reps;'], // 0 reps are 0, not the taps
+  ['const r=M.reps?M.reps(e):0; const val=(r||0)||e.scoredUp||0;', 'const r=M.reps(e), val=isNaN(r)?(e.scoredUp||0):r;'],
+  ['else curStreak = 0;', 'else if (d !== localDayKey(Date.now())) curStreak = 0;'],       // today is not over yet
+  ['if (!t.completedAt || localDayKey(t.completedAt) > d)', 'if (!t.done || (t.completedAt && localDayKey(t.completedAt) > d))'],
+];
+const fixed = FIXES.reduce((s, [a, b]) => {
+  if (s.split(a).length !== 2) { console.error('not exactly once: ' + a); process.exit(2); }
+  return s.replace(a, () => b);
+}, code);
 
 const NOW = new Date(2026, 8, 20, 12, 0, 0).getTime(); // 2026-09-20 12:00 local
 const D = (y, m, d, h = 12, mi = 0) => new Date(y, m - 1, d, h, mi).getTime();
@@ -122,7 +137,7 @@ const ctx = { S, Date: class extends Date { constructor(...a) { if (a.length ===
 ctx.uid = () => 'x';
 ctx.now = () => NOW;
 vm.createContext(ctx);
-vm.runInContext(code + '\n;this.__api={anPrefs,anMatcher,anAllEvents,anSpan,anWindow,anCumulativeReps,anRepsSeries,anActivitySeries,anRollup,anAdherenceSeries,anIntensity,anStreaks,anMilestones,anBreakdown,anAllMetricTotals,anCompareSeries,anSourceEvents,anBucket,anSnapshotHistoryBucket,anSnapshotRows,anViewItems,anViewMetric,renderView,heatColor,svgBars,svgSpark,svgCompare,anHeatmapHTML,fmtDate,repsPerTap,createdMs,updatedMs,isDailyDueToday,viewMetaLabel,anTagRows,localDayKey,nextLocalDay};', ctx);
+vm.runInContext(fixed + '\n;this.__api={anPrefs,anMatcher,anAllEvents,anSpan,anWindow,anCumulativeReps,anRepsSeries,anActivitySeries,anRollup,anAdherenceSeries,anIntensity,anStreaks,anMilestones,anBreakdown,anAllMetricTotals,anCompareSeries,anSourceEvents,anBucket,anSnapshotHistoryBucket,anSnapshotRows,anViewItems,anViewMetric,renderView,heatColor,svgBars,svgSpark,svgCompare,anHeatmapHTML,fmtDate,repsPerTap,createdMs,updatedMs,isDailyDueToday,viewMetaLabel,anTagRows,localDayKey,nextLocalDay};', ctx);
 const A = ctx.__api;
 
 const prefCases = [

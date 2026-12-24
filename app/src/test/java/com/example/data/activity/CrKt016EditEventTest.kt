@@ -127,6 +127,20 @@ class CrKt016EditEventTest {
         assertNull(TaskEditEvent.payload(emptyList()))
     }
 
+    @Test fun `subtasks are compared by id, not by place`() {
+        fun c(id: String, text: String, done: Boolean = false) = ChecklistItem(id = id, text = text, done = done)
+        fun items(o: List<ChecklistItem>, e: List<ChecklistItem>): String {
+            val t = TaskEntity(id = "t", type = "todo", title = "T", createdAt = 1L, updatedAt = 1L)
+            return TaskEditEvent.changes(t.copy(checklist = o), t.copy(checklist = e)).joinToString { it.getValue("items").toString() }
+        }
+        val abc = listOf(c("a", "A"), c("b", "B"), c("c", "C"))
+        assertEquals("""[{"type":"removed","from":"A"}]""", items(abc, abc.drop(1)))
+        assertEquals("", items(abc, abc.reversed()))
+        assertEquals("""[{"type":"added","to":"N"},{"type":"toggled","to":"B","done":true}]""", items(abc, listOf(abc[0], c("n", "N"), c("b", "B", true), abc[2])))
+        // old subtasks without an id: by place
+        assertEquals("""[{"type":"changed","from":"A","to":"A2"}]""", items(listOf(c("", "A"), c("", "B")), listOf(c("", "A2"), c("", "B"))))
+    }
+
     // ---- ViewModel + Room paths ----
 
     private lateinit var db: AppDatabase
