@@ -3,6 +3,7 @@ package com.example.ui.analytics
 import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TagEntity
 import com.example.data.local.entities.TaskEntity
+import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.SerializationEngine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,7 +54,7 @@ class AnalyticsGoldenTest {
                     o.getValue("tags").jsonArray.map { it.jsonPrimitive.content }, o.getValue("types").jsonArray.map { it.jsonPrimitive.content }, o.s("metricId"))
             }
         }
-        val data: AnData by lazy { AnData(tasks, rewards, tags, emptyList(), views, metrics, AnalyticsCalc.allEvents(tasks)) }
+        val data: AnData by lazy { AnData(tasks, rewards, tags, views, metrics, AnalyticsCalc.allEvents(tasks)) }
 
         fun JsonObject.s(k: String): String? = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
         fun JsonElement.d(): Double = jsonPrimitive.double
@@ -64,6 +65,12 @@ class AnalyticsGoldenTest {
     }
 
     private val eps = 1e-9
+
+    /** The two paths of Opti's `svgSpark`; the screen draws from [AnalyticsCalc.SparkGeom.pts]. */
+    private fun AnalyticsCalc.SparkGeom.lineD(): String =
+        pts.mapIndexed { i, (x, y) -> (if (i > 0) "L" else "M") + AnalyticsCalc.fixed1(x) + " " + AnalyticsCalc.fixed1(y) + " " }.joinToString("")
+    private fun AnalyticsCalc.SparkGeom.areaD(): String =
+        "M0 " + AnalyticsCalc.jsNum(h) + " " + pts.joinToString("") { (x, y) -> "L" + AnalyticsCalc.fixed1(x) + " " + AnalyticsCalc.fixed1(y) + " " } + "L" + AnalyticsCalc.jsNum(w) + " " + AnalyticsCalc.jsNum(h) + " Z"
 
     private fun assertDayVals(msg: String, exp: JsonArray, act: List<DayVal>) {
         assertEquals("$msg size", exp.size, act.size)
@@ -101,10 +108,18 @@ class AnalyticsGoldenTest {
     fun `anSpan, repsPerTap and heatColor`() {
         val span = golden.getValue("span").jsonArray
         assertEquals(span[0].jsonPrimitive.long to span[1].jsonPrimitive.long, AnalyticsCalc.span(data.events, now))
-        assertEquals(golden.getValue("repsPerTap").jsonArray.map { it.jsonPrimitive.int },
+        assertEquals(golden.getValue("repsPerTap").jsonArray.map { it.d() },
             listOf("Kliky 20", "Read 2 chapters of book 3", "none", "x10", "").map { AnalyticsCalc.repsPerTap(it) })
         assertEquals(golden.getValue("heatColors").jsonArray.map { it.jsonPrimitive.content },
             listOf(0, 1, 2, 3, 4, 5, 7, 10).map { AnalyticsCalc.heatColor(it.toDouble(), 10.0) })
+    }
+
+    @Test
+    fun `a number above Int in the title counts in full, as in the web`() {
+        val t = TaskEntity(id = "t", type = "habit", title = "Walk 3000000000 steps", history = listOf(TaskHistoryPoint(date = now, value = 1.0, scoredUp = 1)))
+        assertEquals(3_000_000_000.0, AnalyticsCalc.allEvents(listOf(t)).single().reps, eps)
+        val two = t.copy(title = "Walk 2000000000 steps", history = listOf(TaskHistoryPoint(date = now, value = 1.0, scoredUp = 2)))
+        assertEquals(4_000_000_000.0, AnalyticsCalc.allEvents(listOf(two)).single().reps, eps)
     }
 
     @Test

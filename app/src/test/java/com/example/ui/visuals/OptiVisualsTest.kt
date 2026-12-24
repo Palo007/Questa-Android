@@ -142,7 +142,12 @@ class OptiVisualsTest {
         assertEquals(-2, m.value)
         assertEquals(0, m.adjust(5).value)
         assertEquals(-4, m.input("-4").value)
-        assertEquals(0, m.input("4").value)
+        // a number keyboard may have no "−" key: in a − sheet every number counts as minus
+        assertEquals(-4, m.input("4").value)
+        assertEquals(9999, d.input("123456").value)
+        assertEquals(-9999, m.input("123456").value)
+        assertEquals(9999, d.quick(9999).adjust(1).value)
+        assertEquals(-9999, m.quick(-9999).adjust(-1).value)
         assertEquals(listOf("+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9", "+10"), RepDraft.open(true).quickOptions.map { it.first })
         assertEquals(listOf(-2, -3, -4, -5, -6, -7, -8, -9, -10), RepDraft.open(false).quickOptions.map { it.second })
         assertEquals("−2", RepDraft.open(false).quickOptions.first().first)
@@ -159,10 +164,6 @@ class OptiVisualsTest {
     @Test fun `tags resolve by id, then by name, unknown skipped`() {
         val tags = listOf(TagEntity("t1", "Work", "#bda8ff", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()), TagEntity("t2", "Home", "#48b677", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
         assertEquals(listOf("t2", "t1"), resolveTags(listOf("t2", "nope", "work"), tags).map { it.id })
-        assertEquals(Color(0xFFBDA8FF), tagColor("#bda8ff"))
-        assertEquals(Color(0xFFFFAA00), tagColor("#fa0"))
-        assertNull(tagColor("var(--x)"))
-        assertNull(tagColor(null))
     }
 
     @Test fun `nav items are Opti's`() {

@@ -58,12 +58,21 @@ fun tagFilterLabels(rawTaskTags: List<String>, tags: List<TagEntity>): List<Stri
  * Whether a task passes the selected filter chip. [selected] is the chip label (a tag name, a raw
  * token for a deleted tag, `null`/blank for "no filter", or `"None"` for "untagged"), matching
  * `MainViewModel.allTasks`'s previous behaviour token-for-token -- only the comparison side now
- * canonicalises `task.tags` first.
+ * canonicalises `task.tags` first. "None" takes the tasks that show no tag chip: the tokens of
+ * deleted tags do not count. A `#tag` in the notes counts as a whole word only.
  */
 fun taskMatchesTag(task: TaskEntity, selected: String?, nameById: Map<String, String>): Boolean =
     when {
         selected.isNullOrBlank() -> true
-        selected == "None" -> task.tags.isEmpty()
-        else -> task.notes.contains("#$selected", ignoreCase = true) ||
+        selected == "None" -> task.tags.none { token ->
+            token in nameById || nameById.values.any { it.equals(token, ignoreCase = true) }
+        }
+        else -> notesHaveHashTag(task.notes, selected) ||
             task.tags.any { canonicalTagName(it, nameById).equals(selected, ignoreCase = true) }
     }
+
+/** `#art` is in "read #Art books" and "#art, later", not in "#artist" or "#art-show". */
+private fun notesHaveHashTag(notes: String, tag: String): Boolean {
+    if (!notes.contains("#$tag", ignoreCase = true)) return false // most tasks: no regex needed
+    return Regex(Regex.escape("#$tag") + "(?!-?[\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE).containsMatchIn(notes)
+}

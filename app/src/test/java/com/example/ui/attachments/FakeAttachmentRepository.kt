@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
- * CR-KT-015: an in-memory [AttachmentRepository] for UI tests and previews. Blobs come from
+ * CR-KT-015: an in-memory [AttachmentRepository] for UI tests. Blobs come from
  * [blobs] (sha -> state); an unknown sha is [BlobState.Missing]. [nextAdd] overrides the result
  * of the next [add] (e.g. [AddResult.Failed]).
  */

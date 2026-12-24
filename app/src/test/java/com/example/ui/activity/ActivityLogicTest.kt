@@ -154,7 +154,7 @@ class ActivityLogicTest {
     }
 
     @Test fun `analytics window opens Activity with the same range and no task filter`() {
-        val nav = ActivityNav(task = TaskFilter("h1", "Water")).forWindow(100L, 200L)
+        val nav = ActivityNav(task = TaskFilter("h1", "Water")).forRange(ActivityRange.window(100L, 200L))
         assertEquals(100L to 200L, nav.range.bounds(now))
         assertNull(nav.task)
     }

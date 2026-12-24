@@ -1,5 +1,15 @@
 package com.example.ui.attachments
 
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.swipeLeft
+import com.example.data.attachments.AttachmentRepository
+import java.io.IOException
+import org.robolectric.shadows.ShadowToast
 import android.app.Application
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
@@ -126,5 +136,47 @@ class AttachmentUiComposeTest {
         assertEquals(listOf("t1" to "a2"), repo.removed)
         rule.waitForIdle()
         rule.onNodeWithTag("attach_strip_thumb_a2").assertDoesNotExist()
+    }
+
+    @Test fun `a remove that fails says so and keeps the image`() {
+        val fake = FakeAttachmentRepository(mapOf("t1" to listOf(att(1), att(2))))
+        val repo = object : AttachmentRepository by fake {
+            override suspend fun remove(taskId: String, attachmentId: String) { throw IOException("disk full") }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalAttachmentRepository provides repo) { AttachmentStrip("t1") }
+        }
+        rule.onNodeWithTag("attach_strip_thumb_a2").performTouchInput { longClick() }
+        rule.onNodeWithTag("attach_confirm_remove").performClick()
+        rule.waitUntil(2_000) { ShadowToast.getTextOfLatestToast() != null }
+        assertEquals("Could not remove the image", ShadowToast.getTextOfLatestToast())
+        rule.onNodeWithTag("attach_strip_thumb_a2").assertExists()
+    }
+
+    @Test fun `removing a zoomed image leaves the next one free to swipe`() {
+        val repo = FakeAttachmentRepository()
+        var list by mutableStateOf(listOf(att(1), att(2), att(3)))
+        rule.setContent { AttachmentViewer(list, 0, repo, onDismiss = {}) }
+        rule.onNodeWithTag("attach_viewer").performTouchInput { doubleClick() }
+        rule.waitForIdle()
+        list = list.drop(1)
+        rule.waitForIdle()
+        rule.onNodeWithText("1 / 2").assertExists()
+        rule.onNodeWithTag("attach_viewer").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithText("2 / 2").assertExists()
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a thumb that arrives after Missing is shown, not deleted`() {
+        val good = File.createTempFile("good", "_t.png")
+        good.outputStream().use { Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val repo = FakeAttachmentRepository(blobs = mapOf("s1" to BlobState.Missing))
+        rule.setContent { BlobThumb(repo, "s1", 40.dp, contentDescription = "picture") }
+        rule.waitForIdle()
+        repo.blobs.value = mapOf("s1" to BlobState.Ready(good))
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("picture").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<String>(), repo.invalidated)
+        good.delete()
     }
 }

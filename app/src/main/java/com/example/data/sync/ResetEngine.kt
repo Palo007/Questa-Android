@@ -78,6 +78,8 @@ class DefaultResetSteps(
     private val linked: suspend () -> Boolean,
     private val disconnectFn: suspend () -> Unit,
     private val purge: (suspend (String) -> Unit)? = null,
+    /** Forgets the local settings of the statistics (order of the views, chosen metric and range). */
+    private val clearAnalyticsPrefs: () -> Unit = {},
 ) : ResetSteps {
     override suspend fun isLinked(): Boolean = linked()
 
@@ -120,6 +122,7 @@ class DefaultResetSteps(
      */
     override suspend fun wipeData() {
         withContext(Dispatchers.IO) { database.clearAllTables() }
+        clearAnalyticsPrefs() // after the tables: a view that is still there marks the views as changed again
         syncDataStore.saveMonthlyBackups(emptyList())
         backupPrefs.resetToFresh()
         repository.stampLocalSaved()

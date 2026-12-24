@@ -77,8 +77,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.ui.OptiKeyboard
 import com.example.ui.gestures.ModalKeys
@@ -87,6 +88,7 @@ import com.example.ui.gestures.swipeNavExclusion
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.OptiSelectorTokens
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
@@ -277,11 +279,11 @@ fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accen
     val geom = remember(values) { AnalyticsCalc.barsGeom(values) }
     val tip = LocalTip.current
     val key = remember { Any() }
-    var sel by remember { mutableStateOf<Int?>(null) }
+    var sel by remember(labels, values) { mutableStateOf<Int?>(null) } // an index: new data drops it
     if (tip.owner !== key) sel = null
     var boxW by remember { mutableStateOf(1f) }
     Box(Modifier.fillMaxWidth().aspectRatio(300f / 90f).swipeNavExclusion().onGloballyPositioned { boxW = it.size.width.toFloat() }
-        .pointerInput(values) {
+        .pointerInput(labels, values) {
             detectTapGestures { o ->
                 val i = (o.x / (size.width / 300f) / geom[0].slotW).toInt().coerceIn(0, geom.size - 1)
                 if (sel == i) { sel = null; tip.owner = null } else { sel = i; tip.owner = key }
@@ -317,7 +319,7 @@ fun SparkChart(chart: SeriesChart) {
     val color = cssColor(chart.color)
     val tip = LocalTip.current
     val key = remember { Any() }
-    var sel by remember { mutableStateOf<Int?>(null) }
+    var sel by remember(chart) { mutableStateOf<Int?>(null) } // an index: new data drops it
     if (tip.owner !== key) sel = null
     var boxW by remember { mutableStateOf(1f) }
     val pts = geom.pts.map { (x, y) -> f(AnalyticsCalc.fixed1(x)) to f(AnalyticsCalc.fixed1(y)) }
@@ -357,7 +359,7 @@ fun CompareChart(c: CompareSeries, zone: ZoneId, locale: Locale = Locale.getDefa
     val tips = remember(c) { AnalyticsCalc.compareTips(c, zone, locale) }
     val tip = LocalTip.current
     val key = remember { Any() }
-    var sel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var sel by remember(c) { mutableStateOf<Pair<Int, Int>?>(null) } // indexes: new data drops them
     if (tip.owner !== key) sel = null
     var boxW by remember { mutableStateOf(1f) }
     val pts = lines.map { (_, l) -> l.map { (x, y) -> f(AnalyticsCalc.fixed1(x)) to f(AnalyticsCalc.fixed1(y)) } }
@@ -429,16 +431,18 @@ fun RangeSlider(range: IntRange, geom: AnalyticsCalc.SliderGeom, onChange: (IntR
     val f0 = geom.offToFrac(range.last); val f1 = geom.offToFrac(range.first)
     val lo = min(f0, f1); val hi = max(f0, f1)
     val cur by rememberUpdatedState(range)
-    // review 36: the gesture is keyed on geom only, so read the latest callbacks through state
+    // review 36: the gesture is never restarted (new data in the middle of a drag would drop its commit),
+    // so read the latest geometry and callbacks through state
+    val g by rememberUpdatedState(geom)
     val latestChange by rememberUpdatedState(onChange)
     val latestCommit by rememberUpdatedState(onCommit)
-    Box(modifier.swipeNavExclusion().height(12.dp).padding(horizontal = 4.dp).pointerInput(geom) {
+    Box(modifier.swipeNavExclusion().height(12.dp).padding(horizontal = 4.dp).pointerInput(Unit) {
         val pad = SLIDER_PAD.toPx()
         var which = -1
         detectDragGestures(
             onDragStart = { o ->
                 val tw = max(1f, size.width - 2 * pad)
-                val x0 = pad + geom.offToFrac(cur.last).toFloat() * tw; val x1 = pad + geom.offToFrac(cur.first).toFloat() * tw
+                val x0 = pad + g.offToFrac(cur.last).toFloat() * tw; val x1 = pad + g.offToFrac(cur.first).toFloat() * tw
                 val d0 = abs(o.x - x0); val d1 = abs(o.x - x1)
                 which = if (min(d0, d1) > 24.dp.toPx()) -1 else if (d0 < d1 || (d0 == d1 && o.x < x0)) 0 else 1
             },
@@ -448,7 +452,7 @@ fun RangeSlider(range: IntRange, geom: AnalyticsCalc.SliderGeom, onChange: (IntR
             if (which < 0) return@detectDragGestures
             change.consume()
             val fr = ((change.position.x - pad) / max(1f, size.width - 2 * pad)).toDouble()
-            val p = AnalyticsCalc.dragTo(AnPrefs(fromOff = cur.last, toOff = cur.first), geom, which, fr)
+            val p = AnalyticsCalc.dragTo(AnPrefs(fromOff = cur.last, toOff = cur.first), g, which, fr)
             latestChange(IntRange(p.toOff ?: 0, p.fromOff ?: 0))
         }
     }.testTag("an_slider")) {
@@ -579,8 +583,11 @@ private fun ViewsSection(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from: Lo
     views.forEachIndexed { i, v ->
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).testTag("an_view_section")) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(v.name, color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(AnalyticsCalc.viewMetaLabel(v, d.metrics, p), color = T.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // name and meta share what the buttons leave, so a long name never pushes them out
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(v.name, color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(AnalyticsCalc.viewMetaLabel(v, d.metrics, p), color = T.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
                 AnMini("↑", enabled = i > 0) { vm.moveView(v.id, -1) }
                 AnMini("↓", enabled = i < views.size - 1) { vm.moveView(v.id, 1) }
                 AnMini("edit") { onEdit(v.id) }
@@ -699,7 +706,7 @@ private fun MetricEditor(vm: AnalyticsViewModel, draft: MetricDraft, onDraft: (M
                 else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     draft.habits.forEach { (hid, reps) ->
                         val t = tasks.firstOrNull { it.id == hid }
-                        val titleNum = t?.let { (it.repsPerTap?.takeIf { n -> n != 0 } ?: AnalyticsCalc.repsPerTap(it.title)).toString() } ?: ""
+                        val titleNum = t?.let { AnalyticsCalc.jsNum(it.repsPerTap?.takeIf { n -> n != 0 }?.toDouble() ?: AnalyticsCalc.repsPerTap(it.title)) } ?: ""
                         Row(Modifier.fillMaxWidth().background(InputBg, RoundedCornerShape(10.dp)).border(1.dp, T.Line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(Modifier.size(22.dp).background(T.Panel, CircleShape).border(1.dp, T.Line, CircleShape).clickable(role = Role.Button) { onDraft(draft.copy(habits = draft.habits.filterNot { it.first == hid })) }.semantics { contentDescription = "Remove habit" },
@@ -757,7 +764,7 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
     FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         val active = AnalyticsCalc.activeMetric(d.metrics, p)
         d.metrics.forEach { m ->
-            AnChip(m.name, m.id == (p.activeMetric ?: active?.id), onDoubleTap = { onInlineMetric(vm.metricDraft(m.id)) }) { onInlineMetric(null); vm.selectMetric(m.id) }
+            AnChip(m.name, m.id == active?.id, onDoubleTap = { onInlineMetric(vm.metricDraft(m.id)) }) { onInlineMetric(null); vm.selectMetric(m.id) }
         }
         AnChip("+ add", false, dashed = true) { onInlineMetric(MetricDraft()) }
     }
@@ -866,14 +873,11 @@ private fun Lifecycle(d: AnData, from: Long, to: Long, zone: ZoneId) {
     val recentU = all.filter { it.u != 0L && it.u != it.c }.sortedByDescending { it.u }.take(8)
     fun icon(ty: String) = when (ty) { "habit" -> "🔁"; "daily" -> "📅"; "todo" -> "✅"; "reward" -> "🎁"; else -> "•" }
     AnSection("Recently created")
-    if (recentC.isEmpty()) AnNote("No dated items yet.") else recentC.forEach { AnDateRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.c, zone)) }
+    if (recentC.isEmpty()) AnNote("No dated items yet.") else recentC.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.c, zone)) }
     AnSection("Recently updated")
-    if (recentU.isEmpty()) AnNote("No edits recorded yet (updates are tracked from now on).") else recentU.forEach { AnDateRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.u, zone)) }
+    if (recentU.isEmpty()) AnNote("No edits recorded yet (updates are tracked from now on).") else recentU.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.u, zone)) }
     AnNote("“Updated” = you opened an item and saved an edit. The new/upd counts respect the date range above; the recent lists are all-time.")
 }
-
-@Composable
-private fun AnDateRow(title: String, right: String) = AnStreakRow(title, right)
 
 // ---- collapsible `<details class="anDetails">` -----------------------------------------------------------------------
 @Composable
@@ -902,7 +906,10 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
     val msg by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val zone = vm.zone()
-    val now = remember(d, p) { vm.nowMs() }
+    // coming back on another day renews "now", also when the data did not change
+    var today by remember { mutableStateOf(AnalyticsCalc.localDayKey(vm.nowMs(), zone)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { today = AnalyticsCalc.localDayKey(vm.nowMs(), zone) }
+    val now = remember(d, p, today) { vm.nowMs() }
     LaunchedEffect(Unit) { vm.reloadMetrics() }
     LaunchedEffect(d.events, d.loaded) { vm.normalize() }
     LaunchedEffect(msg) { msg?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.consumeMessage() } }
@@ -910,32 +917,24 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
     // live slider range while dragging (Opti repositions on move, re-renders on release)
     var live by remember { mutableStateOf<AnPrefs?>(null) }
     val shown = live ?: p
-    val (from, to) = remember(d, p) { vm.window(p, d) }
-    val (feedFrom, feedTo) = remember(d, p) { vm.window(p, d, noFloor = true) }
+    val (from, to) = remember(d, p, today) { vm.window(p, d) }
+    val (feedFrom, feedTo) = remember(d, p, today) { vm.window(p, d, noFloor = true) }
     val geom = remember(d, now) { vm.sliderGeom(d) }
     val (lFrom, lTo) = vm.window(shown, d)
 
-    var draft by remember { mutableStateOf<ViewDraft?>(null) }
-    var builderMetric by remember { mutableStateOf<MetricDraft?>(null) }
-    var inlineMetric by remember { mutableStateOf<MetricDraft?>(null) }
+    var draft by vm.viewDraft
+    var builderMetric by vm.builderMetric
+    var inlineMetric by vm.inlineMetric
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var importError by remember { mutableStateOf(false) }
     // WP-8.I (W7, 8.16 hand-off): the view builder is Opti's #scrim (app.js:4406), so it is a modal.
     ReportModal(ModalKeys.VIEW_BUILDER, draft != null, onModalChange)
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(vm.exportViewsJson().toByteArray()) } }
-                .onSuccess { Toast.makeText(context, "Views exported (${vm.viewsCount()})", Toast.LENGTH_SHORT).show() }
-        }
+        if (uri != null) vm.exportViewsTo { context.contentResolver.openOutputStream(uri) }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
-            val r = text?.let { vm.importViewsJson(it) }
-            if (r == null) importError = true
-            else Toast.makeText(context, "Imported ${r.first} view" + (if (r.first == 1) "" else "s") + (if (r.second > 0) " · ${r.second} skipped (max 20)" else ""), Toast.LENGTH_SHORT).show()
-        }
+        if (uri != null) vm.importViewsFrom({ context.contentResolver.openInputStream(uri) }, onBadFile = { importError = true })
     }
 
     CompositionLocalProvider(LocalTip provides remember { TipState() }) {
@@ -987,7 +986,9 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
 
         draft?.let { dr ->
             val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet(onDismissRequest = { draft = null; builderMetric = null }, sheetState = sheet, containerColor = T.Bg, contentColor = T.Ink,
+            val scope = rememberCoroutineScope()
+            // Back or a tap beside the sheet in the metric editor goes back to the builder, like its Cancel
+            ModalBottomSheet(onDismissRequest = { if (builderMetric != null) { builderMetric = null; scope.launch { sheet.show() } } else { draft = null } }, sheetState = sheet, containerColor = T.Bg, contentColor = T.Ink,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), scrimColor = Color(0xA80A0514), dragHandle = null) {
                 val bm = builderMetric
                 if (bm != null) {

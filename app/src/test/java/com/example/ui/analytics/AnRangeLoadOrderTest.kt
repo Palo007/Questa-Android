@@ -4,6 +4,7 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -55,9 +56,10 @@ class AnRangeLoadOrderTest : AnalyticsVmTestBase() {
         assertEquals("365d", store.load().snap)
     }
 
+    // a hand-set range (no chip): a chip keeps its own days, see the next test
     @Test
     fun `normalize after load with no events still clamps to the 90-day span`() {
-        store.save(AnPrefs(fromOff = 365, toOff = 0, snap = "365d"))
+        store.save(AnPrefs(fromOff = 365, toOff = 0, snap = null))
         pauseMain()
         newVm()
         scheduler.advanceUntilIdle()
@@ -65,5 +67,20 @@ class AnRangeLoadOrderTest : AnalyticsVmTestBase() {
 
         vm.normalize()
         assertEquals(90, store.load().fromOff)
+    }
+
+    @Test
+    fun `the 1y chip keeps its 365 days with little data, and a value stored too short is repaired`() {
+        runBlocking { repo.insertTask(oldTask(30)) }
+        store.save(AnPrefs(fromOff = 30, toOff = 0, snap = "365d")) // as older versions stored it
+        newVm()
+        runBlocking { vm.data.first { it.loaded && it.events.isNotEmpty() } }
+        vm.normalize()
+        assertEquals(365, store.load().fromOff)
+
+        runBlocking { repo.insertTask(oldTask(400).copy(id = "t2")); vm.data.first { it.events.size == 2 } }
+        vm.normalize()
+        assertEquals("365d", store.load().snap)
+        assertEquals(clock - 365 * AnalyticsCalc.DAY, vm.window().first)
     }
 }

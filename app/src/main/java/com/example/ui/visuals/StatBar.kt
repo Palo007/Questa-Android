@@ -53,10 +53,11 @@ private val LabelShadow = Color.Black.copy(alpha = 0.8f)
 @Composable
 fun OptiStatBar(fraction: Float, fill: List<Color>, label: String, modifier: Modifier = Modifier, animate: Boolean = true) {
     val w by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(OptiDims.BAR_FILL_MS, easing = CssEase), label = "barFill")
+    // Read while drawing only, so the sweep redraws the bar and does not recompose it.
     val shine = if (animate) {
         val tr = rememberInfiniteTransition(label = "shine")
-        tr.animateFloat(0f, 1f, infiniteRepeatable(tween(OptiDims.SHINE_MS, easing = LinearEasing), RepeatMode.Restart), label = "shineT").value
-    } else 0f
+        tr.animateFloat(0f, 1f, infiniteRepeatable(tween(OptiDims.SHINE_MS, easing = LinearEasing), RepeatMode.Restart), label = "shineT")
+    } else null
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -76,7 +77,7 @@ fun OptiStatBar(fraction: Float, fill: List<Color>, label: String, modifier: Mod
                     // .bar>i::after: a transparent -> white .35 -> transparent band the fill's width,
                     // radius 6. The fill does not clip it; only the `.bar` track does
                     // (`overflow:hidden`, index.html:71), so the glint runs on past the fill end.
-                    val dx = shineOffset(shine) * size.width
+                    val dx = shineOffset(shine?.value ?: 0f) * size.width
                     drawRoundRect(
                         Brush.horizontalGradient(
                             listOf(Color.Transparent, Color.White.copy(alpha = 0.35f), Color.Transparent),

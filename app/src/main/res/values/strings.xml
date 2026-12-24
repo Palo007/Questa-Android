@@ -9,6 +9,7 @@
     <string name="attach_save_first">Save the task first</string>
     <string name="attach_limit_reached">Up to 5 images per task</string>
     <string name="attach_failed">Could not add the image</string>
+    <string name="attach_remove_failed">Could not remove the image</string>
     <string name="attach_no_camera">No camera app found</string>
     <string name="attach_remove_title">Remove image?</string>
     <string name="attach_remove">Remove</string>

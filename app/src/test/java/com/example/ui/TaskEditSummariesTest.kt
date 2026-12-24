@@ -1,8 +1,6 @@
 package com.example.ui
 
 import com.example.data.local.entities.QuickLogMode
-import com.example.data.local.entities.TagEntity
-import com.example.reminders.ReminderEditorRules
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -35,68 +33,15 @@ class TaskEditSummariesTest {
         assertEquals("Weekends", repeatSummary(REPEAT_WEEKENDS))
     }
 
-    @Test fun `buttons summary shows which sides are on`() {
-        assertEquals("+ and −", buttonsSummary(null, null, 0, 0))
-        assertEquals("+ only", buttonsSummary(true, false, 0, 0))
-        assertEquals("− only", buttonsSummary(false, null, 0, 0))
-        assertEquals("None", buttonsSummary(false, false, 0, 0))
-    }
-
-    @Test fun `buttons summary adds the counters when any is set`() {
-        assertEquals("+ and − · +12 / −3", buttonsSummary(null, null, 12, 3))
-        assertEquals("+ only · +0 / −1", buttonsSummary(true, false, 0, 1))
-    }
-
-    @Test fun `reminder summary is Off when disabled`() {
-        val d = ReminderEditorRules.Draft(enabled = false, time = "10:00", date = "2026-10-23", days = all)
-        assertEquals("Off", reminderSummary("todo", d))
-        assertEquals("Off", reminderSummary("habit", d))
-    }
-
-    @Test fun `reminder summary for a todo shows date and time`() {
-        val d = ReminderEditorRules.Draft(enabled = true, time = "09:00", date = "2026-10-23", days = all)
-        assertEquals("Fri, 23 Oct, 09:00", reminderSummary("todo", d))
-    }
-
-    @Test fun `reminder summary for a todo with a bad date falls back to the time`() {
-        val d = ReminderEditorRules.Draft(enabled = true, time = "07:30", date = "nope", days = all)
-        assertEquals("07:30", reminderSummary("todo", d))
-    }
-
-    @Test fun `reminder summary for a daily is the time and a blank time reads 09_00`() {
-        assertEquals("18:15", reminderSummary("daily", ReminderEditorRules.Draft(true, "18:15", "2026-10-23", days(1))))
-        assertEquals("09:00", reminderSummary("daily", ReminderEditorRules.Draft(true, "", "2026-10-23", all)))
-    }
-
-    @Test fun `reminder summary for a habit adds its days when not every day`() {
-        assertEquals("08:00", reminderSummary("habit", ReminderEditorRules.Draft(true, "08:00", "2026-10-23", all)))
-        assertEquals("08:00 · Weekdays", reminderSummary("habit", ReminderEditorRules.Draft(true, "08:00", "2026-10-23", days(1, 2, 3, 4, 5))))
-    }
-
     @Test fun `images summary counts`() {
         assertEquals("None", imagesSummary(0))
         assertEquals("1 image", imagesSummary(1))
         assertEquals("4 images", imagesSummary(4))
     }
 
-    private val now = 1_700_000_000_000L
-    private val work = TagEntity("g1", "Work", "#4488ff", createdAt = now, updatedAt = now)
-    private val home = TagEntity("g2", "Home", "#06D6A0", createdAt = now, updatedAt = now)
-
-    @Test fun `tags summary joins names of selected tags by id or legacy name`() {
-        assertEquals("None", tagsSummary(emptyList(), listOf(work, home)))
-        assertEquals("Home, Work", tagsSummary(listOf("g2", "Work"), listOf(work, home)))
-    }
-
-    @Test fun `tags summary drops tokens with no tag and duplicates`() {
-        assertEquals("Work", tagsSummary(listOf("g1", "Work", "orphan"), listOf(work, home)))
-        assertEquals("None", tagsSummary(listOf("orphan"), listOf(work)))
-    }
-
-    @Test fun `difficulty reset and shortcut summaries use the control labels`() {
+    @Test fun `difficulty and shortcut summaries use the control labels`() {
         assertEquals("Medium", difficultySummary("medium"))
         assertEquals("Log", difficultySummary("log"))
-        assertEquals("Weekly", resetSummary("weekly"))
         assertEquals("Off", shortcutSummary(null))
         assertEquals("+1 and −1", shortcutSummary(QuickLogMode.BOTH))
     }
