@@ -74,6 +74,9 @@ object BootGate {
     /** D27 read; assigned by 8.I (W1 step 2). Any exception reads as false (B9). */
     @Volatile var configuredProvider: () -> Boolean = { false }
 
+    /** Asks for a sync round. Bound to the scheduler; default no-op. */
+    @Volatile var requestRound: () -> Unit = {}
+
     /** F72: is a sync round running? A test seam. */
     @Volatile internal var roundRunning: () -> Boolean = { SyncLock.isHeld }
 
@@ -178,6 +181,8 @@ object BootGate {
             if (try { sheetOpen() } catch (e: Exception) { false }) return
             if (dayStamp(clock()) > _loadDayStamp.value) {
                 reArmLocked(waitForRound = !afterRound)
+                // Nothing else starts a round at midnight in an open app, and the day waits for one.
+                if (_pending.value && armedConfigured) try { requestRound() } catch (e: Exception) { }
                 return
             }
             val check = dayCheck
@@ -288,6 +293,7 @@ object BootGate {
         clock: () -> Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ) {
+        requestRound = {}
         synchronized(lock) {
             timerJob?.cancel()
             startDayJob?.cancel()

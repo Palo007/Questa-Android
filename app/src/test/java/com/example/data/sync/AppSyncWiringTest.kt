@@ -1,8 +1,5 @@
 package com.example.data.sync
 
-import com.example.data.inbox.InboxConsumer
-import com.example.data.inbox.InboxFinisher
-import com.example.data.inbox.InboxMetaWriter
 import com.example.data.sync.backup.AutoBackupStep
 import com.example.data.sync.events.EventsStep
 import kotlinx.coroutines.runBlocking
@@ -26,14 +23,10 @@ class AppSyncWiringTest : Wp89TestBase() {
     @Test fun steps_replaceBothBuiltIns_withThePublicW4Steps_inSlotOrder() {
         val d = device89()
         val steps = AppSyncWiring(context, d.db, d.repository, d.syncDataStore).steps
-        assertEquals(5, steps.size)
+        assertEquals(2, steps.size)
         assertTrue(steps[0] is EventsStep)
         assertTrue(steps[1] is AutoBackupStep)
-        assertTrue(steps[2] is InboxConsumer)
-        assertTrue(steps[3] is InboxFinisher)
-        assertTrue(steps[4] is InboxMetaWriter)
-        assertEquals(listOf(StepSlot.EVENTS, StepSlot.BACKUPS, StepSlot.AFTER_RATCHET, StepSlot.POST_UPLOAD, StepSlot.BACKUPS),
-            steps.map { it.slot })
+        assertEquals(listOf(StepSlot.EVENTS, StepSlot.BACKUPS), steps.map { it.slot })
         // No SyncManager built-in (private inner EventsStep / BackupsStep) is in the list.
         assertFalse(steps.any { it.javaClass.name.startsWith(SyncManager::class.java.name + "$") })
         // Exactly one BACKUPS step at order 0: a second auto backup would upload every due tier twice.

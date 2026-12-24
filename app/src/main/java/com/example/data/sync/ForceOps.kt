@@ -53,6 +53,8 @@ class ForceOpsEngine(
      * Dropbox state given. It throws when it cannot, and then nothing is replaced.
      */
     private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
+    /** The same for a damaged Dropbox file, which has no state to copy: its raw text. */
+    private val keepDamaged: suspend (raw: String) -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -104,6 +106,7 @@ class ForceOpsEngine(
                             syncDataStore.saveSyncStatus(dl.reason)
                             return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, dl.reason)
                         }
+                        dl.raw?.let { keepDamaged(it) }
                         dl.rev to null
                     }
                     DownloadResult.NotFound -> null to null
@@ -130,7 +133,7 @@ class ForceOpsEngine(
 
     /**
      * One upload of the local subset against exactly [rev] (null = add mode), then the base. It is
-     * stamped first to hold against [was], the state in Dropbox (F73).
+     * stamped to hold against [was], the state in Dropbox (F73); this device gets the stamps after it.
      * Returns null on a rev conflict (the caller decides whether to retry). Caller holds the lock.
      */
     internal suspend fun pushOnceAgainst(rev: String?, was: JsonObject?): SyncResult? {
@@ -138,11 +141,12 @@ class ForceOpsEngine(
         try {
             if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
             if (was != null) keepCopy(was)
-            internals.holdForced(was)
-            val body = CanonicalJson.canonicalJsonString(localSubset())
+            val sent = localSubset()
+            val forced = internals.forcedState(sent, was)
+            val body = CanonicalJson.canonicalJsonString(forced)
             return when (val up = internals.uploadFrozen(body, rev)) {
                 is UploadOutcome.Ok -> {
-                    val baseOk = try { internals.writeBase(up.rev, body); true } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                    val baseOk = try { internals.keepForced(sent, forced); internals.writeBase(up.rev, body); true } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
                     syncDataStore.saveSyncStatus(if (baseOk) null else SyncManager.BASE_WRITE_FAILED_MESSAGE, wrapperClock())
                     if (baseOk) SyncResult.Ok else SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
                 }

@@ -7,7 +7,6 @@ import androidx.compose.ui.test.performClick
 import com.example.ui.DashboardScreen
 import com.example.ui.MainViewModel
 import com.example.data.RpgRepository
-import com.example.data.sync.SyncManager
 import com.example.data.sync.SyncDataStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
@@ -52,7 +51,6 @@ class DashboardScreenshotTest {
             db.metricsExtrasDao(),
             syncDataStore
         )
-        val syncManager = SyncManager(context, repository, syncDataStore)
         
         runBlocking {
             db.characterDao().insertCharacter(CharacterEntity(name = "Hero", lvl = 5, hp = 50.0, maxHp = 50.0, xp = 100, updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
@@ -60,7 +58,7 @@ class DashboardScreenshotTest {
             db.taskDao().insertTask(TaskEntity(id = "2", title = "Read Book", type = "daily", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
         }
 
-        val viewModel = MainViewModel(repository, syncManager, syncDataStore)
+        val viewModel = MainViewModel(repository, syncDataStore)
 
         composeTestRule.setContent {
             DashboardScreen(viewModel = viewModel)

@@ -16,7 +16,6 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.EventSyncEngine
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
 import com.example.ui.MainViewModel
 import com.example.ui.activity.EditChangeSummary
 import kotlinx.coroutines.Dispatchers
@@ -149,7 +148,7 @@ class CrKt016EditEventTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             store, database = db
         )
-        viewModel = MainViewModel(repository, SyncManager(context, repository, store), store, processLifecycle = null)
+        viewModel = MainViewModel(repository, store, processLifecycle = null)
     }
 
     @After

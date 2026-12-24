@@ -24,8 +24,6 @@ internal fun clearConnectionMarks(prefs: MutablePreferences, keepFileCounts: Boo
     prefs.remove(SyncKeys.EVT_FULL_SCAN_AT)
     prefs.remove(SyncKeys.EVT_BAD_REVS)
     prefs.remove(SyncKeys.EVT_FULL_PUSH_AT)
-    prefs.remove(SyncKeys.INBOX_HABITS_HASH)
-    prefs.remove(SyncKeys.INBOX_REMINDERS_HASH)
     if (!keepFileCounts) {
         prefs.remove(SyncKeys.EVT_FILE_COUNTS)
         prefs.remove(SyncKeys.EVT_PUSH_BLOCKED)
@@ -479,90 +477,49 @@ class SyncDataStore(
         }
     }
 
-    val uiSearchQuery: Flow<String> = dataStore.data.map { it[SyncKeys.UI_SEARCH_QUERY] ?: "" }
+    // The app reads these once, at its start: UiStatePrefs.
     suspend fun saveUiSearchQuery(value: String) {
         dataStore.edit { if (value.isEmpty()) it.remove(SyncKeys.UI_SEARCH_QUERY) else it[SyncKeys.UI_SEARCH_QUERY] = value }
     }
 
-    val uiSelectedTag: Flow<String?> = dataStore.data.map { it[SyncKeys.UI_SELECTED_TAG] }
     suspend fun saveUiSelectedTag(value: String?) {
         dataStore.edit { if (value.isNullOrEmpty()) it.remove(SyncKeys.UI_SELECTED_TAG) else it[SyncKeys.UI_SELECTED_TAG] = value }
     }
 
-    val uiDailyFilter: Flow<String> = dataStore.data.map { it[SyncKeys.UI_DAILY_FILTER] ?: "all" }
     suspend fun saveUiDailyFilter(value: String) {
         dataStore.edit { it[SyncKeys.UI_DAILY_FILTER] = value }
     }
 
-    val uiHabitFilter: Flow<String> = dataStore.data.map { it[SyncKeys.UI_HABIT_FILTER] ?: "all" }
     suspend fun saveUiHabitFilter(value: String) {
         dataStore.edit { it[SyncKeys.UI_HABIT_FILTER] = value }
     }
 
-    val uiTodoFilter: Flow<String> = dataStore.data.map { it[SyncKeys.UI_TODO_FILTER] ?: "active" }
     suspend fun saveUiTodoFilter(value: String) {
         dataStore.edit { it[SyncKeys.UI_TODO_FILTER] = value }
     }
 
-    val uiHabitSort: Flow<String> = dataStore.data.map { it[SyncKeys.UI_HABIT_SORT] ?: "manual" }
     suspend fun saveUiHabitSort(value: String) {
         dataStore.edit { it[SyncKeys.UI_HABIT_SORT] = value }
     }
 
-    val uiDailySort: Flow<String> = dataStore.data.map { it[SyncKeys.UI_DAILY_SORT] ?: "manual" }
     suspend fun saveUiDailySort(value: String) {
         dataStore.edit { it[SyncKeys.UI_DAILY_SORT] = value }
     }
 
-    val uiTodoSort: Flow<String> = dataStore.data.map { it[SyncKeys.UI_TODO_SORT] ?: "manual" }
     suspend fun saveUiTodoSort(value: String) {
         dataStore.edit { it[SyncKeys.UI_TODO_SORT] = value }
     }
 
-    val uiRewardSort: Flow<String> = dataStore.data.map { it[SyncKeys.UI_REWARD_SORT] ?: "manual" }
     suspend fun saveUiRewardSort(value: String) {
         dataStore.edit { it[SyncKeys.UI_REWARD_SORT] = value }
     }
 
-    val uiSelectedTab: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SELECTED_TAB] ?: 0 }
     suspend fun saveUiSelectedTab(value: Int) {
         dataStore.edit { it[SyncKeys.UI_SELECTED_TAB] = value }
     }
 
-    val uiHabitsScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_HABITS_INDEX] ?: 0 }
-    val uiHabitsScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_HABITS_OFFSET] ?: 0 }
-    suspend fun saveUiHabitsScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_HABITS_INDEX] = index; it[SyncKeys.UI_SCROLL_HABITS_OFFSET] = offset }
-    }
-
-    val uiDailiesScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_DAILIES_INDEX] ?: 0 }
-    val uiDailiesScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_DAILIES_OFFSET] ?: 0 }
-    suspend fun saveUiDailiesScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_DAILIES_INDEX] = index; it[SyncKeys.UI_SCROLL_DAILIES_OFFSET] = offset }
-    }
-
-    val uiTodosScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_TODOS_INDEX] ?: 0 }
-    val uiTodosScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_TODOS_OFFSET] ?: 0 }
-    suspend fun saveUiTodosScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_TODOS_INDEX] = index; it[SyncKeys.UI_SCROLL_TODOS_OFFSET] = offset }
-    }
-
-    val uiRewardsScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_REWARDS_INDEX] ?: 0 }
-    val uiRewardsScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_REWARDS_OFFSET] ?: 0 }
-    suspend fun saveUiRewardsScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_REWARDS_INDEX] = index; it[SyncKeys.UI_SCROLL_REWARDS_OFFSET] = offset }
-    }
-
-    val uiAnalyticsScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_ANALYTICS_INDEX] ?: 0 }
-    val uiAnalyticsScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_ANALYTICS_OFFSET] ?: 0 }
-    suspend fun saveUiAnalyticsScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_ANALYTICS_INDEX] = index; it[SyncKeys.UI_SCROLL_ANALYTICS_OFFSET] = offset }
-    }
-
-    val uiLogsScrollIndex: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_LOGS_INDEX] ?: 0 }
-    val uiLogsScrollOffset: Flow<Int> = dataStore.data.map { it[SyncKeys.UI_SCROLL_LOGS_OFFSET] ?: 0 }
-    suspend fun saveUiLogsScroll(index: Int, offset: Int) {
-        dataStore.edit { it[SyncKeys.UI_SCROLL_LOGS_INDEX] = index; it[SyncKeys.UI_SCROLL_LOGS_OFFSET] = offset }
+    suspend fun saveUiScroll(tab: com.example.ui.ScrollTab, at: com.example.ui.ScrollPosition) {
+        dataStore.edit { it[tab.index] = at.index; it[tab.offset] = at.offset }
     }
 
     /** The Dropbox app key entered at runtime, or "" when none is stored. */

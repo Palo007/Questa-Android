@@ -1,9 +1,11 @@
 package com.example.ui.settings
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,24 +29,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.data.sync.Section
 import com.example.ui.gestures.DeviceBuzz
 import com.example.ui.gestures.systemHapticFeedbackEnabled
 import com.example.ui.theme.OptiRootTokens
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -64,7 +71,8 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exportSections by remember { mutableStateOf<Set<Section>?>(null) }
-    var pendingSave by remember { mutableStateOf<Set<Section>?>(null) }
+    // Section keys for the open Save dialog: Android may end the app behind it.
+    var pendingSave by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.onNotificationPermissionResult(granted)
@@ -74,11 +82,10 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         uri?.let { vm.setAvatarImage(it) }
     }
     // WP-8.15 (PX-91): the Test vibration buzz is the Dashboard's. WP-8.I (W7): 8.16's DeviceBuzz,
-    // Opti `buzz(50)` (VIBRATE one-shot; view haptic fallback). Returns true like navigator.vibrate.
-    val view = LocalView.current
-    DisposableEffect(vm, view) {
+    // Opti `buzz(50)` (VIBRATE one-shot). Returns true like navigator.vibrate.
+    DisposableEffect(vm) {
         vm.bindHaptics(
-            { DeviceBuzz(context, view) { true }.buzz(50); true },
+            { DeviceBuzz(context) { true }.buzz(50); true },
             systemHapticsOff = !systemHapticFeedbackEnabled(context),
         )
         onDispose { vm.bindHaptics(null) }
@@ -87,57 +94,48 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened")
+                // A file in cloud storage is downloaded first: not on the main thread.
+                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened") }
                 vm.beginImport(text)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Toast.makeText(context, "Import Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             }
         }
     }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        val sections = pendingSave
+        val sections = pendingSave?.let { keys -> Section.entries.filter { it.key in keys }.toSet() }
         pendingSave = null
-        if (uri == null || sections == null) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            try {
-                val text = vm.exportText(sections)
-                writeFile(context, uri, text)
-                Toast.makeText(context, "Backup Saved/Downloaded Successfully!", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            saveFile(context, uri, "Backup Saved/Downloaded Successfully!", onSaved = { sections?.let { vm.onExported(it, shared = false) } }) {
+                vm.exportText(sections ?: throw java.io.IOException("nothing was saved, please try again"))
             }
         }
     }
 
-    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                writeFile(context, uri, vm.safetyCopyText())
-                Toast.makeText(context, "Safety copy saved", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-            }
-        }
+    val writeSafetyCopy: (Uri?) -> Unit = { uri ->
+        if (uri != null) scope.launch { saveFile(context, uri, "Safety copy saved") { vm.safetyCopyText() } }
     }
+
+    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), writeSafetyCopy)
+    // The damaged file is plain text; as JSON the system could add .json to its name.
+    val damagedSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain"), writeSafetyCopy)
 
     // WP-8.14-R1: "Export diagnostics" goes through the same Save dialog as Export.
     val diagSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            try {
-                val text = vm.diagnosticsExportText() ?: return@launch
-                writeFile(context, uri, text)
-                Toast.makeText(context, "Downloaded!", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            saveFile(context, uri, "Downloaded!") {
+                vm.diagnosticsExportText() ?: throw java.io.IOException("nothing was saved, please try again")
             }
         }
     }
 
     LaunchedEffect(vm) {
         launch { vm.diagExportRequests.collect { diagSaveLauncher.launch(it) } }
-        launch { vm.safetyRequests.collect { safetySaveLauncher.launch(it) } }
+        launch { vm.safetyRequests.collect { (if (it.endsWith(".txt")) damagedSaveLauncher else safetySaveLauncher).launch(it) } }
         launch { vm.toasts.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
         launch { vm.closeRequests.collect { onClose() } }
         launch {
@@ -176,7 +174,11 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     }
 
     if (route != null) {
-        LaunchedEffect(route) { vm.refresh() }
+        // Also after coming back: a permission may have been given in the Android settings.
+        LifecycleResumeEffect(route) {
+            vm.refresh()
+            onPauseOrDispose { }
+        }
         // Read in the ACTIVITY composition: inside the Dialog window the insets came back 0 on the
         // phone (Android 16), so safeDrawingPadding alone left the version under the nav bar.
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -209,7 +211,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                 Text("Export Backup", fontSize = 18.sp, color = OptiRootTokens.Ink)
                 OptiButton("Download / Save File", Kind.GHOST, Modifier.fillMaxWidth().testTag("export_save")) {
                     exportSections = null
-                    pendingSave = sections
+                    pendingSave = ArrayList(sections.map { it.key })
                     val name = if (Section.entries.all { it in sections }) "questa-backup" else "questa-partial"
                     saveLauncher.launch("$name-${state.nowMs}.json")
                 }
@@ -219,7 +221,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                         try {
                             val text = vm.exportText(sections)
                             val cacheFile = File(context.cacheDir, "questa_backup.json")
-                            cacheFile.writeText(text)
+                            withContext(Dispatchers.IO) { cacheFile.writeText(text) }
                             val fileUri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", cacheFile)
                             val share = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/json"
@@ -228,6 +230,9 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             context.startActivity(Intent.createChooser(share, "Share Backup File"))
+                            vm.onExported(sections, shared = true)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Toast.makeText(context, "Share error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
@@ -239,8 +244,39 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     }
 }
 
-/** "wt" shortens the file: over a longer one some storage apps left its old end, and the backup was unreadable. */
-private fun writeFile(context: android.content.Context, uri: Uri, text: String) {
-    val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The file could not be opened")
-    out.use { it.write(text.toByteArray()) }
+/**
+ * Writes [text] to the file the user picked and tells the result. The system makes the file before
+ * this runs, so a failed save deletes it: an empty or half file must not look like a backup. An
+ * older file that was not touched yet stays. A save goes on when the screen is rebuilt or closed.
+ */
+internal suspend fun saveFile(
+    context: Context, uri: Uri, done: String, onSaved: () -> Unit = {}, text: suspend () -> String,
+): Unit = withContext(NonCancellable) {
+    var begun = false
+    try {
+        val content = text()
+        withContext(Dispatchers.IO) {
+            // "wt" shortens the file: over a longer one some storage apps left its old end, and the backup was unreadable.
+            val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The file could not be opened")
+            begun = true
+            out.use { it.write(content.toByteArray()) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        withContext(Dispatchers.IO) { deleteFailedSave(context, uri, begun) }
+        Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        return@withContext
+    }
+    onSaved()
+    Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
+}
+
+private fun deleteFailedSave(context: Context, uri: Uri, begun: Boolean) {
+    try {
+        val resolver = context.contentResolver
+        if (begun || resolver.openFileDescriptor(uri, "r")?.use { it.statSize } == 0L) DocumentsContract.deleteDocument(resolver, uri)
+    } catch (e: Exception) {
+        // Not every storage app can delete; the message tells of the failed save.
+    }
 }

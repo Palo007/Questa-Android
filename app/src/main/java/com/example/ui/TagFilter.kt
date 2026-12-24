@@ -38,13 +38,17 @@ fun tagIdIndex(tags: List<TagEntity>): Map<String, String> = tags.associate { it
 fun canonicalTagId(token: String, idByName: Map<String, String>): String =
     idByName[token] ?: token
 
+/** A tag id made by this app (a UUID) or by the web app (`uid`: time and chance in base 36). */
+private val GENERATED_ID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-z]*[0-9])[k-n][0-9a-z]{9,12}")
+
 /**
  * The filter bar's chips: every raw task token canonicalised to its tag name, plus every tag name
- * (so a tag with no tasks still has a chip), de-duplicated, blank-free and sorted.
+ * (so a tag with no tasks still has a chip), de-duplicated, blank-free and sorted. The id of a
+ * deleted tag gets no chip: nobody can read it.
  */
 fun tagFilterLabels(rawTaskTags: List<String>, tags: List<TagEntity>): List<String> {
     val nameById = tagNameIndex(tags)
-    return (rawTaskTags.map { canonicalTagName(it, nameById) } + tags.map { it.name })
+    return (rawTaskTags.filter { it in nameById || !GENERATED_ID.matches(it) }.map { canonicalTagName(it, nameById) } + tags.map { it.name })
         .distinct()
         .filter { it.isNotEmpty() }
         .sorted()

@@ -82,9 +82,15 @@ class DiagnosticsExportTest {
         assertTrue("newest first", ring[0].contains("\"t\":2"))
     }
 
+    @Test fun anEmptyValue_isADash_notTheWordNull() {
+        val rows = Diagnostics.rows(DiagnosticsCapture(DiagnosticsSnapshot(generatedAt = 1L, lastSyncError = null), emptyList()))
+        assertTrue(rows.toString(), rows.any { it.first.endsWith("lastError") && it.second == "—" })
+        assertTrue(rows.toString(), rows.none { it.second == "null" })
+    }
+
     @Test fun optiBundleShape() {
         val o = Json.parseToJsonElement(Diagnostics.exportText(leaky())).jsonObject
-        for (k in listOf("manifest", "meta", "errors", "sync", "room", "events", "inbox", "pendingTaps", "reminders", "backup")) {
+        for (k in listOf("manifest", "meta", "errors", "sync", "room", "events", "pendingTaps", "reminders", "backup")) {
             assertTrue("missing $k", k in o)
         }
         assertEquals(1, o["manifest"]!!.jsonObject["schemaVersion"]!!.jsonPrimitive.content.toInt())
@@ -148,7 +154,6 @@ class DiagnosticsReaderTest {
             it[SyncKeys.SYNC_LAST_ERROR] = "401 Bearer $access"
             it[SyncKeys.APP_KEY_OF_DATA] = "legacy-app-key-under-test"
             it[SyncKeys.PENDING_TAPS] = "[{\"a\":1},{\"a\":2}]"
-            it[SyncKeys.INBOX_HABITS_HASH] = "h123"
         }
         DiagRing.process.push("evtPullSkip", mapOf("reason" to DiagRing.str("refresh=$refresh")))
 
@@ -156,7 +161,6 @@ class DiagnosticsReaderTest {
         val s = c.snapshot
         assertEquals(2, s.pendingTaps)
         assertEquals("legacy-app-key-under-test", s.appKeyOfData)
-        assertEquals("h123", s.inboxHabitsHash)
         assertTrue(s.refreshTokenPresent && s.accessTokenPresent)
         assertEquals(9, s.roomVersion) // CR-KT-020: schema v9 (histCreated)
         assertTrue("row counts from Room", s.rowCounts.isNotEmpty())

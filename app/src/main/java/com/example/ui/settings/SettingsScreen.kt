@@ -63,6 +63,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +73,7 @@ import com.example.launcher.QuickLogStatus
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
 import com.example.data.sync.ImportMode
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.Section
 import com.example.data.sync.backup.BkTier
 import com.example.ui.theme.OptiRootTokens
@@ -109,7 +111,7 @@ interface SettingsActions {
     fun openCategory(key: String?) {}
     fun openOption(key: String?) {}
     fun openExportPicker() {}
-    fun saveSafetyCopy() {}
+    fun saveSafetyCopy(copy: SafetyCopies.Copy) {}
     fun openImportPicker() {}
     fun togglePickerSection(s: Section, on: Boolean) {}
     fun setPickerAll(on: Boolean) {}
@@ -234,9 +236,20 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             "Last export: " + (if (state.lastExportTs > 0) localDateTime(state.lastExportTs) else "None"),
             fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("last_export_row")
         )
-        state.safetyCopy?.let { c ->
+        state.safetyCopies.firstOrNull()?.let { c ->
             Text(SettingsTexts.safetyCopyLine(localDateTime(c.savedAt), c.ofDropbox), fontSize = 11.sp, color = OptiRootTokens.Muted)
-            OptiButton("Save safety copy", Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy() }
+            OptiButton("Save safety copy", Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+        }
+        if (state.safetyCopies.size > 1) {
+            var showOlder by remember { mutableStateOf(false) }
+            OptiButton(SettingsTexts.OLDER_SAFETY_COPIES, Kind.GHOST, Modifier.testTag("older_safety_copies"), fontSize = RowBtnFont, padding = RowBtnPadding) { showOlder = !showOlder }
+            if (showOlder) state.safetyCopies.drop(1).forEach { c ->
+                OptiButton(SettingsTexts.olderSafetyCopy(localDateTime(c.savedAt), c.ofDropbox), Kind.GHOST, Modifier.testTag("older_safety_copy"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+            }
+        }
+        state.damagedCopy?.let { c ->
+            Text(SettingsTexts.damagedLine(localDateTime(c.savedAt)), fontSize = 11.sp, color = OptiRootTokens.Muted)
+            OptiButton(SettingsTexts.SAVE_DAMAGED, Kind.GHOST, Modifier.testTag("damaged_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
         }
         if (state.clockAhead) {
             Text(SettingsTexts.CLOCK_AHEAD, fontSize = 12.sp, color = Red, modifier = Modifier.testTag("clock_ahead_row"))
@@ -287,12 +300,13 @@ fun AppKeyDialog(current: String, redirectUri: String, onSave: (String) -> Unit,
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(16.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(16.dp)).padding(20.dp)
-                .testTag("app_key_dialog"),
+                .verticalScroll(rememberScrollState()).testTag("app_key_dialog"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Dropbox app key", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             BasicTextField(
                 value = text, onValueChange = { text = it }, singleLine = true,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = OptiRootTokens.Ink),
                 modifier = Modifier.fillMaxWidth().background(OptiRootTokens.Panel, RoundedCornerShape(8.dp))
                     .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(8.dp)).padding(10.dp)
@@ -431,7 +445,7 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(14.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(14.dp)).padding(16.dp)
-                .testTag("category_$key"),
+                .verticalScroll(rememberScrollState()).testTag("category_$key"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
@@ -600,7 +614,7 @@ fun FirstConnectDialog(p: FirstConnectPreview, onChoice: (FirstConnectChoice) ->
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(16.dp))
                 .border(BorderStroke(1.dp, OptiRootTokens.Line), RoundedCornerShape(16.dp)).padding(20.dp)
-                .testTag("first_connect_dialog"),
+                .verticalScroll(rememberScrollState()).testTag("first_connect_dialog"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(SettingsTexts.FC_TITLE, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)

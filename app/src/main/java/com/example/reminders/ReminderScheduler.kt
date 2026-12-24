@@ -8,33 +8,34 @@ import android.content.SharedPreferences
 import android.os.Build
 import java.util.TimeZone
 
-/** The AlarmManager calls the scheduler makes, keyed by reminder item key. Tests pass a fake. */
+/** The AlarmManager calls the scheduler makes, one alarm per key. Tests pass a fake. */
 interface AlarmApi {
     fun canScheduleExactAlarms(): Boolean
     fun setExactAndAllowWhileIdle(key: String, triggerAtMs: Long)
     fun setAndAllowWhileIdle(key: String, triggerAtMs: Long)
-    fun setExact(key: String, triggerAtMs: Long)
     fun set(key: String, triggerAtMs: Long)
     fun cancel(key: String)
 }
 
-/** The set of armed item keys. Local only, never synced (D10). */
+/** The keys of the items that have a next slot, and the time of the alarm. Local only, never synced (D10). */
 interface ArmedKeyStore {
     fun read(): Set<String>
     fun write(keys: Set<String>)
     /** WP-8.22-B: when [ReminderScheduler.rearm] last re-derived the alarms (Settings "Last checked"). */
     fun markChecked(atMs: Long) {}
     fun lastCheckedAt(): Long = 0L
+    /** When the one alarm fires; 0 = none. */
+    fun alarmAt(): Long
+    fun writeAlarmAt(atMs: Long)
 }
 
 /**
- * WP-8.11 (PX-73): port of Bubblewrap `quicklog/ReminderScheduler.kt`. [rearm] re-derives every
- * alarm from the items: stale keys are cancelled, each item gets its next slot
- * ([ReminderEngine.nextFireMs]) or is cancelled when it has none.
+ * WP-8.11 (PX-73): [rearm] re-derives the next slot of each item ([ReminderEngine.nextFireMs]) and sets
+ * ONE alarm, for the earliest: every alarm checks all reminders and re-arms, and Android allows an app
+ * only 500 alarms. (Alarms per reminder of an older version fire once more, find nothing new and are gone.)
  *
- * Tiers (minSdk 26): API 31+ with exact permission -> setExactAndAllowWhileIdle; API 31+ without
- * -> setAndAllowWhileIdle; API 23-30 -> setExactAndAllowWhileIdle; older -> setExact. A
- * SecurityException (permission revoked mid-flight) falls back to set.
+ * Tiers (minSdk 26): API 31+ without the exact permission -> setAndAllowWhileIdle, else
+ * setExactAndAllowWhileIdle. A SecurityException (permission revoked mid-flight) falls back to set.
  */
 class ReminderScheduler(
     private val alarms: AlarmApi,
@@ -49,22 +50,17 @@ class ReminderScheduler(
     @Synchronized
     fun rearm(items: List<ReminderItem>, nowMs: Long = clock.nowMs()) {
         val zone = tz()
-        val before = store.read()
-        val desired = items.map { it.key }.toSet()
-        for (stale in before - desired) alarms.cancel(stale)
-        val after = LinkedHashSet<String>()
-        for (item in items) {
-            val fireAt = ReminderEngine.nextFireMs(item, nowMs, zone)
-            if (fireAt == null) {
-                alarms.cancel(item.key)
-                continue
-            }
-            schedule(item.key, fireAt)
-            after.add(item.key)
-        }
-        store.write(after)
+        val slots = LinkedHashMap<String, Long>()
+        for (item in items) ReminderEngine.nextFireMs(item, nowMs, zone)?.let { slots[item.key] = it }
+        val next = slots.values.minOrNull()
+        if (next == null) alarms.cancel(ALARM_KEY) else schedule(ALARM_KEY, next)
+        store.writeAlarmAt(next ?: 0L)
+        store.write(slots.keys.toSet())
         store.markChecked(nowMs)
     }
+
+    /** The alarm's time has come, but it has not run (its run would have re-armed). */
+    fun isOverdue(nowMs: Long): Boolean = store.alarmAt() in 1L..nowMs
 
     fun armedCount(): Int = store.read().size
 
@@ -73,10 +69,8 @@ class ReminderScheduler(
     private fun schedule(key: String, fireAt: Long) {
         try {
             when {
-                sdkInt >= 31 && alarms.canScheduleExactAlarms() -> alarms.setExactAndAllowWhileIdle(key, fireAt)
-                sdkInt >= 31 -> alarms.setAndAllowWhileIdle(key, fireAt)
-                sdkInt >= 23 -> alarms.setExactAndAllowWhileIdle(key, fireAt)
-                else -> alarms.setExact(key, fireAt)
+                sdkInt >= 31 && !alarms.canScheduleExactAlarms() -> alarms.setAndAllowWhileIdle(key, fireAt)
+                else -> alarms.setExactAndAllowWhileIdle(key, fireAt)
             }
         } catch (e: SecurityException) {
             alarms.set(key, fireAt)
@@ -86,6 +80,7 @@ class ReminderScheduler(
     companion object {
         const val ACTION_FIRE = "com.example.reminders.ACTION_REMINDER_FIRE"
         const val EXTRA_KEY = "key"
+        const val ALARM_KEY = "next"
     }
 }
 
@@ -99,9 +94,6 @@ class AndroidAlarmApi(private val ctx: Context, private val am: AlarmManager) : 
 
     override fun setAndAllowWhileIdle(key: String, triggerAtMs: Long) =
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent(key))
-
-    override fun setExact(key: String, triggerAtMs: Long) =
-        am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent(key))
 
     override fun set(key: String, triggerAtMs: Long) =
         am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent(key))
@@ -135,9 +127,16 @@ class PrefsArmedKeyStore(ctx: Context) : ArmedKeyStore {
 
     override fun lastCheckedAt(): Long = prefs.getLong(KEY_CHECKED, 0L)
 
+    override fun alarmAt(): Long = prefs.getLong(KEY_ALARM_AT, 0L)
+
+    override fun writeAlarmAt(atMs: Long) {
+        prefs.edit().putLong(KEY_ALARM_AT, atMs).apply()
+    }
+
     private companion object {
         const val PREFS = "questa_reminders"
         const val KEY = "armed_keys"
         const val KEY_CHECKED = "last_checked_at"
+        const val KEY_ALARM_AT = "alarm_at"
     }
 }

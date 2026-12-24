@@ -1,14 +1,24 @@
 package com.example.ui
 
-import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.datastore.preferences.core.Preferences
 import com.example.data.sync.SyncKeys
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 
 data class ScrollPosition(val index: Int = 0, val offset: Int = 0)
+
+/** The lists whose position is kept, with their two keys in the settings file. */
+enum class ScrollTab(val index: Preferences.Key<Int>, val offset: Preferences.Key<Int>) {
+    HABITS(SyncKeys.UI_SCROLL_HABITS_INDEX, SyncKeys.UI_SCROLL_HABITS_OFFSET),
+    DAILIES(SyncKeys.UI_SCROLL_DAILIES_INDEX, SyncKeys.UI_SCROLL_DAILIES_OFFSET),
+    TODOS(SyncKeys.UI_SCROLL_TODOS_INDEX, SyncKeys.UI_SCROLL_TODOS_OFFSET),
+    REWARDS(SyncKeys.UI_SCROLL_REWARDS_INDEX, SyncKeys.UI_SCROLL_REWARDS_OFFSET),
+}
 
 data class UiStatePrefs(
     val searchQuery: String = "",
@@ -21,12 +31,7 @@ data class UiStatePrefs(
     val todoSort: String = "manual",
     val rewardSort: String = "manual",
     val selectedTab: Int = 0,
-    val habitsScroll: ScrollPosition = ScrollPosition(),
-    val dailiesScroll: ScrollPosition = ScrollPosition(),
-    val todosScroll: ScrollPosition = ScrollPosition(),
-    val rewardsScroll: ScrollPosition = ScrollPosition(),
-    val analyticsScroll: ScrollPosition = ScrollPosition(),
-    val logsScroll: ScrollPosition = ScrollPosition(),
+    val scroll: Map<ScrollTab, ScrollPosition> = emptyMap(),
 ) {
     companion object {
         fun from(p: Preferences): UiStatePrefs = UiStatePrefs(
@@ -40,34 +45,32 @@ data class UiStatePrefs(
             todoSort = p[SyncKeys.UI_TODO_SORT] ?: "manual",
             rewardSort = p[SyncKeys.UI_REWARD_SORT] ?: "manual",
             selectedTab = p[SyncKeys.UI_SELECTED_TAB] ?: 0,
-            habitsScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_HABITS_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_HABITS_OFFSET] ?: 0,
-            ),
-            dailiesScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_DAILIES_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_DAILIES_OFFSET] ?: 0,
-            ),
-            todosScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_TODOS_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_TODOS_OFFSET] ?: 0,
-            ),
-            rewardsScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_REWARDS_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_REWARDS_OFFSET] ?: 0,
-            ),
-            analyticsScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_ANALYTICS_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_ANALYTICS_OFFSET] ?: 0,
-            ),
-            logsScroll = ScrollPosition(
-                index = p[SyncKeys.UI_SCROLL_LOGS_INDEX] ?: 0,
-                offset = p[SyncKeys.UI_SCROLL_LOGS_OFFSET] ?: 0,
-            ),
+            scroll = ScrollTab.entries.associateWith { ScrollPosition(p[it.index] ?: 0, p[it.offset] ?: 0) },
         )
-
-        fun flow(data: Flow<Preferences>): Flow<UiStatePrefs> = data.map { from(it) }.distinctUntilChanged()
     }
 }
 
-val LocalUiStatePrefs: ProvidableCompositionLocal<UiStatePrefs> = staticCompositionLocalOf { UiStatePrefs() }
+/** Key of a list's "nothing here yet" row: while it shows, the real rows may still be on their way. */
+internal const val EMPTY_ROW = "empty"
+
+/**
+ * Puts [listState] back to the [saved] position once, then reports every later position to
+ * [onScrolled]. It never moves a list that the user has moved already.
+ */
+@Composable
+internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPosition, onScrolled: (ScrollPosition) -> Unit) {
+    val savedNow by rememberUpdatedState(saved)
+    val report by rememberUpdatedState(onScrolled)
+    LaunchedEffect(listState) {
+        val top = ScrollPosition()
+        fun position() = ScrollPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        val at = savedNow()
+        if (at != top) {
+            // After a restart the rows come later than the list.
+            fun rowsAreThere() = listState.layoutInfo.let { l -> l.totalItemsCount > at.index && l.visibleItemsInfo.none { it.key == EMPTY_ROW } }
+            snapshotFlow { rowsAreThere() || listState.isScrollInProgress || position() != top }.first { it }
+            if (!listState.isScrollInProgress && position() == top) listState.scrollToItem(at.index, at.offset)
+        }
+        snapshotFlow { position() }.collect { report(it) }
+    }
+}

@@ -22,8 +22,11 @@ interface SyncEngineInternals {
      */
     suspend fun applyRemoteAsLocal(remote: JsonObject, rev: String? = null)
 
-    /** F73: before a forced upload, this device's state is stamped to hold against [was], the state it replaces. */
-    suspend fun holdForced(was: JsonObject?)
+    /** F73: [local] as it is uploaded by a force push, stamped to hold against [was], the state it replaces. */
+    suspend fun forcedState(local: JsonObject, was: JsonObject?): JsonObject
+
+    /** After that upload: this device gets the stamps of [forced], except for what changed since [sent]. */
+    suspend fun keepForced(sent: JsonObject, forced: JsonObject)
 
     /** Write the base for (APP_KEY, linked account) atomically. [body] is the frozen state string. */
     suspend fun writeBase(rev: String, body: String)

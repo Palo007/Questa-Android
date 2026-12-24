@@ -3,6 +3,7 @@ package com.example.launcher
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
@@ -35,5 +36,11 @@ class QuickLogSyncWorkTest {
         val infos = WorkManager.getInstance(app).getWorkInfosForUniqueWork(QuickLog.SYNC_WORK_NAME).get()
         assertEquals(2, infos.size)
         assertEquals(setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED), infos.map { it.state }.toSet())
+    }
+
+    @Test fun aWaitingTap_needsNoNetwork() {
+        QuickLog.enqueueDrain(app)
+        val info = WorkManager.getInstance(app).getWorkInfosForUniqueWork(QuickLog.DRAIN_WORK_NAME).get().single()
+        assertEquals(NetworkType.NOT_REQUIRED, info.constraints.requiredNetworkType)
     }
 }

@@ -444,11 +444,14 @@ class BootGateDayCheckTest {
     @Test fun midnightInTheForeground_armsAgain_andWaitsForTheRound() = runTest {
         val f = GateFixture(this, day1)
         BootGate.configuredProvider = { true }
+        val asked = AtomicInteger()
+        BootGate.requestRound = { asked.incrementAndGet() }
         BootGate.bootStartDay(false, true); runCurrent()
         f.now = day2
         BootGate.checkDay(); runCurrent()
         assertEquals(20260926, BootGate.loadDayStamp.value)
         assertTrue(BootGate.pending.value)
+        assertEquals("the round the day waits for is asked for", 1, asked.get())
         BootGate.onFirstRoundSettled(SyncResult.Ok); runCurrent()
         assertEquals(2, f.startDays.get())
     }

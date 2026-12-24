@@ -109,6 +109,20 @@ class SwipeTabsThresholdTest {
         assertEquals(TAB_HABITS to -1, swipes.last())
     }
 
+    @Test fun `a swipe that Android takes away does not navigate`() {
+        setUp()
+        rule.onNodeWithTag("root").performTouchInput {
+            val s = Offset(200.dp.toPx(), 100.dp.toPx())
+            down(s)
+            for (i in 1..10) moveTo(s + Offset((-10f * i).dp.toPx(), 0f))
+            cancel()
+        }
+        rule.waitForIdle()
+        assertEquals(emptyList<Pair<Int, Int>>(), swipes)
+        swipe("root", -100f)
+        assertEquals("the next one counts again", listOf(TAB_DAILIES to 1), swipes)
+    }
+
     @Test fun `a mostly vertical swipe does not navigate`() {
         setUp()
         swipe("root", -100f, 70f, start = Offset(250f, 50f))

@@ -795,10 +795,13 @@ class SyncManager(
         }
     }
 
-    override suspend fun holdForced(was: JsonObject?) {
+    override suspend fun forcedState(local: JsonObject, was: JsonObject?): JsonObject =
+        ForcedStamper.stamp(local, was) { repository.hlcClock.now() }
+
+    override suspend fun keepForced(sent: JsonObject, forced: JsonObject) {
         repository.inTransaction {
-            val local = localState.subset(readBase()?.second)
-            if (localState.applyDiff(local, ForcedStamper.stamp(local, was) { repository.hlcClock.now() })) repository.stampLocalSaved()
+            val cur = localState.subset(readBase()?.second)
+            if (localState.applyDiff(cur, ForcedStamper.keep(cur, sent, forced))) repository.stampLocalSaved()
         }
     }
 

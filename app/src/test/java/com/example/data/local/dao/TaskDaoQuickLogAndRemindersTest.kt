@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * WP-8.2 (Wave 1) -- §5 card "DAO Flow tests": [TaskDao.observeQuickLogHabits] and
+ * WP-8.2 (Wave 1) -- §5 card "DAO Flow tests": [TaskDao.observeShortcutHabits] and
  * [TaskDao.observeTasksWithReminders], plus [TaskDao.deleteWithTombstone] (the new caller-supplied
  * `at` signature, §4.4 clock-stamp-site rule).
  */
@@ -45,14 +45,19 @@ class TaskDaoQuickLogAndRemindersTest {
     }
 
     @Test
-    fun `observeQuickLogHabits returns only habits with a non-null quickLog`() = runBlocking {
-        taskDao.insertTask(TaskEntity(id = "h1", type = "habit", title = "Push-ups", quickLog = QuickLogMode.BOTH, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
-        taskDao.insertTask(TaskEntity(id = "h2", type = "habit", title = "Snacking", quickLog = null, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+    fun `observeShortcutHabits returns every habit in list order with its settings`() = runBlocking {
+        taskDao.insertTask(TaskEntity(id = "h1", type = "habit", title = "Push-ups", quickLog = QuickLogMode.BOTH, up = true, down = false, orderIndex = 2, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
+        taskDao.insertTask(TaskEntity(id = "h2", type = "habit", title = "Snacking", quickLog = null, up = null, down = null, orderIndex = 1, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
         taskDao.insertTask(TaskEntity(id = "d1", type = "daily", title = "Gym", quickLog = QuickLogMode.UP, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
         taskDao.insertTask(TaskEntity(id = "t1", type = "todo", title = "Ticket", quickLog = QuickLogMode.UP, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()))
 
-        val result = taskDao.observeQuickLogHabits().first()
-        assertEquals(setOf("h1"), result.map { it.id }.toSet())
+        assertEquals(
+            listOf(
+                ShortcutHabitRow("h2", "Snacking", null, null, null),
+                ShortcutHabitRow("h1", "Push-ups", QuickLogMode.BOTH, up = true, down = false),
+            ),
+            taskDao.observeShortcutHabits().first()
+        )
     }
 
     @Test
@@ -65,6 +70,7 @@ class TaskDaoQuickLogAndRemindersTest {
         val result = taskDao.observeTasksWithReminders().first()
         assertEquals(listOf("t1"), result.map { it.id })
         assertEquals("08:00", result.first().reminders?.first()?.time)
+        assertEquals(result, taskDao.getTasksWithReminders())
     }
 
     @Test

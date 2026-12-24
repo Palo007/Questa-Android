@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,18 +12,17 @@ import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.TagEntity
-import com.example.data.local.entities.CustomViewEntity
 import com.example.data.LocalDay
 import com.example.data.boot.BootGate
 import com.example.data.clock.DayStamp
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
-import com.example.data.sync.SyncResult
 import com.example.ui.gestures.GestureSpec
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.*
@@ -58,6 +56,15 @@ const val SYNCING_TOAST = "Syncing…"
 /** The web app's toast for the first tap after midnight. */
 const val NEW_DAY_TOAST = "New day, loading today's board"
 
+/** A change of the user could not be written. */
+const val SAVE_FAILED_TOAST = "That could not be saved"
+
+/** The editor was saved after a sync round deleted its task (the web app's text). */
+const val TASK_GONE_TOAST = "That task no longer exists"
+
+/** The search text and the scroll positions are written this long after their last change. */
+internal const val UI_SAVE_DELAY_MS = 400L
+
 /** Review 35: the MainViewModel that holds BootGate's sheetOpen bind (identity guard). */
 internal object SheetBind { @Volatile var holder: Any? = null }
 
@@ -66,8 +73,7 @@ private fun defaultProcessLifecycle(): Lifecycle? =
 
 class MainViewModel(
     private val repository: RpgRepository,
-    val syncManager: SyncManager,
-    val syncDataStore: SyncDataStore,
+    private val syncDataStore: SyncDataStore,
     // WP-8.10 (§5.0 B11 caller 2): the process lifecycle for the ON_START observer (tests inject one).
     private val processLifecycle: Lifecycle? = defaultProcessLifecycle()
 ) : ViewModel() {
@@ -79,9 +85,7 @@ class MainViewModel(
     private val _levelUpEvent = MutableStateFlow<LevelUpDetails?>(null)
     val levelUpEvent: StateFlow<LevelUpDetails?> = _levelUpEvent.asStateFlow()
 
-    private val _deathEvent = MutableStateFlow(false)
-    val deathEvent: StateFlow<Boolean> = _deathEvent.asStateFlow()
-
+    /** The text above a card, for an answer that has no reward burst. */
     private val _floatingFeedbacks = MutableSharedFlow<FloatingFeedback>(extraBufferCapacity = 10)
     val floatingFeedbacks = _floatingFeedbacks.asSharedFlow()
 
@@ -112,110 +116,124 @@ class MainViewModel(
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
-    private val _habitsScroll = MutableStateFlow(ScrollPosition())
-    val habitsScroll: StateFlow<ScrollPosition> = _habitsScroll.asStateFlow()
+    private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** One-shot toasts (the "Credited N …" RYA toast). */
+    val toasts: SharedFlow<String> = _toasts.asSharedFlow()
 
-    private val _dailiesScroll = MutableStateFlow(ScrollPosition())
-    val dailiesScroll: StateFlow<ScrollPosition> = _dailiesScroll.asStateFlow()
+    /**
+     * Every write of the user goes through here: it is finished also when the app is closed in the
+     * middle, and a failure is told, it does not end the app.
+     */
+    private suspend fun saving(block: suspend () -> Unit): Unit = withContext(NonCancellable) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "write failed", e)
+            _toasts.tryEmit(SAVE_FAILED_TOAST)
+        }
+    }
 
-    private val _todosScroll = MutableStateFlow(ScrollPosition())
-    val todosScroll: StateFlow<ScrollPosition> = _todosScroll.asStateFlow()
-
-    private val _rewardsScroll = MutableStateFlow(ScrollPosition())
-    val rewardsScroll: StateFlow<ScrollPosition> = _rewardsScroll.asStateFlow()
-
-    private val _analyticsScroll = MutableStateFlow(ScrollPosition())
-    val analyticsScroll: StateFlow<ScrollPosition> = _analyticsScroll.asStateFlow()
-
-    private val _logsScroll = MutableStateFlow(ScrollPosition())
-    val logsScroll: StateFlow<ScrollPosition> = _logsScroll.asStateFlow()
+    private fun write(block: suspend () -> Unit): Job = viewModelScope.launch { saving(block) }
 
     fun setSelectedTab(index: Int) {
         _selectedTab.value = index
-        viewModelScope.launch { syncDataStore.saveUiSelectedTab(index) }
+        write { syncDataStore.saveUiSelectedTab(index) }
     }
 
     fun setSearchQuery(value: String) {
         searchQuery.value = value
-        viewModelScope.launch { syncDataStore.saveUiSearchQuery(value) }
+        saveLater("search") { syncDataStore.saveUiSearchQuery(value) }
     }
 
     fun setSelectedTag(value: String?) {
         selectedTag.value = value
-        viewModelScope.launch { syncDataStore.saveUiSelectedTag(value) }
+        write { syncDataStore.saveUiSelectedTag(value) }
     }
 
     fun setDailyFilter(value: String) {
         dailyFilter.value = value
-        viewModelScope.launch { syncDataStore.saveUiDailyFilter(value) }
+        write { syncDataStore.saveUiDailyFilter(value) }
     }
 
     fun setHabitFilter(value: String) {
         habitFilter.value = value
-        viewModelScope.launch { syncDataStore.saveUiHabitFilter(value) }
+        write { syncDataStore.saveUiHabitFilter(value) }
     }
 
     fun setTodoFilter(value: String) {
         todoFilter.value = value
-        viewModelScope.launch { syncDataStore.saveUiTodoFilter(value) }
+        write { syncDataStore.saveUiTodoFilter(value) }
     }
 
     fun setHabitSort(value: String) {
         habitSort.value = value
-        viewModelScope.launch { syncDataStore.saveUiHabitSort(value) }
+        write { syncDataStore.saveUiHabitSort(value) }
     }
 
     fun setDailySort(value: String) {
         dailySort.value = value
-        viewModelScope.launch { syncDataStore.saveUiDailySort(value) }
+        write { syncDataStore.saveUiDailySort(value) }
     }
 
     fun setTodoSort(value: String) {
         todoSort.value = value
-        viewModelScope.launch { syncDataStore.saveUiTodoSort(value) }
+        write { syncDataStore.saveUiTodoSort(value) }
     }
 
     fun setRewardSort(value: String) {
         rewardSort.value = value
-        viewModelScope.launch { syncDataStore.saveUiRewardSort(value) }
+        write { syncDataStore.saveUiRewardSort(value) }
     }
 
-    private val scrollSaves = HashMap<String, Job>()
+    private val laterSaves = HashMap<String, Job>()
 
-    /** Each save writes the whole settings file, so it waits until the list stands still. */
-    private fun saveScroll(tab: String, save: suspend () -> Unit) {
-        scrollSaves[tab]?.cancel()
-        scrollSaves[tab] = viewModelScope.launch { delay(400); save() }
+    /** Each save writes the whole settings file, so it waits until typing or scrolling stops. */
+    private fun saveLater(key: String, save: suspend () -> Unit) {
+        laterSaves[key]?.cancel()
+        laterSaves[key] = viewModelScope.launch { delay(UI_SAVE_DELAY_MS); saving(save) }
     }
 
-    fun setHabitsScroll(index: Int, offset: Int) {
-        _habitsScroll.value = ScrollPosition(index, offset)
-        saveScroll("habits") { syncDataStore.saveUiHabitsScroll(index, offset) }
+    /** Complete when the saved filters and positions were read (once, in [init]). */
+    private val uiLoaded = CompletableDeferred<Unit>()
+    private val scrolls = HashMap<ScrollTab, ScrollPosition>()
+
+    suspend fun savedScroll(tab: ScrollTab): ScrollPosition {
+        uiLoaded.await()
+        return scrolls[tab] ?: ScrollPosition()
     }
 
-    fun setDailiesScroll(index: Int, offset: Int) {
-        _dailiesScroll.value = ScrollPosition(index, offset)
-        saveScroll("dailies") { syncDataStore.saveUiDailiesScroll(index, offset) }
+    fun setScroll(tab: ScrollTab, at: ScrollPosition) {
+        if ((scrolls[tab] ?: ScrollPosition()) == at) return
+        scrolls[tab] = at
+        saveLater(tab.name) { syncDataStore.saveUiScroll(tab, at) }
     }
 
-    fun setTodosScroll(index: Int, offset: Int) {
-        _todosScroll.value = ScrollPosition(index, offset)
-        saveScroll("todos") { syncDataStore.saveUiTodosScroll(index, offset) }
-    }
-
-    fun setRewardsScroll(index: Int, offset: Int) {
-        _rewardsScroll.value = ScrollPosition(index, offset)
-        saveScroll("rewards") { syncDataStore.saveUiRewardsScroll(index, offset) }
-    }
-
-    fun setAnalyticsScroll(index: Int, offset: Int) {
-        _analyticsScroll.value = ScrollPosition(index, offset)
-        saveScroll("analytics") { syncDataStore.saveUiAnalyticsScroll(index, offset) }
-    }
-
-    fun setLogsScroll(index: Int, offset: Int) {
-        _logsScroll.value = ScrollPosition(index, offset)
-        saveScroll("logs") { syncDataStore.saveUiLogsScroll(index, offset) }
+    /**
+     * The saved filters, sorts, tab and positions, read once: a later write of the settings file must
+     * not put an older value back. What the user changed before the read ended stays.
+     */
+    private suspend fun loadUiState() {
+        try {
+            val saved = UiStatePrefs.from(syncDataStore.dataStore.data.first())
+            val none = UiStatePrefs()
+            searchQuery.compareAndSet(none.searchQuery, saved.searchQuery)
+            selectedTag.compareAndSet(none.selectedTag, saved.selectedTag)
+            dailyFilter.compareAndSet(none.dailyFilter, saved.dailyFilter)
+            habitFilter.compareAndSet(none.habitFilter, saved.habitFilter)
+            todoFilter.compareAndSet(none.todoFilter, saved.todoFilter)
+            habitSort.compareAndSet(none.habitSort, saved.habitSort)
+            dailySort.compareAndSet(none.dailySort, saved.dailySort)
+            todoSort.compareAndSet(none.todoSort, saved.todoSort)
+            rewardSort.compareAndSet(none.rewardSort, saved.rewardSort)
+            _selectedTab.compareAndSet(none.selectedTab, saved.selectedTab)
+            scrolls.putAll(saved.scroll)
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("MainViewModel", "saved view not readable", e)
+        } finally {
+            uiLoaded.complete(Unit)
+        }
     }
 
     val character: StateFlow<CharacterEntity?> = repository.character
@@ -224,8 +242,6 @@ class MainViewModel(
                 val previous = lastLevel
                 if (previous != null && char.lvl > previous) {
                     _levelUpEvent.value = LevelUpDetails(oldLvl = previous, newLvl = char.lvl)
-                } else if (previous != null && char.lvl < previous) {
-                    _deathEvent.value = true
                 }
                 lastLevel = char.lvl
             }
@@ -241,35 +257,30 @@ class MainViewModel(
     }
 
     fun acknowledgeDeath() {
-        viewModelScope.launch {
+        write {
             repository.inTransaction { // a sync round may write the character at the same time
                 repository.insertCharacter(repository.getCharacterSync().copy(needsDeathAcknowledge = false))
             }
         }
     }
 
-    private fun createdMs(task: TaskEntity): Long {
-        return task.createdAt
+    private fun <T> sorted(rows: List<T>, sortKey: String, created: (T) -> Long, updated: (T) -> Long): List<T> = when (sortKey) {
+        "created-desc" -> rows.sortedByDescending(created)
+        "created-asc" -> rows.sortedBy(created)
+        "updated-desc" -> rows.sortedByDescending(updated)
+        "updated-asc" -> rows.sortedBy(updated)
+        else -> rows
     }
 
-    private fun updatedMs(task: TaskEntity): Long {
-        return task.updatedAt
-    }
+    private fun sortTasks(tasks: List<TaskEntity>, sortKey: String): List<TaskEntity> =
+        sorted(tasks, sortKey, { it.createdAt }, { it.updatedAt })
 
-    private fun sortTasks(tasks: List<TaskEntity>, sortKey: String): List<TaskEntity> {
-        if (sortKey == "manual") return tasks
-        val sorted = tasks.toMutableList()
-        when (sortKey) {
-            "created-desc" -> sorted.sortByDescending { createdMs(it) }
-            "created-asc" -> sorted.sortBy { createdMs(it) }
-            "updated-desc" -> sorted.sortByDescending { updatedMs(it) }
-            "updated-asc" -> sorted.sortBy { updatedMs(it) }
-        }
-        return sorted
-    }
+    /** The one query behind [allTasks] and [rawTasks]. */
+    private val taskRows: SharedFlow<List<TaskEntity>> = repository.allTasks
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), replay = 1)
 
     val allTasks: StateFlow<List<TaskEntity>> = combine(
-        repository.allTasks,
+        taskRows,
         searchQuery,
         selectedTag,
         habitFilter,
@@ -341,7 +352,7 @@ class MainViewModel(
         initialValue = emptyList()
     )
 
-    val rawTasks: StateFlow<List<TaskEntity>> = repository.allTasks
+    val rawTasks: StateFlow<List<TaskEntity>> = taskRows
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -355,10 +366,6 @@ class MainViewModel(
     private val _rya = MutableStateFlow<RyaSheetState?>(null)
     /** B11: the frozen RYA sheet; null = hidden. The ONLY thing that shows RYA. */
     val rya: StateFlow<RyaSheetState?> = _rya.asStateFlow()
-
-    private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    /** One-shot toasts (the "Credited N …" RYA toast). */
-    val toasts: SharedFlow<String> = _toasts.asSharedFlow()
 
     // ================================================================ WP-8.16 (§5.0 B8, B13)
 
@@ -390,8 +397,8 @@ class MainViewModel(
             return true
         }
         // F3: the first tap after midnight on yesterday's board starts the new day and does not
-        // count for it. A to-do has no day.
-        if (allTasks.value.find { it.id == taskId }?.type == "todo" || !BootGate.tapStartsNewDay()) return false
+        // count for it. A to-do has no day (also one that a filter hides just now).
+        if (taskRows.replayCache.lastOrNull()?.find { it.id == taskId }?.type == "todo" || !BootGate.tapStartsNewDay()) return false
         _toasts.tryEmit(NEW_DAY_TOAST)
         return true
     }
@@ -456,14 +463,14 @@ class MainViewModel(
      */
     fun confirmRya(tapped: RyaSheetState): Job = viewModelScope.launch {
         BootGate.dayMutex.withLock {
-            withContext(NonCancellable) {
+            saving {
                 val s = _rya.value
-                if (s == null || s !== tapped) return@withContext
+                if (s == null || s !== tapped) return@saving
                 val nowMs = BootGate.clock()
                 if (dayStampOf(nowMs) != s.day) {
                     _rya.value = null
                     openRyaLocked(nowMs)
-                    return@withContext
+                    return@saving
                 }
                 var credited = 0
                 for (item in s.items) {
@@ -493,96 +500,7 @@ class MainViewModel(
         viewModelScope.launch {
             BootGate.startDayError.collect { if (it != null) _toasts.emit("The new day could not be started: $it") }
         }
-        viewModelScope.launch {
-            syncDataStore.uiSearchQuery.collect { searchQuery.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiSelectedTag.collect { selectedTag.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiDailyFilter.collect { dailyFilter.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiHabitFilter.collect { habitFilter.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiTodoFilter.collect { todoFilter.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiHabitSort.collect { habitSort.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiDailySort.collect { dailySort.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiTodoSort.collect { todoSort.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiRewardSort.collect { rewardSort.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiSelectedTab.collect { _selectedTab.value = it }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiHabitsScrollIndex.collect { idx ->
-                _habitsScroll.value = _habitsScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiHabitsScrollOffset.collect { off ->
-                _habitsScroll.value = _habitsScroll.value.copy(offset = off)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiDailiesScrollIndex.collect { idx ->
-                _dailiesScroll.value = _dailiesScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiDailiesScrollOffset.collect { off ->
-                _dailiesScroll.value = _dailiesScroll.value.copy(offset = off)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiTodosScrollIndex.collect { idx ->
-                _todosScroll.value = _todosScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiTodosScrollOffset.collect { off ->
-                _todosScroll.value = _todosScroll.value.copy(offset = off)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiRewardsScrollIndex.collect { idx ->
-                _rewardsScroll.value = _rewardsScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiRewardsScrollOffset.collect { off ->
-                _rewardsScroll.value = _rewardsScroll.value.copy(offset = off)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiAnalyticsScrollIndex.collect { idx ->
-                _analyticsScroll.value = _analyticsScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiAnalyticsScrollOffset.collect { off ->
-                _analyticsScroll.value = _analyticsScroll.value.copy(offset = off)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiLogsScrollIndex.collect { idx ->
-                _logsScroll.value = _logsScroll.value.copy(index = idx)
-            }
-        }
-        viewModelScope.launch {
-            syncDataStore.uiLogsScrollOffset.collect { off ->
-                _logsScroll.value = _logsScroll.value.copy(offset = off)
-            }
-        }
+        viewModelScope.launch { loadUiState() }
     }
 
     override fun onCleared() {
@@ -593,11 +511,6 @@ class MainViewModel(
             if (SheetBind.holder === this) { BootGate.bindSheetOpen { false }; SheetBind.holder = null }
         }
         super.onCleared()
-    }
-
-    /** WP-8.10 (PX-65): the live pause flag, and Opti `setPause` (the Settings row is 8.14's). */
-    fun setPaused(paused: Boolean) {
-        viewModelScope.launch { repository.setPause(paused) }
     }
 
     // WP-8.14: the Settings sheet route (null = closed). MainActivity opens it from the
@@ -614,19 +527,7 @@ class MainViewModel(
     }
 
     val allRewards: StateFlow<List<RewardEntity>> = repository.allRewards
-        .combine(rewardSort) { rewards, sortKey ->
-            if (sortKey == "manual") rewards
-            else {
-                val sorted = rewards.toMutableList()
-                when (sortKey) {
-                    "created-desc" -> sorted.sortByDescending { it.createdAt }
-                    "created-asc" -> sorted.sortBy { it.createdAt }
-                    "updated-desc" -> sorted.sortByDescending { it.createdAt }
-                    "updated-asc" -> sorted.sortBy { it.createdAt }
-                }
-                sorted
-            }
-        }
+        .combine(rewardSort) { rewards, sortKey -> sorted(rewards, sortKey, { it.createdAt }, { it.updatedAt }) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -641,14 +542,6 @@ class MainViewModel(
             initialValue = null
         )
 
-    // Dropbox synchronization state
-    val isDropboxEnabled: StateFlow<Boolean> = syncDataStore.isDropboxEnabled
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = false
-        )
-
     val hapticsEnabled: StateFlow<Boolean> = syncDataStore.hapticsEnabled
         .stateIn(
             scope = viewModelScope,
@@ -656,66 +549,23 @@ class MainViewModel(
             initialValue = true
         )
 
-    fun setHapticsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            syncDataStore.setHapticsEnabled(enabled)
-        }
-    }
-
-    private val _syncStatus = MutableStateFlow<String?>(null)
-    val syncStatus: StateFlow<String?> = _syncStatus.asStateFlow()
-
-    fun triggerSync() {
-        viewModelScope.launch {
-            _syncStatus.value = "Syncing..."
-            // WP-8.10 (WP-8.6 hand-off): the round API, not the pre-8.6 syncNow() fold.
-            _syncStatus.value = when (val result = syncManager.sync()) {
-                SyncResult.Ok, SyncResult.NothingToPush -> "Sync Successful!"
-                SyncResult.InterlockRefused -> "Sync Failed: ${SyncManager.INTERLOCK_REFUSED_MESSAGE}"
-                SyncResult.NeedsFirstConnectChoice -> "Sync Failed: ${SyncManager.FIRST_CONNECT_MESSAGE}"
-                is SyncResult.Error -> "Sync Failed: ${result.msg}"
-                null -> "Sync Failed: A sync round is already running"
-            }
-        }
-    }
-
-    fun clearSyncStatus() {
-        _syncStatus.value = null
-    }
-
-    /** WP-8.1: the full Opti `syncDisconnect` (tokens, keep set, revoke); keeps the base (D8). */
-    fun unlinkDropbox() {
-        viewModelScope.launch {
-            syncManager.disconnect()
-            _syncStatus.value = "Dropbox unlinked."
-        }
-    }
-
     // Interaction handlers
     fun completeTask(
         taskId: String,
         applyDueTodayGate: Boolean = false
     ) {
         if (gated(taskId)) return
-        viewModelScope.launch {
-            val task = allTasks.value.find { it.id == taskId } ?: return@launch
-            val todayDow = if (applyDueTodayGate) {
-                todayDow()
-            } else {
-                -1
-            }
-            
-            val r = RpgEngine.completionReward(task.difficulty, task.value)
-            val success = repository.completeTask(
-                taskId = taskId,
-                todayDow = todayDow
-            )
-            
+        write {
+            val dow = if (applyDueTodayGate) todayDow() else -1
+            // The message is about the row the tap changed; the list on the screen can be older.
+            var row: TaskEntity? = null
+            val success = repository.completeTask(taskId, dow) { row = it }
+            val task = row ?: return@write
             if (success) {
+                val r = RpgEngine.completionReward(task.difficulty, task.value)
                 _buzzes.tryEmit(GestureSpec.BUZZ_POSITIVE_MS) // Opti completeTask buzz(50), app.js:2307
-                _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "+${r.xp} XP", true))
                 _rewardBursts.tryEmit(RewardBurst(r.xp, r.gold))
-            } else if (applyDueTodayGate && task.type == "daily" && !task.done) {
+            } else if (applyDueTodayGate && task.type == "daily" && !task.done && !RpgEngine.isDailyDueOn(task, dow)) {
                 // PWA blocked-tap toast parity: "Not due today"
                 _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "Not due today", false))
             }
@@ -724,7 +574,7 @@ class MainViewModel(
 
     fun uncompleteTask(taskId: String) {
         if (gated(taskId)) return
-        viewModelScope.launch {
+        write {
             repository.uncompleteTask(taskId)
         }
     }
@@ -761,7 +611,7 @@ class MainViewModel(
             positions.forEachIndexed { i, pos -> rebuilt[pos] = reordered[i] }
 
             val moved = rebuilt.withIndex().filter { (i, task) -> task.orderIndex != i.toLong() }
-            moved.forEach { (i, task) -> repository.updateTask(task.copy(orderIndex = i.toLong())) }
+            moved.forEach { (i, task) -> repository.setTaskOrderIndex(task.id, i.toLong()) }
             moved.isNotEmpty()
         }
     }
@@ -778,19 +628,21 @@ class MainViewModel(
             val reordered = newOrderIds.map { id -> byId[id] ?: return@userEdit false }
 
             val moved = reordered.withIndex().filter { (i, reward) -> reward.orderIndex != i.toLong() }
-            moved.forEach { (i, reward) -> repository.insertReward(reward.copy(orderIndex = i.toLong())) }
+            moved.forEach { (i, reward) -> repository.setRewardOrderIndex(reward.id, i.toLong()) }
             moved.isNotEmpty()
         }
     }
 
     fun reorderTask(taskId: String, moveUp: Boolean) {
-        viewModelScope.launch {
+        write {
             val all = repository.getAllTasksSync()
-            val task = all.find { it.id == taskId } ?: return@launch
-            val sameType = all.filter { it.type == task.type }
+            val task = all.find { it.id == taskId } ?: return@write
+            // The neighbour is the one on the screen, not a row that a filter hides.
+            val shown = allTasks.value.mapTo(HashSet()) { it.id }
+            val sameType = all.filter { it.type == task.type && (taskId !in shown || it.id in shown) }
             val index = sameType.indexOfFirst { it.id == taskId }
             val targetIndex = if (moveUp) index - 1 else index + 1
-            if (index < 0 || targetIndex < 0 || targetIndex >= sameType.size) return@launch
+            if (index < 0 || targetIndex < 0 || targetIndex >= sameType.size) return@write
 
             val newOrder = sameType.map { it.id }.toMutableList()
             newOrder[index] = sameType[targetIndex].id
@@ -800,40 +652,41 @@ class MainViewModel(
     }
 
     fun persistTaskOrder(orderedIds: List<String>) {
-        viewModelScope.launch {
-            if (orderedIds.isEmpty()) return@launch
+        write {
+            if (orderedIds.isEmpty()) return@write
             val all = repository.getAllTasksSync()
-            val type = all.find { it.id == orderedIds.first() }?.type ?: return@launch
+            val type = all.find { it.id == orderedIds.first() }?.type ?: return@write
             reindexTasksForType(type, orderedIds)
         }
     }
 
     fun persistRewardOrder(orderedIds: List<String>) {
-        viewModelScope.launch {
-            if (orderedIds.isEmpty()) return@launch
+        write {
+            if (orderedIds.isEmpty()) return@write
             reindexRewards(orderedIds)
         }
     }
 
     fun scoreHabitUp(taskId: String) {
         if (gated(taskId)) return
-        viewModelScope.launch {
-            val task = allTasks.value.find { it.id == taskId } ?: return@launch
+        write {
+            var row: TaskEntity? = null
+            if (!repository.scoreHabitUp(taskId) { row = it }) return@write // nothing was saved: no message
+            val task = row ?: return@write
             val r = RpgEngine.completionReward(task.difficulty, task.value)
-            if (!repository.scoreHabitUp(taskId)) return@launch // nothing was saved: no message
             _buzzes.tryEmit(GestureSpec.BUZZ_POSITIVE_MS) // app.js:2486 (log), :2499 (up)
-            if (isLogHabit(task)) { _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "logged", true)); return@launch }
-            _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "+${r.xp} XP", true))
+            if (isLogHabit(task)) { _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "logged", true)); return@write }
             _rewardBursts.tryEmit(RewardBurst(r.xp, r.gold))
         }
     }
 
     fun scoreHabitDown(taskId: String) {
         if (gated(taskId)) return
-        viewModelScope.launch {
-            val task = allTasks.value.find { it.id == taskId } ?: return@launch
+        write {
+            var row: TaskEntity? = null
+            if (!repository.scoreHabitDown(taskId) { row = it }) return@write
+            val task = row ?: return@write
             val dmg = RpgEngine.missDamage(task.difficulty, task.value)
-            if (!repository.scoreHabitDown(taskId)) return@launch
             // app.js:2486: a log habit's minus is a tally (buzz 50); :2506 a real minus buzzes 100.
             val log = isLogHabit(task)
             _buzzes.tryEmit(if (log) GestureSpec.BUZZ_POSITIVE_MS else GestureSpec.BUZZ_NEGATIVE_MS)
@@ -851,7 +704,7 @@ class MainViewModel(
      */
     fun toggleSubtask(taskId: String, subId: String?, idx: Int) {
         if (gated(taskId)) return
-        viewModelScope.launch { subtaskLock.withLock { repository.userEdit {
+        write { subtaskLock.withLock { repository.userEdit {
             val t = repository.getTaskByIdSync(taskId) ?: return@userEdit false
             val cl = t.checklist
             var at = if (subId != null) cl.indexOfFirst { it.id == subId } else -1
@@ -888,7 +741,7 @@ class MainViewModel(
      * `updatedAt = now()` from the shared HLC (Opti stamps even when the order did not change).
      */
     fun reorderSubtasks(taskId: String, orderedIds: List<String>) {
-        viewModelScope.launch { subtaskLock.withLock { repository.userEdit {
+        write { subtaskLock.withLock { repository.userEdit {
             val t = repository.getTaskByIdSync(taskId) ?: return@userEdit false
             val byId = t.checklist.associateBy { it.id }
             val next = orderedIds.mapNotNull { byId[it] } + t.checklist.filter { it.id !in orderedIds }
@@ -910,11 +763,11 @@ class MainViewModel(
         editedCUp: Int? = null,
         editedCDown: Int? = null,
     ) {
-        viewModelScope.launch {
+        write {
             // CR-KT-008: known tag names become ids on this user save; unknown tokens stay.
             val tags = tagTokensToIds(task.tags, repository.getAllTagsSync())
             val saved = task.copy(tags = tags, updatedAt = repository.hlcClock.now())
-            repository.saveTaskEdit(base, saved, attachmentDelta, editedCUp, editedCDown)
+            if (!repository.saveTaskEdit(base, saved, attachmentDelta, editedCUp, editedCDown)) _toasts.tryEmit(TASK_GONE_TOAST)
         }
     }
 
@@ -924,19 +777,19 @@ class MainViewModel(
      */
     fun logAttachmentEdit(taskId: String, delta: AttachmentDelta) {
         if (delta.isEmpty) return
-        viewModelScope.launch {
-            val t = repository.getTaskByIdSync(taskId) ?: return@launch
+        write {
+            val t = repository.getTaskByIdSync(taskId) ?: return@write
             repository.logAttachmentEdit(t, delta)
         }
     }
 
     fun addHabitReps(taskId: String, reps: Int, isPositive: Boolean) {
-        viewModelScope.launch {
+        write {
             // CR-KT-023: Opti addReps(id, n) with the signed n -- the repository writes the history
             // point (Analytics' reps metric reads it), cUp/cDown, the HLC updatedAt and the
             // unchanged habitReps event row.
             val n = if (isPositive) reps else -reps
-            repository.addHabitReps(taskId, n) ?: return@launch
+            repository.addHabitReps(taskId, n) ?: return@write
             // WP-8.16: Opti addReps toasts, with no floating text (app.js:2531).
             _toasts.tryEmit((if (isPositive) "+" else "-") + reps + " reps · no reward")
             _rewardBursts.tryEmit(RewardBurst(0, 0.0, text = (if (isPositive) "+" else "-") + reps + " reps"))
@@ -944,11 +797,11 @@ class MainViewModel(
     }
 
     fun reorderReward(rewardId: String, moveUp: Boolean) {
-        viewModelScope.launch {
+        write {
             val all = repository.allRewards.first()
             val index = all.indexOfFirst { it.id == rewardId }
             val targetIndex = if (moveUp) index - 1 else index + 1
-            if (index < 0 || targetIndex < 0 || targetIndex >= all.size) return@launch
+            if (index < 0 || targetIndex < 0 || targetIndex >= all.size) return@write
 
             val newOrder = all.map { it.id }.toMutableList()
             newOrder[index] = all[targetIndex].id
@@ -958,22 +811,16 @@ class MainViewModel(
     }
 
     fun buyReward(rewardId: String) {
-        viewModelScope.launch {
-            repository.buyReward(rewardId)
+        write {
+            repository.buyReward(rewardId)?.let { _toasts.tryEmit(it) }
         }
     }
 
     fun buyPotion(isGreater: Boolean) {
         // PX-70 (G14): Opti SHOP_ITEMS (app.js:6466-6480): the Greater Potion restores FULL HP, the
         // gold is rounded, and the event is a 'purchase'. One engine path (RpgRepository.buyPotion).
-        viewModelScope.launch {
-            repository.buyPotion(if (isGreater) "bigpotion" else "potion")
-        }
-    }
-
-    fun updateCharacter(char: CharacterEntity) {
-        viewModelScope.launch {
-            repository.insertCharacter(char)
+        write {
+            repository.buyPotion(if (isGreater) "bigpotion" else "potion")?.let { _toasts.tryEmit(it) }
         }
     }
 
@@ -988,7 +835,7 @@ class MainViewModel(
 
     /** [id] is chosen by the caller (the editor attaches it to the task before saving, CR-KT-008). */
     fun createTag(name: String, color: String, id: String = newTagId()) {
-        viewModelScope.launch {
+        write {
             // Stage 3 / T3.5 (D12, opus-review finding #3): assign the append-style ordinal a
             // genuinely new tag needs to sort after every existing one (PWA `S.tags.push`).
             val tag = TagEntity(
@@ -1004,7 +851,7 @@ class MainViewModel(
     }
 
     fun deleteTag(tagId: String, tagName: String) {
-        viewModelScope.launch {
+        write {
             repository.userEdit {
                 repository.deleteTagById(tagId)
                 repository.getAllTasksSync().forEach { task ->
@@ -1032,45 +879,43 @@ class MainViewModel(
         up: Boolean? = null, // habit "+ Positive"; null = on (Opti app.js:6280)
         down: Boolean? = null // habit "− Negative"; null = on (Opti app.js:6281)
     ) {
-        viewModelScope.launch {
-            // Stage 3 / T3.5 (D12, opus-review finding #3): assign the prepend-style ordinal a
-            // genuinely new task needs to sort before every existing one (PWA `S.tasks.unshift`).
-            val task = TaskEntity(
-                id = UUID.randomUUID().toString(),
-                type = type,
-                title = title,
-                notes = notes,
-                difficulty = difficulty,
-                repeat = repeat,
-                checklist = checklist,
-                tags = tagTokensToIds(tags, repository.getAllTagsSync()), // CR-KT-008: ids, not names
-                value = 0.0,
-                done = false,
-                streak = 0,
-                resetFreq = if (type == "habit") resetFreq else null,
-                reminders = reminders,
-                quickLog = if (type == "habit") quickLog else null,
-                up = up,
-                down = down,
-                createdAt = repository.physicalNow(),
-                updatedAt = repository.hlcClock.now(),
-                orderIndex = repository.nextTaskOrderIndex()
-            )
-            repository.insertTask(task)
-            repository.logTaskCreate(task) // CR-KT-016: Opti saveTask `logEvent({kind:'create', ...})`
-            _createdTaskIds.tryEmit(task.id)
+        write {
+            val id = UUID.randomUUID().toString()
+            repository.userEdit { // the row and its log entry together
+                // Stage 3 / T3.5 (D12, opus-review finding #3): assign the prepend-style ordinal a
+                // genuinely new task needs to sort before every existing one (PWA `S.tasks.unshift`).
+                val task = TaskEntity(
+                    id = id,
+                    type = type,
+                    title = title,
+                    notes = notes,
+                    difficulty = difficulty,
+                    repeat = repeat,
+                    checklist = checklist,
+                    tags = tagTokensToIds(tags, repository.getAllTagsSync()), // CR-KT-008: ids, not names
+                    value = 0.0,
+                    done = false,
+                    streak = 0,
+                    resetFreq = if (type == "habit") resetFreq else null,
+                    reminders = reminders,
+                    quickLog = if (type == "habit") quickLog else null,
+                    up = up,
+                    down = down,
+                    createdAt = repository.physicalNow(),
+                    updatedAt = repository.hlcClock.now(),
+                    orderIndex = repository.nextTaskOrderIndex()
+                )
+                repository.insertTask(task)
+                repository.logTaskCreate(task) // CR-KT-016: Opti saveTask `logEvent({kind:'create', ...})`
+                true
+            }
+            _createdTaskIds.tryEmit(id)
             _buzzes.tryEmit(GestureSpec.BUZZ_POSITIVE_MS) // Opti saveTask new task: buzz(50), app.js:6227
         }
     }
 
-    fun updateTask(task: TaskEntity) {
-        viewModelScope.launch {
-            repository.updateTask(task)
-        }
-    }
-
     fun deleteTask(taskId: String) {
-        viewModelScope.launch {
+        write {
             repository.deleteTaskById(taskId)
         }
     }
@@ -1126,7 +971,7 @@ class MainViewModel(
      * selection mode on success. A failed batch keeps the selection so the user can retry.
      */
     fun bulkEditTags(add: Set<String>, remove: Set<String>) {
-        viewModelScope.launch {
+        write {
             repository.bulkUpdateTags(_selectedIds.value.toList(), add, remove)
             exitSelectionMode()
         }
@@ -1138,7 +983,7 @@ class MainViewModel(
      * batch keeps the selection so the user can retry.
      */
     fun bulkSetDifficulty(difficulty: String) {
-        viewModelScope.launch {
+        write {
             repository.bulkSetDifficulty(_selectedIds.value.toList(), difficulty)
             exitSelectionMode()
         }
@@ -1149,7 +994,7 @@ class MainViewModel(
      * success. A failed batch keeps the selection so the user can retry.
      */
     fun bulkDeleteSelected() {
-        viewModelScope.launch {
+        write {
             val ids = _selectedIds.value.toList()
             repository.bulkDelete(ids)
             exitSelectionMode()
@@ -1157,7 +1002,7 @@ class MainViewModel(
     }
 
     fun createReward(title: String, cost: Double, notes: String = "") {
-        viewModelScope.launch {
+        write {
             // Stage 3 / T3.5 (D12, opus-review finding #3): assign the append-style ordinal a
             // genuinely new reward needs to sort after every existing one (PWA `S.rewards.push`).
             val reward = RewardEntity(
@@ -1177,7 +1022,7 @@ class MainViewModel(
     /** Opti saveReward for an existing reward (app.js:7195). Reads the row fresh, so a reward
      *  deleted by a sync while the sheet was open is not brought back (Opti's -1 guard). */
     fun editReward(id: String, title: String, cost: Double, notes: String) {
-        viewModelScope.launch {
+        write {
             val saved = repository.userEdit {
                 val cur = repository.getAllRewardsSync().firstOrNull { it.id == id } ?: return@userEdit false
                 repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
@@ -1187,14 +1032,8 @@ class MainViewModel(
         }
     }
 
-    fun updateReward(reward: RewardEntity) {
-        viewModelScope.launch {
-            repository.insertReward(reward)
-        }
-    }
-
     fun deleteReward(rewardId: String) {
-        viewModelScope.launch {
+        write {
             repository.deleteRewardById(rewardId)
         }
     }
@@ -1206,7 +1045,8 @@ class MainViewModel(
      */
     fun forceCron() {
         viewModelScope.launch {
-            BootGate.dayMutex.withLock { openRyaLocked(BootGate.clock()) }
+            // Not while the app waits for the first sync: a daily done on the other device would count as missed.
+            BootGate.dayMutex.withLock { if (!BootGate.pending.value) saving { openRyaLocked(BootGate.clock()) } }
         }
     }
 
@@ -1216,7 +1056,7 @@ class MainViewModel(
      * reports the result as a toast.
      */
     fun repairCompletionHistory() {
-        viewModelScope.launch {
+        write {
             val report = repository.backfillCompletionHistory()
             // CR-KT-023: the one-shot bulk-reps replay too (a no-op once the boot hook ran it).
             val reps = repository.backfillRepsHistory()
@@ -1230,12 +1070,11 @@ class MainViewModel(
     // Class factory
     class Factory(
         private val repository: RpgRepository,
-        private val syncManager: SyncManager,
         private val syncDataStore: SyncDataStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, syncManager, syncDataStore) as T
+            return MainViewModel(repository, syncDataStore) as T
         }
     }
 }

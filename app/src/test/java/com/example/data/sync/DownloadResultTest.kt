@@ -89,11 +89,7 @@ class DownloadResultTest {
         assertEquals(RawDownloadResult.Ok("r1", "[]"), classifyRawDownload(200, "[]", """{"rev":"r1"}""", null))
     }
 
-    @Test fun move_delete_list_rules() {
-        assertEquals(MoveResult.NotFound, classifyMove(409, sum("from_lookup/not_found/..")))
-        assertEquals(MoveResult.Conflict, classifyMove(409, sum("to/conflict/file/..")))
-        assertTrue(classifyMove(409, sum("")) is MoveResult.Http)
-        assertEquals(MoveResult.Ok, classifyMove(200, "{}"))
+    @Test fun delete_list_rules() {
         assertEquals(DeleteResult.Ok, classifyDelete(409, sum("path_lookup/not_found/.."), null))
         assertEquals(DeleteResult.Ok, classifyDelete(409, "", null))
         assertTrue(classifyDelete(409, sum("path_lookup/restricted_content/.."), null) is DeleteResult.Http)

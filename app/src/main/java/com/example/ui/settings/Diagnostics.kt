@@ -49,9 +49,6 @@ data class DiagnosticsSnapshot(
     val evtLastPullAt: Long = 0L,
     val evtFullScanAt: Long = 0L,
     val evtFullPushAt: Long = 0L,
-    val inboxLastRunAt: Long = 0L,
-    val inboxHabitsHash: String? = null,
-    val inboxRemindersHash: String? = null,
     val pendingTaps: Int = 0,
     val armedReminders: List<String> = emptyList(),
     val autoBackupTiers: String = "Off",
@@ -147,11 +144,6 @@ object Diagnostics {
             put("evtFullScanAt", iso(s.evtFullScanAt))
             put("evtFullPushAt", iso(s.evtFullPushAt))
         }
-        putJsonObject("inbox") {
-            put("lastRunAt", iso(s.inboxLastRunAt))
-            put("habitsHash", s.inboxHabitsHash?.let(::JsonPrimitive) ?: JsonNull)
-            put("remindersHash", s.inboxRemindersHash?.let(::JsonPrimitive) ?: JsonNull)
-        }
         put("pendingTaps", s.pendingTaps)
         putJsonObject("reminders") {
             put("armed", s.armedReminders.size)
@@ -189,7 +181,6 @@ object Diagnostics {
             })
             is JsonArray -> JsonArray(x.map(::walk))
             is JsonPrimitive -> if (x.isString) JsonPrimitive(str(x.content)) else x
-            JsonNull -> x
         }
         return walk(e)
     }
@@ -205,8 +196,8 @@ object Diagnostics {
         fun flat(prefix: String, e: JsonElement) {
             when (e) {
                 is JsonObject -> e.forEach { (k, v) -> flat(if (prefix.isEmpty()) k else "$prefix.$k", v) }
+                JsonNull -> out += prefix to "—" // before JsonPrimitive: JsonNull is one too
                 is JsonPrimitive -> out += prefix to e.content
-                JsonNull -> out += prefix to "—"
                 is JsonArray -> out += prefix to (if (e.isEmpty()) "[]" else e.joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() })
             }
         }

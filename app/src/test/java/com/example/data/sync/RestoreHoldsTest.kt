@@ -103,6 +103,22 @@ class RestoreHoldsTest : Wp89TestBase() {
         assertEquals("the daily keeps its streak", listOf(7, 7, 7), r.all.map { it.task("d")!!.streak })
     }
 
+    /** Web: restore-sync.test.js F1. */
+    @Test fun theOldCharacterIsImportedAgain_afterAPushedFreshStart() = runBlocking {
+        val a = dev("dev-a"); val b = dev("dev-b")
+        a.level(9, 500.0, old)
+        agree(a, b)
+        val file = a.backup()
+        a.repository.insertCharacter(com.example.data.local.entities.CharacterEntity(updatedAt = a.hlc.now()))
+        assertEquals(SyncResult.Ok, a.force.forcePush())
+        sync(b)
+        assertEquals(1, b.repository.getCharacterSync().lvl)
+        a.importer.importBackup(file, setOf(Section.CHAR), ImportMode.MERGE)
+        assertEquals("imported", 9, a.repository.getCharacterSync().lvl)
+        sync(a, b, a)
+        assertEquals("level 9 is back and stays", listOf(9, 9), listOf(a, b).map { it.repository.getCharacterSync().lvl })
+    }
+
     @Test fun replaceOfSomeSections_holds_andTouchesNothingElse() = runBlocking {
         val r = threeDevices { d, f -> d.importer.importBackup(f, setOf(Section.TODOS, Section.REWARDS), ImportMode.REPLACE) }
         val want = listOf<Any?>("gone", "good text", "good reward", 3, 20.0)

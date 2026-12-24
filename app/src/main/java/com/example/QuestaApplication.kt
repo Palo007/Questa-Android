@@ -36,6 +36,7 @@ import com.example.data.sync.events.EventLogWriter
 import com.example.data.sync.events.EvtWatermarkRepair
 import com.example.data.sync.events.RoomEventStore
 import com.example.data.sync.syncDataStore
+import com.example.reminders.AndroidReminderNotifier
 import com.example.reminders.NotificationChannels
 import com.example.reminders.ReminderForegroundObserver
 import com.example.reminders.ReminderObserver
@@ -162,6 +163,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             scope = applicationScope,
             localWrites = repository.localWrites
         )
+        BootGate.requestRound = { syncScheduler.requestSync(SyncTrigger.FOREGROUND) }
 
         // WP-8.6 patch 2: the habit-tap queue, drained by the round and by BootGate B3.
         val tapQueue = LocalTapQueue(syncDataStore, repository)
@@ -218,6 +220,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                     CanonicalJson.stringifyPretty(wiring.liveBackup.exporter().export(Section.entries.filter { it != Section.EVENTS }.toSet())),
                 )
             },
+            keepDamaged = { copies.saveDamaged(it) },
         )
         firstConnect = FirstConnect(
             syncManager, forceOps, { syncManager.buildLocalSnapshot() },
@@ -345,7 +348,11 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         try {
             NotificationChannels.ensure(this)
             val rt = ReminderRuntime.provider(this)
-            ReminderObserver(database.taskDao(), rt.scheduler).start(applicationScope)
+            ReminderObserver(
+                database.taskDao(), rt.scheduler,
+                check = { rt.checker.checkReminders(it, ReminderRuntime.LATE_OK_MIN) },
+                cancelStale = AndroidReminderNotifier(this)::cancelStale,
+            ).start(applicationScope)
             ProcessLifecycleOwner.get().lifecycle.addObserver(ReminderForegroundObserver(rt.checker, applicationScope))
         } catch (e: Exception) {
             // Best effort, as the scheduler wiring below.

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -42,9 +43,13 @@ class DragPickupTimingTest {
         TaskEntity(id = "h2", type = "habit", title = "Two", createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs()),
     )
 
-    private fun showHabits(sortMode: String = "manual") {
+    private fun showHabits(sortMode: String = "manual", habits: List<TaskEntity> = this.habits, scrollSlopDp: Float? = null) {
         rule.setContent {
-            CardTestHost(buzz = Buzz { buzzes += it }, drag = drag) {
+            val vc = androidx.compose.ui.platform.LocalViewConfiguration.current
+            val config = if (scrollSlopDp == null) vc else object : androidx.compose.ui.platform.ViewConfiguration by vc {
+                override val touchSlop = with(androidx.compose.ui.platform.LocalDensity.current) { scrollSlopDp.dp.toPx() }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides config) { CardTestHost(buzz = Buzz { buzzes += it }, drag = drag) {
                 androidx.compose.foundation.layout.Box(Modifier.height(600.dp)) {
                     HabitsTabContent(
                         tasks = habits,
@@ -55,7 +60,7 @@ class DragPickupTimingTest {
                         sortMode = sortMode,
                     )
                 }
-            }
+            } }
         }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
@@ -114,6 +119,34 @@ class DragPickupTimingTest {
         rule.mainClock.advanceTimeBy(400)
         rule.onNodeWithTag("habit_body_h1").performTouchInput { up() }
         rule.mainClock.advanceTimeBy(50)
+        assertEquals(0, drag.pickups)
+        assertEquals(0, calls.edit)
+    }
+
+    /** A slow scroll that starts on [tag]: 20 moves of 1.2 dp, 16 ms apart. A phone scrolls from 8 dp, Robolectric from 16. */
+    private fun slowScroll(tag: String) {
+        showHabits(habits = List(20) { habits[0].copy(id = "h$it", title = "Habit $it") }, scrollSlopDp = 8f)
+        fun top() = rule.onNodeWithTag("habit_card_h2").getUnclippedBoundsInRoot().top
+        val before = top()
+        rule.onNodeWithTag(tag).performTouchInput { down(center) }
+        repeat(20) {
+            rule.onNodeWithTag(tag).performTouchInput { moveBy(Offset(0f, -(1.2f.dp.toPx())), delayMillis = 0) }
+            rule.mainClock.advanceTimeBy(16)
+        }
+        assertTrue("the list scrolled", top() < before - 10.dp)
+        rule.mainClock.advanceTimeBy(200) // past the hold time of both
+        rule.onNodeWithTag(tag).performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+    }
+
+    @Test fun `a slow scroll that starts on a habit button neither counts nor opens the reps`() {
+        slowScroll("habit_up_h2")
+        assertEquals(0, calls.up)
+        assertEquals(0, calls.longUp)
+    }
+
+    @Test fun `a slow scroll that starts on a card does not lift or open it`() {
+        slowScroll("habit_body_h2")
         assertEquals(0, drag.pickups)
         assertEquals(0, calls.edit)
     }

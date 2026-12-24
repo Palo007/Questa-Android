@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.data.sync.merge.CharTiebreak
 import com.example.data.sync.merge.Js
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -78,8 +79,10 @@ internal object ImportStamper {
                 out["pause"] = JsonObject(pause + ("at" to JsonPrimitive(now())))
             }
         }
-        if (wins && Section.CHAR in keys) (next["char"] as? JsonObject)?.let {
-            out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now())))
+        if (Section.CHAR in keys) (next["char"] as? JsonObject)?.let {
+            val goneAt = gone[CharTiebreak.CHAR_MARK]
+            // Newer than the mark: that can be ahead of this clock.
+            if (wins || (goneAt != null && goneAt >= Js.num(it["updatedAt"]))) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), (goneAt ?: 0.0).toLong() + 1))))
         }
         return JsonObject(out)
     }
@@ -93,6 +96,10 @@ internal object ImportStamper {
  * F73: a forced state has to hold. The other devices have newer stamps for what was pushed away, and
  * their next ordinary sync brought it back. So what differs from Dropbox counts as edited now, and
  * what only Dropbox has as deleted now. What another device edits after this still wins.
+ *
+ * [stamp] makes the state to upload, this device gets the stamps with [keep] once Dropbox has it: a push
+ * that failed must not take effect with a later sync. (Known limit, as in the web app: when only the
+ * answer of the upload got lost, the push counts as failed and may hold in part, until it is repeated.)
  */
 internal object ForcedStamper {
 
@@ -101,12 +108,14 @@ internal object ForcedStamper {
         val out = LinkedHashMap<String, JsonElement>(mine)
         val gone = LinkedHashMap<String, JsonObject>()
         rows(mine["deletions"]).forEach { d -> idOf(d)?.let { gone[it] = d } }
+        fun mark(id: String, min: Long = 0L) {
+            val at = maxOf(now(), Js.num(gone[id]?.get("at")).toLong(), min)
+            gone[id] = buildJsonObject { put("id", JsonPrimitive(id)); put("at", JsonPrimitive(at)) }
+        }
         fun list(new: JsonElement?, old: JsonElement?): JsonArray {
             val there = rows(old).associateBy { idOf(it) }
             val here = rows(new).map { idOf(it) }.toSet()
-            for (id in there.keys) if (id != null && id !in here) {
-                gone[id] = buildJsonObject { put("id", JsonPrimitive(id)); put("at", JsonPrimitive(now())) }
-            }
+            for (id in there.keys) if (id != null && id !in here) mark(id)
             return JsonArray(rows(new).map { if (same(it, there[idOf(it)])) it else JsonObject(it + ("updatedAt" to JsonPrimitive(now()))) })
         }
         for (k in listOf("tasks", "rewards", "tags")) out[k] = list(mine[k], was?.get(k))
@@ -114,12 +123,53 @@ internal object ForcedStamper {
             val old = was?.get("an") as? JsonObject
             out["an"] = JsonObject(an + listOf("views", "metrics").associateWith { list(an[it], old?.get(it)) })
         }
-        (mine["char"] as? JsonObject)?.let { if (!same(it, was?.get("char"))) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now()))) }
+        (mine["char"] as? JsonObject)?.let {
+            val old = was?.get("char") as? JsonObject
+            val fresh = CharTiebreak.untouched(it)
+            val changed = !same(it, old)
+            // A fresh character yields to a real one in the merge, unless the real one is marked as deleted.
+            // The stamp of the real one can be ahead of the clock here, the mark must not be older.
+            if (changed && old != null && fresh && !CharTiebreak.untouched(old)) mark(CharTiebreak.CHAR_MARK, Js.num(old["updatedAt"]).toLong())
+            // The other way round: a real character that is pushed must be newer than the mark of an earlier fresh
+            // start, also when Dropbox has the same one already (from an older app version).
+            val goneAt = (gone.values + rows(was?.get("deletions"))).filter { d -> idOf(d) == CharTiebreak.CHAR_MARK }
+                .maxOfOrNull { d -> Js.num(d["at"]).toLong() } ?: 0L
+            if (changed || (!fresh && goneAt > 0L && goneAt >= Js.num(it["updatedAt"]).toLong())) {
+                out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), goneAt + 1))))
+            }
+        }
         (mine["pause"] as? JsonObject)?.let {
             val old = was?.get("pause") as? JsonObject
             if (Js.truthy(it["paused"]) != Js.truthy(old?.get("paused")) || !same(it["pausedDays"], old?.get("pausedDays") ?: JsonArray(emptyList()))) {
                 out["pause"] = JsonObject(it + ("at" to JsonPrimitive(now())))
             }
+        }
+        out["deletions"] = JsonArray(gone.values.toList())
+        return JsonObject(out)
+    }
+
+    /**
+     * [cur] with the stamps of [forced], the uploaded state; [sent] is that state without them. What the
+     * user changed during the upload is not equal to [sent] any more and keeps its own, newer stamp.
+     */
+    fun keep(cur: JsonObject, sent: JsonObject, forced: JsonObject): JsonObject {
+        fun list(c: JsonElement?, s: JsonElement?, f: JsonElement?): JsonArray {
+            val was = rows(s).associateBy { idOf(it) }
+            val new = rows(f).associateBy { idOf(it) }
+            return JsonArray(rows(c).map { if (same(it, was[idOf(it)])) new[idOf(it)] ?: it else it })
+        }
+        val out = LinkedHashMap<String, JsonElement>(cur)
+        for (k in listOf("tasks", "rewards", "tags")) out[k] = list(cur[k], sent[k], forced[k])
+        (cur["an"] as? JsonObject)?.let { an ->
+            val s = sent["an"] as? JsonObject
+            val f = forced["an"] as? JsonObject
+            out["an"] = JsonObject(an + listOf("views", "metrics").associateWith { list(an[it], s?.get(it), f?.get(it)) })
+        }
+        for (k in listOf("char", "pause")) if (same(cur[k], sent[k])) forced[k]?.let { out[k] = it }
+        val gone = LinkedHashMap<String?, JsonObject>()
+        for (d in rows(cur["deletions"]) + rows(forced["deletions"])) {
+            val have = gone[idOf(d)]
+            if (have == null || Js.num(d["at"]) > Js.num(have["at"])) gone[idOf(d)] = d
         }
         out["deletions"] = JsonArray(gone.values.toList())
         return JsonObject(out)

@@ -23,6 +23,9 @@ import kotlinx.serialization.json.JsonObject
  */
 object CharTiebreak {
 
+    /** Id of the deletion mark that a forced fresh start leaves for the character it replaced (web: CHAR_MARK). */
+    const val CHAR_MARK = "char"
+
     /**
      * sync.js :2222-2240: the F5 stale-default guard (an UNTOUCHED default character always
      * yields to a real one), the changed-since-base test, and the one-sided recency guard.
@@ -30,14 +33,18 @@ object CharTiebreak {
      * would discard remote's only real edit. The unchanged LOCAL side is clamped (CR-PWA-005, F21):
      * its stamp from a clock that was ahead threw away every later gain of the other devices.
      *
+     * [goneAt] is the time of the [CHAR_MARK] deletion mark: a real character that is not newer yields
+     * to the fresh one (somebody started again and pushed that on purpose).
+     *
      * @return [Side.BASE], [Side.LOCAL] or [Side.REMOTE]; [Side.BOTH_CHANGED] when both sides
      *   changed, in which case the caller must use [bothChanged] (and [CharAccumulate]).
      */
-    fun oneSided(base: JsonObject, local: JsonObject, remote: JsonObject, futureCeil: Long): Side {
+    fun oneSided(base: JsonObject, local: JsonObject, remote: JsonObject, futureCeil: Long, goneAt: Double? = null): Side {
+        fun gone(c: JsonObject) = goneAt != null && goneAt >= Js.num(c["updatedAt"])
         val lU = untouched(local)
         val rU = untouched(remote)
-        if (lU && !rU) return Side.REMOTE
-        if (rU && !lU) return Side.LOCAL
+        if (lU && !rU) return if (gone(remote)) Side.LOCAL else Side.REMOTE
+        if (rU && !lU) return if (gone(local)) Side.REMOTE else Side.LOCAL
         val localChanged = !Js.deepEqual(local, base)
         val remoteChanged = !Js.deepEqual(remote, base)
         if (!localChanged && !remoteChanged) return Side.BASE
@@ -68,7 +75,7 @@ object CharTiebreak {
     }
 
     /** sync.js :2222-2223 `untouched`. */
-    private fun untouched(c: JsonObject): Boolean =
+    internal fun untouched(c: JsonObject): Boolean =
         Js.num(c["lvl"]) <= 1 && Js.num(c["xp"]) <= 0 && Js.num(c["gold"]) <= 0 &&
             (Js.num(c["maxHp"]).takeIf { it != 0.0 } ?: 50.0) <= 50
 }

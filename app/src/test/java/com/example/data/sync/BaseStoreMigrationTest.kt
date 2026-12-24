@@ -57,6 +57,16 @@ class BaseStoreMigrationTest {
     }
 
     @Test
+    fun `hasValidFor gives the same answer as validFor`() = runBlocking {
+        assertEquals(false, baseStore.hasValidFor("key", "acc"))
+        baseStore.writeAtomic("key", "acc", "rev", "{}")
+        for ((k, a) in listOf("key" to "acc", "other" to "acc", "key" to "other", "key" to null)) {
+            assertEquals("$k $a", baseStore.validFor(k, a) != null, baseStore.hasValidFor(k, a))
+        }
+        assertEquals(true, baseStore.hasValidFor("key", "acc"))
+    }
+
+    @Test
     fun `moves base and rev byte for byte and deletes the legacy keys`() = runBlocking {
         val frozenJson = """{"tasks":[],"weird":"ǝ𝔴öjson 💾"}"""
         syncDataStore.saveSyncMetadata(rev = "rev-abc123", baseSnapshot = frozenJson)

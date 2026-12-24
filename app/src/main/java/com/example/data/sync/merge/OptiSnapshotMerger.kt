@@ -117,7 +117,7 @@ class OptiSnapshotMerger : SnapshotMerger {
         out["monthlyBackups"] = monthlyBackups(local["monthlyBackups"], remote["monthlyBackups"])
         out["lastCron"] = mergedLastCron
         out["deletions"] = JsonArray(tomb.values.map { (id, at) -> JsonObject(linkedMapOf("id" to id, "at" to Js.jsonNum(at))) })
-        out["char"] = mergeChar(b, local, remote, mergedLastCron, ctx, sink)
+        out["char"] = mergeChar(b, local, remote, mergedLastCron, tombAt[Js.mapKey(JsonPrimitive(CharTiebreak.CHAR_MARK))], ctx, sink)
         return JsonObject(out)
     }
 
@@ -128,16 +128,8 @@ class OptiSnapshotMerger : SnapshotMerger {
     /** sync.js `doneDayOf` (:982): `Number(doneDay) || dayStampOf(doneAt || 0)`. 0 when none. */
     fun doneDayOf(t: JsonObject?, zone: ZoneId): DayStamp = toDay(doneDayOfD(t, zone))
 
-    /** sync.js `resolveDailyConflict(l, r, localDeviceId, remoteDeviceId)` (:997). Emits missReverted to [sink]. */
-    fun resolveDailyConflict(l: JsonObject, r: JsonObject, ctx: MergeContext, sink: ConflictSink = ConflictSink { }): JsonObject =
-        resolveDailyConflictRaw(l, r, null, ctx, sink) as JsonObject
-
     /** sync.js `_isCronEchoReset(l, r)` (:1071); `today` is [MergeContext.localToday]. */
     fun isCronEchoReset(side: JsonObject, other: JsonObject, ctx: MergeContext): Boolean = isCronEchoResetRaw(side, other, ctx)
-
-    /** sync.js `mergeChecklist(baseArr, localArr, remoteArr, preferLocal)` (:1100); [splice] is `preferLocal`. */
-    fun mergeChecklist(base: JsonArray?, l: JsonArray, r: JsonArray, splice: Boolean, ctx: MergeContext): JsonArray =
-        mergeChecklistRaw(base, l, r, splice, ctx)
 
     /**
      * CR-KT-015 `mergeAttachments(base, local, remote)`: union of local + remote ids; an id in
@@ -147,15 +139,6 @@ class OptiSnapshotMerger : SnapshotMerger {
      */
     fun mergeAttachments(base: JsonArray?, l: JsonArray, r: JsonArray): JsonArray =
         mergeAttachmentsRaw(base, l, r)
-
-    /** sync.js `cleanDevices(arr)` (:1571). */
-    fun cleanDevices(a: JsonArray): JsonArray = cleanDevicesRaw(a)
-
-    /** sync.js `mergeDevices(baseArr, localArr, remoteArr, localDeviceId, remoteDeviceId)` (:1598). */
-    fun mergeDevices(b: JsonArray?, l: JsonArray, r: JsonArray, ctx: MergeContext): JsonArray = mergeDevicesRaw(b, l, r, ctx)
-
-    /** sync.js `mergeDayArray(localArr, remoteArr, baseArr)`. */
-    fun mergeDayArray(b: JsonArray?, l: JsonArray, r: JsonArray, zone: ZoneId): JsonArray = mergeDayArrayRaw(b, l, r, zone)
 
     /** sync.js `normalizeDailyResets(tasks, mergedLastCron)` (:1039). */
     fun normalizeDailyResets(tasks: JsonArray, mergedLastCron: DayStamp, zone: ZoneId): JsonArray =
@@ -711,11 +694,11 @@ class OptiSnapshotMerger : SnapshotMerger {
     // char (:2201-2321)
     // ---------------------------------------------------------------------------------------
 
-    private fun mergeChar(base: JsonObject, local: JsonObject, remote: JsonObject, mergedLastCron: JsonElement, ctx: MergeContext, sink: ConflictSink): JsonElement {
+    private fun mergeChar(base: JsonObject, local: JsonObject, remote: JsonObject, mergedLastCron: JsonElement, goneAt: Double?, ctx: MergeContext, sink: ConflictSink): JsonElement {
         val b = base["char"].orEmptyObj()
         val l = local["char"].orEmptyObj()
         val r = remote["char"].orEmptyObj()
-        when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil)) {
+        when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil, goneAt)) {
             Side.BASE -> return b
             Side.LOCAL -> return l
             Side.REMOTE -> return r

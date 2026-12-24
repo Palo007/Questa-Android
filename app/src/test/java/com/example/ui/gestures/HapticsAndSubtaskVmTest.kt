@@ -4,6 +4,7 @@ import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.TaskEntity
 import com.example.ui.MainViewModel
 import com.example.ui.RyaTestBase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -65,13 +67,17 @@ class HapticsAndSubtaskVmTest : RyaTestBase() {
         seedChar(lastCron = "20260925")
         repo.insertTask(TaskEntity(id = "hl", type = "habit", title = "Log", difficulty = "log", updatedAt = 1L, createdAt = com.example.data.clock.PhysicalClock.nowMs()))
         val vm = newVm()
+        vm.setHabitFilter("log") // the "all" view hides a log habit after its first tap
         val messages = CopyOnWriteArrayList<String>()
         val bursts = CopyOnWriteArrayList<MainViewModel.RewardBurst>()
-        vm.floatingFeedbacks.onEach { messages += it.message }.launchIn(scope)
+        val listening = CompletableDeferred<Unit>() // an event without a listener is lost
+        vm.floatingFeedbacks.onSubscription { listening.complete(Unit) }.onEach { messages += it.message }.launchIn(scope)
         vm.rewardBursts.onEach { bursts += it }.launchIn(scope)
         ready(vm)
+        listening.await()
 
         vm.scoreHabitUp("hl"); waitFor { messages.size >= 1 }
+        assertEquals("after the plus", listOf("logged"), messages.toList())
         vm.scoreHabitDown("hl"); waitFor { messages.size >= 2 }
         delay(200)
         assertEquals(listOf("logged", "logged"), messages.toList())

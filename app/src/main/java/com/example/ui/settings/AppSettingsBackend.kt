@@ -7,14 +7,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Build
-import androidx.core.app.NotificationManagerCompat
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import com.example.BuildConfig
 import com.example.QuestaApplication
 import com.example.data.boot.BootGate
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
+import com.example.data.local.entities.EventLogEntity
+import com.example.data.attachments.AttachmentRepositoryImpl
 import com.example.data.sync.SafetyCopies
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.ExportSections
@@ -31,6 +31,7 @@ import com.example.data.sync.SyncSubset
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.backup.AutoBackupEnabled
 import com.example.data.sync.backup.BackupPrefs
+import com.example.data.sync.backup.BkTier
 import com.example.data.sync.backup.UiPrefsOverlay
 import com.example.data.sync.SectionImporter
 import com.example.data.sync.events.DataStoreEvtCfgStore
@@ -46,6 +47,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
 /** WP-8.14: [SettingsBackend] over the engines on [QuestaApplication] (8.9 / 8.I W4 hand-off). */
 class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
@@ -71,10 +74,9 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override val saveBtnTop: Flow<Boolean> = store.isSaveButtonTop
     override val notificationsEnabled: Flow<Boolean> = prefs.data.map { it[SyncKeys.NOTIFICATIONS_ENABLED] ?: false }
     override val lastExportTs: Flow<Long> = store.lastExportTs
-    override val safetyCopy: Flow<SafetyCopies.Copy?> get() = app.safetyCopies.latest
-    override suspend fun safetyCopyText(): String = withContext(Dispatchers.IO) {
-        app.safetyCopies.all().firstOrNull()?.file?.readText() ?: throw java.io.IOException("There is no safety copy")
-    }
+    override val safetyCopies: Flow<List<SafetyCopies.Copy>> get() = app.safetyCopies.kept
+    override val damagedCopy: Flow<SafetyCopies.Copy?> get() = app.safetyCopies.damaged
+    override suspend fun safetyCopyText(copy: SafetyCopies.Copy): String = withContext(Dispatchers.IO) { copy.file.readText() }
     override val startupStatus: Flow<String?> = StartupMigrations.status
     override val localEditAt: Flow<Long?> = store.localEditAt
 
@@ -90,7 +92,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return "default"
-        return if (NotificationManagerCompat.from(ctx).areNotificationsEnabled()) "granted" else "denied"
+        return if (com.example.reminders.AndroidNotificationGate(ctx, com.example.reminders.NotificationChannels.REMINDERS).allowed()) "granted" else "denied"
     }
 
     override fun exactAlarmsAllowed(): Boolean? {
@@ -107,7 +109,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         if (!store.isDropboxEnabled.first()) return false
         val bases = repo.baseStore ?: return false
         // The round's own rule (SyncManager: remote present && no base valid for APP_KEY + account).
-        return bases.validFor(com.example.data.sync.auth.DropboxConfig.appKey(), store.getAccountId()) == null
+        return !bases.hasValidFor(com.example.data.sync.auth.DropboxConfig.appKey(), store.getAccountId())
     }
 
     // ---- WP-8.22-B: Bubblewrap quick-log rows; reads only, no sync is started ----
@@ -126,18 +128,6 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
 
     override suspend fun blockedEventFiles(): Int = DataStoreEvtCfgStore(prefs).read().pushBlocked.size
 
-    override suspend fun takeMigratedToast(): Boolean {
-        if (!backupPrefs.migratedToastOwed()) return false
-        var owed = false
-        prefs.edit { p ->
-            if (p[MIGRATED_TOAST_SHOWN] != true) {
-                p[MIGRATED_TOAST_SHOWN] = true
-                owed = true
-            }
-        }
-        return owed
-    }
-
     override suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) = repo.editCharacter(change)
 
     override suspend fun authorizationUri(forForcePush: Boolean): String {
@@ -155,7 +145,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun forcePush(): SyncResult = app.forceOps.forcePush()
     override suspend fun forcePull(): SyncResult = app.forceOps.forcePull()
     override suspend fun forcePushEvents(): SyncResult = app.forceOps.forcePushEvents()
-    override suspend fun setAutoBackup(v: AutoBackupEnabled) = backupPrefs.setAutoBackupEnabled(v)
+    override suspend fun setTier(tier: BkTier, on: Boolean) = backupPrefs.setTier(tier, on)
     override suspend fun setHaptics(on: Boolean) = store.setHapticsEnabled(on)
     override suspend fun setSaveBtnTop(on: Boolean) = store.setSaveButtonTop(on)
 
@@ -166,7 +156,10 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun setPaused(on: Boolean) = repo.setPause(on)
     override suspend fun firstConnectPreview(): FirstConnectPreview = app.firstConnect.firstConnectPreview()
     override suspend fun resolveFirstConnect(c: FirstConnectChoice): SyncResult = app.firstConnect.resolveFirstConnect(c)
-    override suspend fun resetEverything() = app.resetEngine.resetEverything()
+    override suspend fun resetEverything() {
+        app.resetEngine.resetEverything()
+        avatar.remove() // Opti S.char.faceImg: part of the character
+    }
 
     override fun postTestNotification() {
         AndroidReminderNotifier(app).post(ReminderPayload("Questa Test", "Notifications are working! ⚔️", "questa-test"))
@@ -176,11 +169,13 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         val data = importer.decode(parseBackupJson(text))
         val detected = ExportSections.detect(data)
         val partial = (data["_backup"] as? JsonObject)?.get("partial")?.let { SyncSubset.jsTruthy(it) } == true
-        ImportPreview(detected, detected.associateWith { ExportSections.count(it, data) }, partial)
+        ImportPreview(detected, detected.associateWith { ExportSections.count(it, data) }, partial, ExportSections.unknown(data))
     }
 
     override suspend fun importBackup(text: String, sections: Set<Section>, mode: ImportMode): ImportResult =
-        withContext(Dispatchers.Default) { importer.importBackupText(text, sections, mode) }
+        withContext(Dispatchers.Default) {
+            AttachmentRepositoryImpl.impl(app).queueingRestored { importer.importBackupText(text, sections, mode) }
+        }
 
     override suspend fun startDay() {
         // Same body and lock as BootGate B3 (RYA opener when bound, else the real startDay).
@@ -196,6 +191,15 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun exportText(sections: Set<Section>): String = withContext(Dispatchers.Default) {
         CanonicalJson.stringifyPretty(live.exporter().export(sections.takeUnless { ExportSections.isFull(it) }))
     }
+
+    override suspend fun saveLastExportTs(ts: Long) = store.saveLastExportTs(ts)
+
+    override suspend fun logExport(notes: String) = repo.insertLog(EventLogEntity(
+        timestamp = repo.physicalNow(),
+        kind = "export",
+        taskTitle = "Export Data",
+        payloadJson = CanonicalJson.canonicalJsonString(buildJsonObject { put("notes", JsonPrimitive(notes)) }),
+    ))
 
     // ---- WP-8.15 ----
     override val cardPrefs: Flow<CardPrefs> = CardPrefs.flow(prefs.data)
@@ -225,10 +229,5 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun diagnostics(): DiagnosticsCapture {
         val tiers = SettingsUiState(autoBackup = try { backupPrefs.autoBackupEnabled() } catch (e: Exception) { AutoBackupEnabled() }).autoBackupSummary
         return DiagnosticsReader(app).read(nowMs(), tiers)
-    }
-
-    companion object {
-        /** The one-time "Auto-backup upgraded" toast was shown (Opti's flag doubles as that marker). */
-        val MIGRATED_TOAST_SHOWN = booleanPreferencesKey("auto_backup_migrated_toast_shown")
     }
 }

@@ -12,7 +12,6 @@ import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.ChecklistItem
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
-import com.example.data.sync.SyncManager
 import com.example.ui.EditorTitleRules
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +60,7 @@ class CrKt017WriteBackTest {
             db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
             store, database = db
         )
-        viewModel = MainViewModel(repository, SyncManager(context, repository, store), store, processLifecycle = null)
+        viewModel = MainViewModel(repository, store, processLifecycle = null)
     }
 
     @After
@@ -132,15 +131,15 @@ class CrKt017WriteBackTest {
         assertTrue(editLog().payloadJson!!.let { !it.contains("counter") && !it.contains("schedule") })
     }
 
-    @Test fun `cDown-only edit keeps the peer's cUp and charges only the user's down delta`() {
+    @Test fun `cDown-only edit keeps the peer's cUp and costs nothing`() {
         runBlocking { repository.insertCharacter(char) }
         put(habit.copy(cUp = 3, value = 2.0, updatedAt = 40))
         viewModel.saveEditedTask(habit, base = habit, editedCUp = 2, editedCDown = 1)
         awaitAssert { assertEquals(1, stored("h1").cDown) }
         assertEquals(3, stored("h1").cUp)
         val ch = runBlocking { repository.getCharacterSync() }
-        assertEquals(0, ch.xp)                 // no up loop ran
-        assertTrue(ch.hp < 50.0)               // one down loop ran
+        assertEquals(0, ch.xp)
+        assertEquals("the counter is a correction, no tap (f6a2743)", 50.0, ch.hp, 0.0)
         assertTrue(editLog().payloadJson!!.contains("counter"))
     }
 

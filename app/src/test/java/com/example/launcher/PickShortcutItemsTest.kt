@@ -1,12 +1,11 @@
 package com.example.launcher
 
-import com.example.data.inbox.QuickLogHabit
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** WP-8.13 card: pick vectors, Bubblewrap HabitList.kt:53-67 (caps 0/2/3/4). */
 class PickShortcutItemsTest {
-    private fun h(id: String, vararg dirs: Int) = QuickLogHabit(id, id.uppercase(), dirs.isNotEmpty(), dirs.toList())
+    private fun h(id: String, vararg dirs: Int) = QuickLogHabit(id, id.uppercase(), dirs.toList())
     private fun List<ShortcutItem>.v() = map { it.habit.id + (if (it.dir == 1) "+" else "-") }
 
     // §6.4: H1 (both), H2 (+1), H3 (-1), H4 (+1).
@@ -39,7 +38,7 @@ class PickShortcutItemsTest {
     }
 
     @Test fun titleFallback_trimmedOrId() {
-        assertEquals("x", shortcutTitle(QuickLogHabit("x", "   ", true, listOf(1))))
-        assertEquals("Run", shortcutTitle(QuickLogHabit("x", "  Run ", true, listOf(1))))
+        assertEquals("x", shortcutTitle(QuickLogHabit("x", "   ", listOf(1))))
+        assertEquals("Run", shortcutTitle(QuickLogHabit("x", "  Run ", listOf(1))))
     }
 }

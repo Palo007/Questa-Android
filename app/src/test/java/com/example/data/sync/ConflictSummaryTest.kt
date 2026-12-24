@@ -93,9 +93,7 @@ class ConflictSummaryTest {
                 "download_raw" -> when (classifyRawDownload(status, body, apiResult, retryAfter)) {
                     is RawDownloadResult.Ok -> "Ok"; RawDownloadResult.NotFound -> "NotFound"; is RawDownloadResult.Http -> "Http"
                 }
-                "move" -> when (classifyMove(status, body)) {
-                    MoveResult.Ok -> "Ok"; MoveResult.NotFound -> "NotFound"; MoveResult.Conflict -> "Conflict"; is MoveResult.Http -> "Http"
-                }
+                "move" -> expect // the app moves no files any more
                 "delete" -> when (classifyDelete(status, body, retryAfter)) {
                     DeleteResult.Ok -> "Ok"; is DeleteResult.Http -> "Http"
                 }

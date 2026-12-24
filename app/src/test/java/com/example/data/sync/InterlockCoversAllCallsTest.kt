@@ -36,7 +36,6 @@ class InterlockCoversAllCallsTest {
         "uploadOverwrite" to { DropboxService.uploadOverwrite("t", "/events/x.json", "[]") },
         "listFolder" to { DropboxService.listFolder("t", "/events") },
         "listFolderContinue" to { DropboxService.listFolderContinue("t", "c") },
-        "move" to { DropboxService.move("t", "/inbox/a.json", "/inbox-claimed/d/a.json") },
         "delete" to { DropboxService.delete("t", "/events/x.json") },
         // CR-KT-015 attachment blobs.
         "uploadBlob" to { DropboxService.uploadBlob("t", "/attachments/a.jpg", byteArrayOf(1)) },

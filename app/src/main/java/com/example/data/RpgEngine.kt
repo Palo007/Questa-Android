@@ -577,11 +577,15 @@ object RpgEngine {
      * backdated history point (a plain push, as Opti; a synced miss of yesterday gives way).
      * [nowMs] = the commit-time clock (§5.0 B12). F54: when [lastCron] says the day was closed
      * meanwhile, no cron takes the tick off any more, so the daily is stored open for today.
+     * Its subtasks are left alone.
      */
     fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId, lastCron: DayStamp = 0): CreditResult? {
         val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
         val yStamp = LocalDay.dayStamp(yMs, zone)
-        if (doneForYesterday(task, nowMs, zone)) return null
+        // F54: once the day is closed, a doneDay of yesterday means: credited on another device already
+        // (the new day took the tick off). While it is open, only a tick that still stands counts.
+        val closed = LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)
+        if (doneForYesterday(task, nowMs, zone) && (task.done || closed)) return null
         if (task.type == "daily" && !isDailyDueOn(task, (LocalDay.getDay(nowMs, zone) + 6) % 7)) return null
         val r = completionReward(task.difficulty, task.value)
         val delta = valueDelta(task.value)
@@ -604,11 +608,10 @@ object RpgEngine {
         )
         val last = task.history.lastOrNull()
         val syncedMiss = last != null && last.completed == false && LocalDay.dayStamp(last.date, zone) == yStamp
-        val closed = LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)
         val updated = task.copy(
             value = newValue,
             done = !closed,
-            checklist = if (closed) cl.map { it.copy(done = false) } else cl,
+            // The checklist stays: the closed day cleared it, a tick on it since then is of today.
             updatedAt = now,
             doneAt = yMs,
             doneDay = yStamp,

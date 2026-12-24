@@ -1,6 +1,7 @@
 package com.example.data.local.dao
 
 import androidx.room.*
+import com.example.data.local.entities.QuickLogMode
 import com.example.data.local.entities.TaskEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -65,11 +66,25 @@ interface TaskDao {
         insertTombstone(id, at)
     }
 
-    // WP-8.2 (§5 card): habits eligible for a launcher/quick-log shortcut.
-    @Query("SELECT * FROM tasks WHERE type = 'habit' AND quickLog IS NOT NULL ORDER BY orderIndex ASC, createdAt DESC")
-    fun observeQuickLogHabits(): Flow<List<TaskEntity>>
+    // What the launcher shortcuts need of every habit (not only of those with a shortcut: a pinned
+    // shortcut is disabled when its habit is not in this list).
+    @Query("SELECT id, title, quickLog, up, down FROM tasks WHERE type = 'habit' ORDER BY orderIndex ASC, createdAt DESC")
+    fun observeShortcutHabits(): Flow<List<ShortcutHabitRow>>
 
     // WP-8.2 (§5 card): tasks that carry at least one reminder spec.
     @Query("SELECT * FROM tasks WHERE reminders IS NOT NULL AND reminders != '[]' AND reminders != 'null' ORDER BY orderIndex ASC, createdAt DESC")
     fun observeTasksWithReminders(): Flow<List<TaskEntity>>
+
+    /** [observeTasksWithReminders], read once. */
+    @Query("SELECT * FROM tasks WHERE reminders IS NOT NULL AND reminders != '[]' AND reminders != 'null' ORDER BY orderIndex ASC, createdAt DESC")
+    suspend fun getTasksWithReminders(): List<TaskEntity>
 }
+
+/** The columns of [TaskDao.observeShortcutHabits]. */
+data class ShortcutHabitRow(
+    val id: String,
+    val title: String,
+    val quickLog: QuickLogMode?,
+    val up: Boolean?,
+    val down: Boolean?,
+)

@@ -2,7 +2,9 @@ package com.example.ui.settings
 
 import android.app.Application
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -65,6 +67,12 @@ class SettingsScreenTest {
     private fun newVm(b: FakeSettingsBackend = FakeSettingsBackend()) = SettingsViewModel(b).also { vms += it }
 
     @After fun tearDown() { vms.forEach { it.viewModelScope.cancel() } }
+
+    @Test
+    fun `the app key dialog scrolls on a small screen`() {
+        rule.setContent { AppKeyDialog("", "questa://x", {}, {}) }
+        rule.onNodeWithTag("app_key_dialog").assert(hasScrollAction())
+    }
 
     @Test
     fun `not connected - Connect Dropbox and Connect and Force Push`() {
@@ -291,6 +299,12 @@ class FirstConnectDialogTest {
     )
 
     @Test
+    fun `the dialog scrolls on a small screen`() {
+        rule.setContent { FirstConnectDialog(p, {}) }
+        rule.onNodeWithTag("first_connect_dialog").assert(hasScrollAction())
+    }
+
+    @Test
     fun `strings are the card's, with the preview numbers`() {
         val picked = mutableListOf<FirstConnectChoice>()
         rule.setContent { FirstConnectDialog(p, onChoice = { picked += it }) }
@@ -343,5 +357,19 @@ class FirstConnectDialogTest {
         val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         assertEquals("{\"manifest\":1}", cm.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun `a damaged Dropbox file has a button that saves it`() {
+        val c = com.example.data.sync.SafetyCopies.Copy(java.io.File("5-damaged.txt"), 5L, true)
+        val saved = mutableListOf<Any>()
+        val st = mutableStateOf(SettingsUiState(appVersion = "v1.0"))
+        rule.setContent { SettingsScreen(st.value, object : SettingsActions {
+            override fun saveSafetyCopy(copy: com.example.data.sync.SafetyCopies.Copy) { saved += copy }
+        }) }
+        rule.onNodeWithTag("damaged_copy_button").assertDoesNotExist()
+        st.value = st.value.copy(damagedCopy = c)
+        rule.onNodeWithText("Save damaged Dropbox file").performScrollTo().performClick()
+        assertEquals(listOf<Any>(c), saved)
     }
 }
