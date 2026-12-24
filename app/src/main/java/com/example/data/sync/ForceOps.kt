@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.data.clock.StartupBarrier
 import com.example.data.sync.auth.InterlockRefused
 import com.example.data.sync.backup.BackupPrefs
 import kotlinx.coroutines.CancellationException
@@ -47,6 +48,11 @@ class ForceOpsEngine(
     private val normalSync: suspend () -> SyncResult? = { null },
     private val backupPrefs: BackupPrefs? = null,
     private val wrapperClock: () -> Long = SyncClocks.wrapperSavedAt,
+    /**
+     * Keeps a safety copy before data is replaced: of this device's data (argument null), or of the
+     * Dropbox state given. It throws when it cannot, and then nothing is replaced.
+     */
+    private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -59,6 +65,7 @@ class ForceOpsEngine(
 
     /** Runs [block] under the one sync lock; interlock refusals and failures are persisted. */
     private suspend fun locked(block: suspend () -> SyncResult): SyncResult {
+        if (StartupBarrier.failed.value) return SyncResult.Error(ErrorKind.INTERNAL, SyncManager.STARTUP_FAILED_MESSAGE)
         val r = SyncLock.singleFlight(SyncTrigger.MANUAL) {
             try {
                 block()
@@ -87,14 +94,27 @@ class ForceOpsEngine(
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         var attempt = 0
         while (true) {
-            // Only the current rev: the content is overwritten unconditionally.
-            val rev: String? = try {
+            // The content is overwritten unconditionally, also a damaged one (F6: this is the way out
+            // of it). Without the rev every upload was refused, the file exists.
+            val (rev: String?, was: JsonObject?) = try {
                 when (val dl = internals.download()) {
-                    is DownloadResult.Ok -> dl.rev
-                    else -> null // an add-mode upload 409s into the retry if a file does exist
+                    is DownloadResult.Ok -> dl.rev to dl.json["state"] as? JsonObject
+                    is DownloadResult.Corrupt -> {
+                        if (dl.newer) {
+                            syncDataStore.saveSyncStatus(dl.reason)
+                            return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, dl.reason)
+                        }
+                        dl.rev to null
+                    }
+                    DownloadResult.NotFound -> null to null
+                    is DownloadResult.Http -> {
+                        val msg = "force push failed: " + SyncManager.httpErrorText("download failed", dl.status, dl.summary)
+                        syncDataStore.saveSyncStatus(msg)
+                        return SyncResult.Error(ErrorKind.HTTP, msg)
+                    }
                 }
-            } catch (e: CancellationException) { throw e } catch (e: InterlockRefused) { throw e } catch (e: Exception) { null }
-            val r = pushOnceAgainst(rev)
+            } catch (e: CancellationException) { throw e } catch (e: InterlockRefused) { throw e } catch (e: Exception) { return fail("force push failed: ", e) }
+            val r = pushOnceAgainst(rev, was)
             if (r != null) return r
             if (attempt < CONFLICT_RETRY_LIMIT) { attempt++; continue }
             return conflictExhausted()
@@ -109,12 +129,16 @@ class ForceOpsEngine(
     }
 
     /**
-     * One upload of the local subset against exactly [rev] (null = add mode), then the base.
+     * One upload of the local subset against exactly [rev] (null = add mode), then the base. It is
+     * stamped first to hold against [was], the state in Dropbox (F73).
      * Returns null on a rev conflict (the caller decides whether to retry). Caller holds the lock.
      */
-    internal suspend fun pushOnceAgainst(rev: String?): SyncResult? {
+    internal suspend fun pushOnceAgainst(rev: String?, was: JsonObject?): SyncResult? {
         if (!isConfigured()) return SyncResult.Error(ErrorKind.NOT_LINKED, NOT_LINKED_MESSAGE)
         try {
+            if (was != null) try { RoundMath.ratchetFrom(was, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
+            if (was != null) keepCopy(was)
+            internals.holdForced(was)
             val body = CanonicalJson.canonicalJsonString(localSubset())
             return when (val up = internals.uploadFrozen(body, rev)) {
                 is UploadOutcome.Ok -> {
@@ -149,8 +173,9 @@ class ForceOpsEngine(
                     return SyncResult.Error(ErrorKind.INTERNAL, NOTHING_TO_PULL)
                 }
                 is DownloadResult.Corrupt -> {
-                    syncDataStore.saveSyncStatus(PULL_CORRUPT)
-                    return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
+                    val msg = if (dl.newer) dl.reason else PULL_CORRUPT
+                    syncDataStore.saveSyncStatus(msg)
+                    return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, msg)
                 }
                 is DownloadResult.Http -> {
                     val msg = "force pull failed: " + SyncManager.httpErrorText("download failed", dl.status, dl.summary)
@@ -164,14 +189,15 @@ class ForceOpsEngine(
                 return SyncResult.Error(ErrorKind.CORRUPT_REMOTE, PULL_CORRUPT)
             }
             try { RoundMath.ratchetFrom(state, SyncClocks.mergeNow(), ratchet) } catch (e: Exception) { }
-            internals.applyRemoteAsLocal(state) // local becomes remote's content, unconditionally
-            val baseOk = try {
-                internals.writeBase(remote.rev, CanonicalJson.canonicalJsonString(state)); true
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
-            syncDataStore.saveSyncStatus(if (baseOk) null else SyncManager.BASE_WRITE_FAILED_MESSAGE, wrapperClock())
+            keepCopy(null)
+            internals.applyRemoteAsLocal(state, remote.rev) // local becomes remote's content, unconditionally
+            syncDataStore.saveSyncStatus(null, wrapperClock())
             // W6.15: pull events too (force), a failure never fails the state pull.
             eventsForcePull?.let { pull -> try { pull() } catch (e: CancellationException) { throw e } catch (e: Exception) { } }
-            return if (baseOk) SyncResult.Ok else SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
+            return SyncResult.Ok
+        } catch (e: BaseWriteFailed) {
+            syncDataStore.saveSyncStatus(SyncManager.BASE_WRITE_FAILED_MESSAGE)
+            return SyncResult.Error(ErrorKind.BASE_WRITE, SyncManager.BASE_WRITE_FAILED_MESSAGE)
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterlockRefused) {

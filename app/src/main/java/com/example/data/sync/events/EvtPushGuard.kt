@@ -63,6 +63,17 @@ object EvtPushGuard {
         return localHash == kh
     }
 
+    /** The month file was uploaded with exactly these events. */
+    fun sameAsUploaded(known: JsonElement?, recs: List<EventLogEntity>): Boolean =
+        (Js.get(known, "hash") as? JsonPrimitive)?.takeIf { it.isString }?.content == uidHash(recs.map { it.uid })
+
+    /** An event of the last upload ([known]) is not here any more. */
+    fun lost(known: JsonElement?, recs: List<EventLogEntity>): Boolean {
+        val uids = (known as? JsonObject)?.get("uids") as? JsonArray ?: return false
+        val here = recs.mapNotNull { it.uid }.toHashSet()
+        return uids.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content !in here }
+    }
+
     /**
      * The per-month verdict (sync.js:3338-3383). [known] is `fileCounts[fname]` (JS `!= null`,
      * so JSON null counts as absent); [force] is the Force Push Events override.

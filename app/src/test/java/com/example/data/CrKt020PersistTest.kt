@@ -112,7 +112,7 @@ class CrKt020PersistTest {
         assertEquals(true, p.completed)
         assertEquals(true, p.isDue)
         assertEquals(t.value, p.value!!, 0.0)
-        assertEquals(gr, p.reward)
+        assertEquals(gr.copy(st = null), p.reward) // the streak mark (F32) stays out of the history
         assertEquals(List(7) { true }, p.repeat)
 
         // The character write went through the same repository call.

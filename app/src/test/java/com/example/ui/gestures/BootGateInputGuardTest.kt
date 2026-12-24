@@ -124,6 +124,14 @@ class BootGateLayerTwoTest {
         rule.onNodeWithTag("sync_gate_banner").assertDoesNotExist()
     }
 
+    @Test fun `a longer wait says for what and can be ended`() {
+        var starts = 0
+        rule.setContent { SyncGateBanner(true, waiting = true) { starts++ } }
+        rule.onNodeWithText(WAITING_BANNER).assertIsDisplayed()
+        rule.onNodeWithTag("sync_gate_start_now").performClick()
+        assertEquals(1, starts)
+    }
+
     @Test fun `a gated card ignores tap, long-press and drag, at alpha 0_55, and the header stays live`() {
         val calls = HabitCalls()
         val drag = DragActivity()

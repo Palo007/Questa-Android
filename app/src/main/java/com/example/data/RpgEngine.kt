@@ -51,13 +51,6 @@ object RpgEngine {
         val mp: Int
     )
 
-    data class CounterAdjustResult(
-        val xp: Int,
-        val gold: Double,
-        val mp: Int,
-        val hp: Double
-    )
-
     /**
      * app.js:2221-2225. `DIFF[task.difficulty] || 1`: a missing key AND the falsy `log: 0` both
      * fall back to 1 (PX-69, G3).
@@ -69,7 +62,7 @@ object RpgEngine {
         val d = valueDelta(value)
         val m = coefficient(difficulty)
         val xp = Math.max(1, Math.round(d * m * 7.0).toInt())
-        val gold = Math.max(0.0, Math.round(d * m * 1.2 * 100.0) / 100.0)
+        val gold = maxOf(0.0, jsToFixed2(d * m * 1.2))
         val mp = Math.round(m).toInt()
         return RewardResult(xp, gold, mp)
     }
@@ -81,7 +74,7 @@ object RpgEngine {
             "trivial" -> 1.0
             else -> 2.0
         }
-        return Math.round(base * valueDelta(value) * 0.9 * 100.0) / 100.0
+        return jsToFixed2(base * valueDelta(value) * 0.9)
     }
 
     // Stage 3 / T3.3 (spec §7 D5): char.updatedAt is stamped at each content mutation's .copy()
@@ -109,11 +102,22 @@ object RpgEngine {
         )
     }
 
+    /** The mirror of [gainXp] (F60): XP taken back also takes back the level it gave; HP stay. */
+    fun loseXp(character: CharacterEntity, xp: Int, now: Long): CharacterEntity {
+        var left = character.xp - xp
+        var lvl = character.lvl
+        while (left < 0 && lvl > 1) {
+            lvl--
+            left += xpToLevel(lvl)
+        }
+        return character.copy(lvl = lvl, xp = maxOf(0, left), updatedAt = now)
+    }
+
     fun takeDamage(character: CharacterEntity, amount: Double, now: Long): CharacterEntity {
-        val newHp = Math.round((character.hp - amount) * 100.0) / 100.0
+        val newHp = jsToFixed2(character.hp - amount)
         return if (newHp <= 0.0) {
             val newLvl = Math.max(1, character.lvl - 1)
-            val newGold = Math.round((character.gold * 0.75) * 100.0) / 100.0
+            val newGold = jsToFixed2(character.gold * 0.75)
             character.copy(
                 lvl = newLvl,
                 gold = newGold,
@@ -128,8 +132,9 @@ object RpgEngine {
     }
 
     fun buyReward(character: CharacterEntity, cost: Double, now: Long): CharacterEntity? {
+        if (!cost.isFinite() || cost < 0) return null // as the web: a file or a sync can bring one
         if (character.gold < cost) return null
-        val newGold = Math.round((character.gold - cost) * 100.0) / 100.0
+        val newGold = jsToFixed2(character.gold - cost)
         return character.copy(gold = newGold, updatedAt = now)
     }
 
@@ -146,7 +151,7 @@ object RpgEngine {
         val item = SHOP_ITEMS.firstOrNull { it.id == type } ?: return null
         if (character.hp >= character.maxHp) return null
         if (character.gold < item.cost) return null
-        val newGold = Math.round((character.gold - item.cost) * 100.0) / 100.0
+        val newGold = jsToFixed2(character.gold - item.cost)
         val newHp = if (type == "potion") clamp(character.hp + 15.0, 0.0, character.maxHp) else character.maxHp
         return character.copy(hp = newHp, gold = newGold, updatedAt = now)
     }
@@ -163,7 +168,7 @@ object RpgEngine {
      * the clamp, :2491-2493, so a complete/un-complete round trip at the 99 ceiling no longer
      * walks the value down), stamps the todo `completedAt` (:2520), and stamps `_histCreated` for
      * dailies only (:2515): `true` = this completion PUSHED the day's point, `false` = it merged
-     * into an existing same-UTC-day one. This resolves the Stage 6 / T6.7
+     * into an existing same-day one. This resolves the Stage 6 / T6.7
      * [DEFERRED_OPEN_QUESTION] about `completeTask`'s history point and `_gr`.
      */
     fun completeTask(
@@ -187,7 +192,7 @@ object RpgEngine {
 
         val updatedChar = gainXp(character, r.xp, now).let {
             it.copy(
-                gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
+                gold = jsToFixed2(it.gold + r.gold),
                 mp = it.mp + r.mp
             )
         }
@@ -215,6 +220,7 @@ object RpgEngine {
                         checklist = if (cl.isNotEmpty()) cl.map { snapItem(it, it.done) } else null,
                     ),
                     nowMs,
+                    zone,
                 )
                 // app.js:2513-2515 `t._histCreated = ((t.history||[]).length > _hLen)`: true when
                 // the point was PUSHED, false when it merged into an existing one (a cron miss,
@@ -222,7 +228,7 @@ object RpgEngine {
                 histCreated = newHistory.size > task.history.size
             }
             "todo" -> {
-                newHistory = logHistory(task.history, HistoryPatch(value = newValue, completed = true, reward = gr), nowMs)
+                newHistory = logHistory(task.history, HistoryPatch(value = newValue, completed = true, reward = gr), nowMs, zone)
                 // The PWA touches `_histCreated` only in the daily branch: a todo is never stamped.
                 histCreated = task.histCreated
             }
@@ -243,7 +249,8 @@ object RpgEngine {
             streak = if (task.type == "daily" && !paused) (task.streak ?: 0) + 1 else task.streak,
             updatedAt = now,
             missedOn = null,
-            gr = gr,
+            // F32: did this tick raise the streak? Only here, not in the copies in history and log.
+            gr = if (task.type == "daily") gr.copy(st = if (paused) 0 else 1) else gr,
             history = newHistory,
             histCreated = histCreated,
             // app.js:2520: `t.completedAt = Date.now()` -- todos only.
@@ -256,8 +263,8 @@ object RpgEngine {
     /**
      * app.js:2554-2580 `uncompleteDaily`/`uncompleteTodo`: `reverseGrant` (the xp/gold/mp
      * clawback and the clamped value restore from `_gr.delta`), then [unlogToday], then
-     * `done = false`, `doneAt`/`doneDay` retracted, streak -1 only when not [paused], `updatedAt`
-     * bumped. CR-PWA-004: a todo un-tick also deletes `completedAt` (app.js:2572) — the analytics
+     * `done = false`, `doneAt`/`doneDay` retracted, streak -1 only when the tick raised it (`_gr.st`; without
+     * it: when not [paused]), `updatedAt` bumped. CR-PWA-004: a todo un-tick also deletes `completedAt` (app.js:2572) — the analytics
      * todo fallback (`!any && t.completedAt`, app.js:4428) must not count a reverted todo.
      * The PWA reads no clock on this path (`unlogToday` no longer has a day test).
      */
@@ -265,21 +272,23 @@ object RpgEngine {
         if (!task.done) return Pair(character, task)
         val gr = task.gr ?: GrantedReward(0, 0.0, 0, valueDelta(task.value))
 
-        val newXp = Math.max(0, character.xp - gr.xp)
-        val newGold = Math.max(0.0, Math.round((character.gold - gr.gold) * 100.0) / 100.0)
+        val newGold = jsToFixed2(maxOf(0.0, character.gold - gr.gold))
         val newMp = Math.max(0, character.mp - gr.mp)
-        val updatedChar = character.copy(xp = newXp, gold = newGold, mp = newMp, updatedAt = now)
+        val updatedChar = loseXp(character, gr.xp, now).copy(gold = newGold, mp = newMp)
 
         val newValue = clamp(task.value - gr.delta, -47.27, 99.0)
         // app.js:2557: `unlogToday` runs on the RESTORED value (reverseGrant ran first) and owns
         // `_histCreated`'s deletion.
         val (newHistory, newHistCreated) = unlogToday(task.history, newValue, task.histCreated)
+        // F32: the tick remembers whether it raised the streak; pause may have changed since. A
+        // tick of an older version has no mark: there today's pause decides, as before.
+        val raised = gr.st?.let { it != 0 } ?: !paused
         val updatedTask = task.copy(
             value = newValue,
             done = false,
             doneAt = null,
             doneDay = null,
-            streak = if (task.type == "daily" && (task.streak ?: 0) > 0 && !paused) (task.streak ?: 0) - 1 else task.streak,
+            streak = if (task.type == "daily" && (task.streak ?: 0) > 0 && raised) (task.streak ?: 0) - 1 else task.streak,
             updatedAt = now,
             gr = null,
             history = newHistory,
@@ -335,12 +344,12 @@ object RpgEngine {
      * reps history point (`scored: false`); a scored tap records `scoredUp`, reps and `scored: true`.
      * [atMs] is the history date (Opti `meta.atMs`, or `Date.now()`).
      */
-    fun scoreHabitUp(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long): Pair<CharacterEntity, TaskEntity> {
+    fun scoreHabitUp(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long, zone: ZoneId): Pair<CharacterEntity, TaskEntity> {
         val reps = tapReps(task)
         if (task.difficulty.lowercase() == "log") {
             val updatedTask = task.copy(
                 cUp = task.cUp + 1,
-                history = logHistory(task.history, HistoryPatch(value = task.value, reps = reps, repCounted = true, scored = false), atMs),
+                history = logHistory(task.history, HistoryPatch(value = task.value, reps = reps, repCounted = true, scored = false), atMs, zone),
                 updatedAt = now
             )
             return Pair(character, updatedTask)
@@ -350,7 +359,7 @@ object RpgEngine {
 
         val updatedChar = gainXp(character, r.xp, now).let {
             it.copy(
-                gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
+                gold = jsToFixed2(it.gold + r.gold),
                 mp = it.mp + r.mp
             )
         }
@@ -359,7 +368,7 @@ object RpgEngine {
         val updatedTask = task.copy(
             value = newValue,
             cUp = task.cUp + 1,
-            history = logHistory(task.history, HistoryPatch(value = newValue, scoredUp = 1, reps = reps, repCounted = true, scored = true), atMs),
+            history = logHistory(task.history, HistoryPatch(value = newValue, scoredUp = 1, reps = reps, repCounted = true, scored = true), atMs, zone),
             updatedAt = now
         )
 
@@ -367,11 +376,11 @@ object RpgEngine {
     }
 
     /** app.js:2476-2507 `scoreHabit(id, -1)`. */
-    fun scoreHabitDown(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long): Pair<CharacterEntity, TaskEntity> {
+    fun scoreHabitDown(character: CharacterEntity, task: TaskEntity, now: Long, atMs: Long, zone: ZoneId): Pair<CharacterEntity, TaskEntity> {
         if (task.difficulty.lowercase() == "log") {
             val updatedTask = task.copy(
                 cDown = task.cDown + 1,
-                history = logHistory(task.history, HistoryPatch(value = task.value, reps = tapReps(task), repCounted = true, scored = false), atMs),
+                history = logHistory(task.history, HistoryPatch(value = task.value, reps = tapReps(task), repCounted = true, scored = false), atMs, zone),
                 updatedAt = now
             )
             return Pair(character, updatedTask)
@@ -384,7 +393,7 @@ object RpgEngine {
         val updatedTask = task.copy(
             value = newValue,
             cDown = task.cDown + 1,
-            history = logHistory(task.history, HistoryPatch(value = newValue, scoredDown = 1), atMs),
+            history = logHistory(task.history, HistoryPatch(value = newValue, scoredDown = 1), atMs, zone),
             updatedAt = now
         )
 
@@ -399,96 +408,12 @@ object RpgEngine {
      * HLC stamp [now]. Pre-CR-KT-023 Kotlin wrote no history point here, so Analytics' reps metric
      * never saw bulk reps ([RepsReplay] restores the old ones).
      */
-    fun addReps(task: TaskEntity, n: Int, now: Long, atMs: Long): TaskEntity = task.copy(
+    fun addReps(task: TaskEntity, n: Int, now: Long, atMs: Long, zone: ZoneId): TaskEntity = task.copy(
         cUp = if (n > 0) task.cUp + n else task.cUp,
         cDown = if (n > 0) task.cDown else task.cDown + (-n),
-        history = logHistory(task.history, HistoryPatch(value = task.value, reps = n, repCounted = true, scored = false), atMs),
+        history = logHistory(task.history, HistoryPatch(value = task.value, reps = n, repCounted = true, scored = false), atMs, zone),
         updatedAt = now,
     )
-
-    /**
-     * Opti saveTask counter loops (027e371 app.js:6906-6950): the habit counter edited in the task
-     * editor. [upDelta]/[downDelta] are the user's own +/- in the editor (Opti: sheet copy minus the
-     * open-time baseline `_base`); the task gets [newCUp]/[newCDown]. The returned
-     * [CounterAdjustResult] is the `edit` event's `counter` object (CR-KT-016), Opti `_cXp/_cGold/
-     * _cMp/_cHp`: the reward / damage amounts as computed, NOT the character's clamped change
-     * (`_cGold`/`_cHp` are `+(x).toFixed(2)` after every step; a level change does not count).
-     */
-    fun adjustHabitCounters(
-        character: CharacterEntity,
-        task: TaskEntity,
-        newCUp: Int,
-        newCDown: Int,
-        now: Long,
-        upDelta: Int = newCUp - task.cUp,
-        downDelta: Int = newCDown - task.cDown,
-    ): Triple<CharacterEntity, TaskEntity, CounterAdjustResult> {
-        var currentChar = character
-        var currentValue = task.value
-        var cXp = 0
-        var cGold = 0.0
-        var cMp = 0
-        var cHp = 0.0
-
-        // UP loop
-        if (upDelta > 0) {
-            for (i in 0 until upDelta) {
-                val r = completionReward(task.difficulty, currentValue)
-                currentChar = gainXp(currentChar, r.xp, now).let {
-                    it.copy(
-                        gold = Math.round((it.gold + r.gold) * 100.0) / 100.0,
-                        mp = it.mp + r.mp
-                    )
-                }
-                cXp += r.xp
-                cGold = jsToFixed2(cGold + r.gold)
-                cMp += r.mp
-                currentValue = clamp(currentValue + valueDelta(currentValue), -47.27, 99.0)
-            }
-        } else if (upDelta < 0) {
-            for (i in 0 until -upDelta) {
-                val r = completionReward(task.difficulty, currentValue)
-                val newXp = Math.max(0, currentChar.xp - r.xp)
-                val newGold = Math.max(0.0, Math.round((currentChar.gold - r.gold) * 100.0) / 100.0)
-                val newMp = Math.max(0, currentChar.mp - r.mp)
-                currentChar = currentChar.copy(xp = newXp, gold = newGold, mp = newMp, updatedAt = now)
-                cXp -= r.xp
-                cGold = jsToFixed2(cGold - r.gold)
-                cMp -= r.mp
-                currentValue = clamp(currentValue - valueDelta(currentValue), -47.27, 99.0)
-            }
-        }
-
-        // DOWN loop
-        if (downDelta > 0) {
-            for (i in 0 until downDelta) {
-                val dmg = missDamage(task.difficulty, currentValue)
-                currentChar = takeDamage(currentChar, dmg, now)
-                cHp = jsToFixed2(cHp - dmg)
-                currentValue = clamp(currentValue - valueDelta(currentValue), -47.27, 99.0)
-            }
-        } else if (downDelta < 0) {
-            for (i in 0 until -downDelta) {
-                val heal = missDamage(task.difficulty, currentValue)
-                val newHp = clamp(currentChar.hp + heal, 0.0, currentChar.maxHp)
-                currentChar = currentChar.copy(hp = newHp, updatedAt = now)
-                cHp = jsToFixed2(cHp + heal)
-                currentValue = clamp(currentValue + valueDelta(currentValue), -47.27, 99.0)
-            }
-        }
-
-        if (upDelta == 0 && downDelta == 0 && newCUp == task.cUp && newCDown == task.cDown) {
-            return Triple(character, task, CounterAdjustResult(0, 0.0, 0, 0.0))
-        }
-        val updatedTask = task.copy(
-            cUp = newCUp,
-            cDown = newCDown,
-            value = currentValue,
-            updatedAt = now
-        )
-
-        return Triple(currentChar, updatedTask, CounterAdjustResult(cXp, cGold + 0.0, cMp, cHp + 0.0))
-    }
 
     /** JS `+x.toFixed(2)`: rounds the exact binary value, ties away from zero, `-0` becomes `0`. */
     private fun jsToFixed2(v: Double): Double {
@@ -519,13 +444,13 @@ object RpgEngine {
     )
 
     /**
-     * app.js:2258-2280 `logHistory(t, patch, atMs)`. Same UTC day (`floor(ms/86400000)`, as
-     * Opti) as the last point: merge the listed keys into it (isDue/repeat are NOT merged, as
+     * app.js:2258-2280 `logHistory(t, patch, atMs)`. Same LOCAL day in [zone] (`dayStamp`,
+     * as Opti) as the last point: merge the listed keys into it (isDue/repeat are NOT merged, as
      * Opti); else push `{date, ...patch}` and re-sort by date when the push is out of order.
      */
-    fun logHistory(history: List<TaskHistoryPoint>, patch: HistoryPatch, atMs: Long): List<TaskHistoryPoint> {
+    fun logHistory(history: List<TaskHistoryPoint>, patch: HistoryPatch, atMs: Long, zone: ZoneId): List<TaskHistoryPoint> {
         val now = atMs
-        fun dayOf(ms: Long) = Math.floorDiv(ms, 86_400_000L)
+        fun dayOf(ms: Long) = LocalDay.dayStamp(ms, zone)
         val last = history.lastOrNull()
         if (last != null && dayOf(last.date) == dayOf(now)) {
             val merged = last.copy(
@@ -594,7 +519,40 @@ object RpgEngine {
         put("delta", CanonicalJson.jsonNumber(gr.delta))
     }
 
+    /** What the web stores with a `complete` event besides the typed columns; [t] = the ticked task. */
+    internal fun completePayload(t: TaskEntity): String = buildJsonObject {
+        t.gr?.let { put("reward", rewardJson(it)) }
+        if (t.type == "todo") {
+            put("createdAt", if (t.createdAt == 0L) JsonNull else JsonPrimitive(t.createdAt))
+            put("completedAt", JsonPrimitive(t.completedAt))
+        } else {
+            put("repeat", repeatJson(t))
+            put("checklist", checklistJson(t.checklist) { it.done })
+        }
+    }.toString()
+
+    /** `clawback` of an `uncomplete` event: what the un-tick took back; null = nothing is known. */
+    internal fun clawbackPayload(gr: GrantedReward?): String? = gr?.let {
+        buildJsonObject {
+            put("clawback", buildJsonObject {
+                put("xp", JsonPrimitive(it.xp))
+                put("gold", CanonicalJson.jsonNumber(it.gold))
+                put("mp", JsonPrimitive(it.mp))
+            })
+        }.toString()
+    }
+
     // ------------------------------------------------------------ RYA (app.js:2636-2691)
+
+    /**
+     * F37, web `doneForYesterday(t, nowMs)`: a tick counts for yesterday only if it is of
+     * yesterday or today (or tomorrow: a flight west), not one left from days ago. A tick without
+     * a day (old data) counts, as before.
+     */
+    internal fun doneForYesterday(t: TaskEntity, nowMs: Long, zone: ZoneId): Boolean {
+        val day = t.doneDay?.takeIf { it != 0 } ?: t.doneAt?.takeIf { it != 0L }?.let { LocalDay.dayStamp(it, zone) } ?: return t.done
+        return day in LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, -1, zone), zone)..LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, 1, zone), zone)
+    }
 
     /**
      * app.js:2640-2653 `missedYesterdayDailies()`, with one [nowMs] snapshot: paused → none;
@@ -603,32 +561,35 @@ object RpgEngine {
      */
     fun missedYesterdayDailies(tasks: List<TaskEntity>, pause: PauseState, lastCron: DayStamp, nowMs: Long, zone: ZoneId): List<TaskEntity> {
         if (pause.paused) return emptyList()
-        if (LocalDay.dayStamp(nowMs, zone) <= lastCron) return emptyList()
+        if (LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)) return emptyList()
         val yStamp = LocalDay.dayStamp(LocalDay.localDayDateAtOffset(nowMs, -1, zone), zone)
         if (pause.pausedDays.contains(yStamp)) return emptyList()
         val dow = LocalDay.getDay(nowMs, zone)
-        return tasks.filter { t -> t.type == "daily" && isDailyDueOn(t, (dow + 6) % 7) && !t.done }
+        return tasks.filter { t -> t.type == "daily" && isDailyDueOn(t, (dow + 6) % 7) && !(t.done && doneForYesterday(t, nowMs, zone)) }
     }
 
     data class CreditResult(val character: CharacterEntity, val task: TaskEntity, val log: EventLogEntity)
 
     /**
-     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done, or a daily not due
-     * yesterday). Reward as completeTask, realized value delta in `_gr`, `doneAt` = LOCAL noon of
+     * app.js:2667-2691 `creditYesterday(t)`: null = not credited (done for yesterday, already credited for
+     * yesterday on another device, or a daily not due yesterday). Reward as completeTask, realized value delta in `_gr`, `doneAt` = LOCAL noon of
      * yesterday, `doneDay` = that day, `missedOn` cleared, streak +1 unless [paused], and a
-     * backdated history point (a plain push, as Opti). [nowMs] = the commit-time clock (§5.0 B12).
+     * backdated history point (a plain push, as Opti; a synced miss of yesterday gives way).
+     * [nowMs] = the commit-time clock (§5.0 B12). F54: when [lastCron] says the day was closed
+     * meanwhile, no cron takes the tick off any more, so the daily is stored open for today.
      */
-    fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId): CreditResult? {
-        if (task.done) return null
+    fun creditYesterday(character: CharacterEntity, task: TaskEntity, paused: Boolean, nowMs: Long, now: Long, zone: ZoneId, lastCron: DayStamp = 0): CreditResult? {
+        val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
+        val yStamp = LocalDay.dayStamp(yMs, zone)
+        if (doneForYesterday(task, nowMs, zone)) return null
         if (task.type == "daily" && !isDailyDueOn(task, (LocalDay.getDay(nowMs, zone) + 6) % 7)) return null
         val r = completionReward(task.difficulty, task.value)
         val delta = valueDelta(task.value)
         val char = gainXp(character, r.xp, now).let {
-            it.copy(gold = Math.round((it.gold + r.gold) * 100.0) / 100.0, mp = it.mp + r.mp)
+            it.copy(gold = jsToFixed2(it.gold + r.gold), mp = it.mp + r.mp)
         }
         val newValue = clamp(task.value + delta, -47.27, 99.0)
         val realized = newValue - task.value
-        val yMs = LocalDay.localDayDateAtOffset(nowMs, -1, zone)
         val gr = GrantedReward(r.xp, r.gold, r.mp, realized)
         val streak = if (!paused) (task.streak ?: 0) + 1 else task.streak
         val cl = task.checklist
@@ -641,16 +602,20 @@ object RpgEngine {
             repeat = task.repeat ?: emptyList(),
             checklist = if (cl.isNotEmpty()) cl.map { snapItem(it, true) } else null,
         )
+        val last = task.history.lastOrNull()
+        val syncedMiss = last != null && last.completed == false && LocalDay.dayStamp(last.date, zone) == yStamp
+        val closed = LocalDay.dayStamp(nowMs, zone) <= LocalDay.cronDay(lastCron, nowMs, zone)
         val updated = task.copy(
             value = newValue,
-            done = true,
+            done = !closed,
+            checklist = if (closed) cl.map { it.copy(done = false) } else cl,
             updatedAt = now,
             doneAt = yMs,
-            doneDay = LocalDay.dayStamp(yMs, zone),
+            doneDay = yStamp,
             missedOn = null,
-            gr = gr,
+            gr = gr.copy(st = if (paused) 0 else 1), // F32, as in [completeTask]
             streak = streak,
-            history = task.history + point,
+            history = (if (syncedMiss) task.history.dropLast(1) else task.history) + point,
         )
         val log = EventLogEntity(
             timestamp = nowMs,
@@ -703,14 +668,15 @@ object RpgEngine {
      */
     fun runCron(input: CronInput, today: DayStamp, pause: PauseState): CronOutput {
         val c0 = input.character
-        if (today <= input.lastCron) {
+        val prevCron = LocalDay.cronDay(input.lastCron, input.nowMs, input.zone)
+        if (today <= prevCron) {
             return CronOutput(false, c0, input.tasks, emptyList(), pause, null, 0.0)
         }
-        val prevCron = input.lastCron
         fun resetDaily(t: TaskEntity): TaskEntity =
             if (t.type == "daily") t.copy(done = false, checklist = t.checklist.map { it.copy(done = false) }) else t
         fun resetHabit(t: TaskEntity): TaskEntity =
-            if (t.type == "habit" && Week.periodBoundaryCrossed(t.resetFreq ?: "daily", prevCron, input.nowMs, input.zone)) {
+            // F28: a tap of the new period came before this cron and has started the count already.
+            if (t.type == "habit" && t.cResetOn != today && Week.periodBoundaryCrossed(t.resetFreq ?: "daily", prevCron, input.nowMs, input.zone)) {
                 t.copy(cUp = 0, cDown = 0, cResetOn = today)
             } else t
         val todayStr = today.toString()
@@ -732,7 +698,7 @@ object RpgEngine {
                 "habit" -> resetHabit(t0)
                 "daily" -> {
                     var t = t0
-                    if (isDailyDueOn(t, (dow + 6) % 7) && !t.done && !cov) {
+                    if (isDailyDueOn(t, (dow + 6) % 7) && !(t.done && doneForYesterday(t, input.nowMs, input.zone)) && !cov) {
                         val dmg = missDamage(t.difficulty, t.value)
                         totalDmg += dmg
                         val newValue = clamp(t.value - valueDelta(t.value), -47.27, 99.0)
@@ -740,7 +706,7 @@ object RpgEngine {
                             value = newValue,
                             streak = 0,
                             missedOn = yesterdayStamp,
-                            history = logHistory(t.history, HistoryPatch(value = newValue, completed = false, isDue = true, repeat = t.repeat ?: emptyList()), yNoon)
+                            history = logHistory(t.history, HistoryPatch(value = newValue, completed = false, isDue = true, repeat = t.repeat ?: emptyList()), yNoon, input.zone)
                         )
                         logs.add(EventLogEntity(
                             timestamp = input.nowMs,

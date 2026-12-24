@@ -23,7 +23,8 @@ sealed interface SyncResult {
     /** The D7 real-account interlock refused the linked account; 0 requests. */
     object InterlockRefused : SyncResult { override fun toString() = "InterlockRefused" }
 
-    data class Error(val kind: ErrorKind, val msg: String) : SyncResult
+    /** [transient]: network, 429 or 5xx; the scheduler tries once more a little later. */
+    data class Error(val kind: ErrorKind, val msg: String, val transient: Boolean = false) : SyncResult
 }
 
 enum class ErrorKind {

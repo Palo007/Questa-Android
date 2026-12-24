@@ -13,16 +13,20 @@ import com.example.data.sync.SyncClocks
 import com.example.data.sync.SyncDataStore
 import com.example.data.sync.SyncRoundStep
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * WP-8.7 (PX-56, SY-55) -- Opti `syncEventsDeleteDevice(devId)` (sync.js:3621-3630): list
  * `/events` and delete every file whose parsed device is [deviceId]. A foreign file, a
  * conflict copy (unparsed name) and a device whose id merely starts with [deviceId] are never
  * touched. One failed delete does not stop the rest; a list failure throws (callers ignore it).
- * An empty [deviceId] is a no-op.
+ * An empty [deviceId] is a no-op. False = at least one file is still there.
  */
-suspend fun purgeOwnEventFiles(remote: EventsRemote, deviceId: String) {
-    if (deviceId.isEmpty()) return
+suspend fun purgeOwnEventFiles(remote: EventsRemote, deviceId: String): Boolean {
+    if (deviceId.isEmpty()) return true
+    var all = true
     for (ent in remote.listEvents()) {
         val parsed = EventSyncEngine.evtParseFileName(ent.name)
         if (parsed != null && parsed.first == deviceId) {
@@ -31,17 +35,18 @@ suspend fun purgeOwnEventFiles(remote: EventsRemote, deviceId: String) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // best effort (sync.js:3627)
+                all = false
             }
         }
     }
+    return all
 }
 
 /**
  * WP-8.7 -- the EVENTS round step (replaces SyncManager's built-in one through `roundSteps`).
  *
  * 1. PX-56 consumer: a PENDING_PURGE_DEV left by a reset while disconnected (8.9) is read and
- *    removed, then that device's files are purged, errors ignored. Opti does this on the OAuth
+ *    removed, then that device's files are purged; if that fails it stays, and no event goes up. Opti does this on the OAuth
  *    return, before its first round (sync.js:272-279); here it is the first linked round that
  *    reaches EVENTS (guess, see WP-8.7 notes).
  * 2. Opti `syncEventsSync` (sync.js:3635-3645): push, then pull; any failure lands in lastError
@@ -73,31 +78,45 @@ class EventsStep(
 
     override suspend fun run(r: RoundContext): StepResult {
         val remote = remoteFor(r.accessToken)
-        consumePendingPurge(remote)
+        // A blocked upload (Dropbox full, say) is no reason not to load.
+        var error: Exception? = null
+        try {
+            // Nothing goes up before the old files are gone: the next try would delete it with them.
+            if (!consumePendingPurge(remote)) throw IOException("old event files could not be deleted")
+            // The one alarm for a lost event log: it stays in the sync status, a toast alone is easily missed.
+            pusher.push(remote).toast?.let { toast(it); saveLastError(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e
+        }
         return try {
-            val report = pusher.push(remote)
-            report.toast?.let { toast(it) }
             puller.pull(remote)
+            error?.let { throw it }
             StepResult.Continue
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = "event sync failed: " + (e.message ?: e.toString())
+            val msg = "event sync failed: " + ((error ?: e).message ?: (error ?: e).toString())
             try { saveLastError(msg) } catch (e2: CancellationException) { throw e2 } catch (e2: Exception) { }
             StepResult.Failed(msg)
         }
     }
 
-    /** Read-and-remove, then purge; the purge's own failure is ignored (Opti `.catch(function(){})`). */
-    suspend fun consumePendingPurge(remote: EventsRemote) {
+    /** Purges what a reset left behind. False = not all is gone, the next round tries again. */
+    suspend fun consumePendingPurge(remote: EventsRemote): Boolean {
         val pend = try { cfg.takePendingPurgeDev() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        if (pend.isNullOrEmpty()) return
+        if (pend.isNullOrEmpty()) return true
+        var done = false
         try {
-            purgeOwnEventFiles(remote, pend)
+            done = purgeOwnEventFiles(remote, pend)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+        } finally {
+            if (!done) withContext(NonCancellable) { cfg.setPendingPurgeDev(pend) }
         }
+        return done
     }
 
     companion object {

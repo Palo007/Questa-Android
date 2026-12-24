@@ -20,6 +20,7 @@ import com.example.data.sync.auth.DropboxConfig
 import com.example.data.sync.auth.DropboxOAuth
 import com.example.data.sync.auth.SecureTokenStore
 import com.example.data.sync.auth.TokenMigration
+import com.example.data.sync.clearConnectionMarks
 import com.example.data.sync.syncDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +155,8 @@ class InstallStamp(private val file: File) {
     fun write(value: String) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(value)
+        // Forced to the disk: an empty stamp after a power loss would read as a copy from another phone.
+        java.io.FileOutputStream(tmp).use { it.write(value.toByteArray()); it.fd.sync() }
         if (!tmp.renameTo(file)) {
             file.delete()
             if (!tmp.renameTo(file)) throw java.io.IOException("install stamp rename failed")
@@ -324,14 +326,7 @@ class StartupMigrationRunner(
             p.remove(SyncKeys.ACCOUNT_ID)
             p[SyncKeys.AUTH_STATE] = AuthState.NOT_LINKED.name
             // Cursors of the OLD device's event files: the new id starts clean.
-            p.remove(SyncDataStore.EVT_LAST_UPLOAD_TS)
-            p.remove(SyncDataStore.EVT_FILE_REVS)
-            p.remove(SyncDataStore.EVT_LAST_PULL_AT)
-            p.remove(SyncKeys.EVT_FULL_SCAN_AT)
-            p.remove(SyncKeys.EVT_BAD_REVS)
-            p.remove(SyncKeys.EVT_FULL_PUSH_AT)
-            p.remove(SyncKeys.EVT_FILE_COUNTS)
-            p.remove(SyncKeys.EVT_PUSH_BLOCKED)
+            clearConnectionMarks(p)
             // A pending purge names the OLD id, whose files the old phone may still own.
             p.remove(SyncKeys.PENDING_PURGE_DEV)
         }

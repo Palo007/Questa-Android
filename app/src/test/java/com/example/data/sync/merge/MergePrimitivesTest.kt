@@ -37,7 +37,7 @@ class MergePrimitivesTest {
 
     // ---- PauseMerge (sync.js :2178-2191)
 
-    @Test fun pause_tie_goes_to_local_and_at_is_raw_max() {
+    @Test fun pause_tie_goes_to_paused_and_at_is_raw_max() {
         val l = obj("""{"paused":true,"pausedDays":[3],"at":100}""")
         val r = obj("""{"paused":false,"pausedDays":[1,3,"x",2],"at":100}""")
         assertEquals("""{"at":100,"paused":true,"pausedDays":[1,2,3]}""", stable(PauseMerge.merge(null, l, r, 10_000L)))
@@ -152,10 +152,15 @@ class MergePrimitivesTest {
         assertEquals(8.0, MergeTestSupport.num(one, "cUp"), 0.0)
         val both = CounterAccumulate.accumulate(b, t("""{"cUp":8,"cResetOn":20260901}"""), t("""{"cUp":7,"cResetOn":20260901}"""), b, "a", "b", 20260924)
         assertEquals(5.0, MergeTestSupport.num(both, "cUp"), 0.0)
-        // local reset since base: its whole value is new taps, base no longer carried
+        // F23: only the local side reset: its count is the new period's; the other side's taps
+        // are the old period's (2 + 2 = 4 before), whichever side is the local one
         val reset = CounterAccumulate.accumulate(b, t("""{"cUp":2,"cResetOn":20260924}"""), t("""{"cUp":12,"cResetOn":20260901}"""), b, "a", "b", 20260924)
-        assertEquals(4.0, MergeTestSupport.num(reset, "cUp"), 0.0)
+        assertEquals(2.0, MergeTestSupport.num(reset, "cUp"), 0.0)
         assertEquals(20260924.0, MergeTestSupport.num(reset, "cResetOn"), 0.0)
+        val other = CounterAccumulate.accumulate(b, t("""{"cUp":12,"cResetOn":20260901}"""), t("""{"cUp":2,"cResetOn":20260924}"""), b, "b", "a", 20260924)
+        assertEquals(2.0, MergeTestSupport.num(other, "cUp"), 0.0)
+        val bothReset = CounterAccumulate.accumulate(b, t("""{"cUp":2,"cResetOn":20260924}"""), t("""{"cUp":3,"cResetOn":20260924}"""), b, "a", "b", 20260924)
+        assertEquals(5.0, MergeTestSupport.num(bothReset, "cUp"), 0.0)
     }
 
     @Test fun future_cResetOn_is_dropped_before_the_max() {

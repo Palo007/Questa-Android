@@ -84,11 +84,50 @@ internal object ImportStamper {
         return JsonObject(out)
     }
 
-    private fun rows(e: JsonElement?): List<JsonObject> = (e as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
-
     /** Very old records have no updatedAt; the PWA's migrate() takes createdAt. */
     private fun dated(r: JsonObject): JsonObject =
         if (Js.truthy(r["updatedAt"]) || !Js.truthy(r["createdAt"])) r else JsonObject(r + ("updatedAt" to r.getValue("createdAt")))
-
-    private fun idOf(r: JsonObject): String? = (r["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
 }
+
+/**
+ * F73: a forced state has to hold. The other devices have newer stamps for what was pushed away, and
+ * their next ordinary sync brought it back. So what differs from Dropbox counts as edited now, and
+ * what only Dropbox has as deleted now. What another device edits after this still wins.
+ */
+internal object ForcedStamper {
+
+    /** [mine] is the state of this device, [was] the one it replaces (null = none, or a damaged one). */
+    fun stamp(mine: JsonObject, was: JsonObject?, now: () -> Long): JsonObject {
+        val out = LinkedHashMap<String, JsonElement>(mine)
+        val gone = LinkedHashMap<String, JsonObject>()
+        rows(mine["deletions"]).forEach { d -> idOf(d)?.let { gone[it] = d } }
+        fun list(new: JsonElement?, old: JsonElement?): JsonArray {
+            val there = rows(old).associateBy { idOf(it) }
+            val here = rows(new).map { idOf(it) }.toSet()
+            for (id in there.keys) if (id != null && id !in here) {
+                gone[id] = buildJsonObject { put("id", JsonPrimitive(id)); put("at", JsonPrimitive(now())) }
+            }
+            return JsonArray(rows(new).map { if (same(it, there[idOf(it)])) it else JsonObject(it + ("updatedAt" to JsonPrimitive(now()))) })
+        }
+        for (k in listOf("tasks", "rewards", "tags")) out[k] = list(mine[k], was?.get(k))
+        (mine["an"] as? JsonObject)?.let { an ->
+            val old = was?.get("an") as? JsonObject
+            out["an"] = JsonObject(an + listOf("views", "metrics").associateWith { list(an[it], old?.get(it)) })
+        }
+        (mine["char"] as? JsonObject)?.let { if (!same(it, was?.get("char"))) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(now()))) }
+        (mine["pause"] as? JsonObject)?.let {
+            val old = was?.get("pause") as? JsonObject
+            if (Js.truthy(it["paused"]) != Js.truthy(old?.get("paused")) || !same(it["pausedDays"], old?.get("pausedDays") ?: JsonArray(emptyList()))) {
+                out["pause"] = JsonObject(it + ("at" to JsonPrimitive(now())))
+            }
+        }
+        out["deletions"] = JsonArray(gone.values.toList())
+        return JsonObject(out)
+    }
+
+    private fun same(a: JsonElement?, b: JsonElement?) = b != null && StableJson.deepEqual(a, b)
+}
+
+private fun rows(e: JsonElement?): List<JsonObject> = (e as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
+
+private fun idOf(r: JsonObject): String? = (r["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content

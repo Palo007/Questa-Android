@@ -72,7 +72,7 @@ class TwoClientConvergenceTest {
             hlc = com.example.data.clock.DefaultHlcClock(seed = 0L, persist = {}),
         )
         val tokens = com.example.data.sync.auth.InMemorySecureTokenStore()
-        val syncManager: SyncManager = SyncManager(context, repository, syncDataStore, null, tokens)
+        val syncManager: SyncManager = SyncManager(context, repository, syncDataStore, tokens)
         // WP-8.9 (PX-111): a device with no base facing an existing remote gets the first-connect
         // choice, not a merge. "Pull from Dropbox" = this force pull (QuestaApplication wiring).
         val forceOps = ForceOpsEngine(syncManager, syncDataStore, { syncManager.buildLocalSnapshot() }, { true },

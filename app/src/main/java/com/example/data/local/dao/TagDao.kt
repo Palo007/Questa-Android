@@ -30,6 +30,9 @@ interface TagDao {
     @Delete
     suspend fun deleteTagInternal(tag: TagEntity)
 
+    @Query("UPDATE tags SET orderIndex = :at WHERE id = :id AND orderIndex <> :at")
+    suspend fun updateOrderIndex(id: String, at: Long)
+
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun deleteTagByIdInternal(id: String)
 

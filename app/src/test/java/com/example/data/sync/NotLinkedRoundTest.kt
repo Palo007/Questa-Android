@@ -1,5 +1,10 @@
 package com.example.data.sync
 
+import com.example.data.sync.auth.AuthState
+import com.example.data.sync.auth.DropboxConfig
+import com.example.data.sync.auth.DropboxOAuth
+import com.example.data.sync.auth.FakeTokenEndpoint
+import com.example.data.sync.auth.SecureTokenStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -37,6 +42,57 @@ class NotLinkedRoundTest : RoundTestBase() {
         assertTrue("got $r", r is SyncResult.Error && r.kind == ErrorKind.NOT_LINKED)
         assertEquals(0, fake.requests.size)
         assertNull(d.syncDataStore.lastSyncError.first())
+    }
+
+    @Test fun linkedButTheLoginCannotBeRead_isAVisibleError() = runBlocking {
+        val d = device()
+        d.link()
+        d.tokens.clear() // read() is null, as after a Keystore error
+        assertTrue(d.manager.sync() is SyncResult.Error)
+        assertEquals(0, fake.requests.size)
+        assertEquals(SyncManager.LOGIN_UNREADABLE_MESSAGE, d.syncDataStore.lastSyncError.first())
+        assertEquals("it can be temporary", AuthState.LINKED, d.syncDataStore.authState.first())
+    }
+
+    @Test fun loginThatCannotBeRenewedNow_saysSo_andIsTransient() = runBlocking {
+        val endpoint = FakeTokenEndpoint() // no answer queued: 500
+        val d = RoundDevice(context, "dev-r", oauth = DropboxOAuth(http = endpoint.client))
+        try {
+            d.link()
+            d.tokens.write(d.tokens.read()!!.copy(expiresAtMs = 0L))
+            val r = d.manager.sync()
+            assertTrue("got $r", r is SyncResult.Error && r.kind == ErrorKind.HTTP && r.transient)
+            assertEquals(1, endpoint.tokenCalls())
+            assertTrue(d.syncDataStore.lastSyncError.first()!!.startsWith("Dropbox login could not be renewed: 500"))
+            assertEquals(AuthState.LINKED, d.syncDataStore.authState.first())
+        } finally {
+            d.close()
+        }
+    }
+
+    @Test fun appKeyNotLoadedYet_keepsTheLogin() = runBlocking {
+        val d = device()
+        d.link()
+        DropboxConfig.setCacheForTests("")
+        assertTrue(d.manager.sync() is SyncResult.Error)
+        assertEquals(0, fake.requests.size)
+        assertEquals(AuthState.LINKED, d.syncDataStore.authState.first())
+        assertTrue(d.syncDataStore.isDropboxEnabled.first())
+    }
+
+    @Test fun disconnect_turnsSyncOffBeforeTheLoginGoes() = runBlocking {
+        val d = device()
+        d.link()
+        var onAtClear: Boolean? = null
+        val store = object : SecureTokenStore by d.tokens {
+            override suspend fun clear() {
+                onAtClear = d.syncDataStore.isDropboxEnabled.first()
+                d.tokens.clear()
+            }
+        }
+        val endpoint = FakeTokenEndpoint()
+        SyncManager(context, d.repository, d.syncDataStore, store, DropboxOAuth(http = endpoint.client), hlcClock = d.hlc).disconnect()
+        assertEquals(false, onAtClear)
     }
 
     @Test fun linkedUnknownAccount_isStillRefused_zeroRequests_errorStored() = runBlocking {

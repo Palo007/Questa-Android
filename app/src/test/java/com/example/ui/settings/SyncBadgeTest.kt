@@ -34,6 +34,11 @@ class SyncBadgeTest {
 
     @Test fun editEqualLast_isHidden() = assertEquals(SyncBadgeMode.HIDDEN, mode(edit = t, last = t, now = t + 2))
 
+    @Test fun reconnectRequired_isRed_althoughSyncIsOff() =
+        assertEquals(SyncBadgeMode.ERROR, syncBadgeFrom(false, null, t, "reconnect required", t + 1, reconnectRequired = true).mode)
+
+    @Test fun afterADisconnect_isHidden() = assertEquals(SyncBadgeMode.HIDDEN, mode(enabled = false, edit = t + 1, last = t, now = t + 2))
+
     @Test fun editAfterLast_noError_isOrange() = assertEquals("T7a", SyncBadgeMode.UNSYNCED, mode(edit = t + 1, last = t, now = t + 2))
 
     @Test fun editAfterLast_withError_isRed() = assertEquals("T10g", SyncBadgeMode.ERROR, mode(edit = t + 1, last = t, err = "boom", now = t + 2))

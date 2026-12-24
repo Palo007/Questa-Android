@@ -1,10 +1,15 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.boot.BootGate
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.RoundDevice
+import com.example.data.sync.SyncDataStore
+import com.example.data.sync.SyncKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -123,6 +129,35 @@ class ApplyHabitTapOutcomesTest : TapTestBase() {
     }
 }
 
+/** F28: a tap before the answer to "what about yesterday?" counts for the new period, and the cron keeps it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TapBeforeTheCronTest : TapTestBase() {
+    private suspend fun seed(freq: String?) {
+        repo.insertCharacter(repo.getCharacterSync().copy(lastCron = "20260924"))
+        repo.insertTask(h1().copy(cUp = 4, resetFreq = freq))
+    }
+
+    @Test fun dailyCounter_startsAtTheTap_andSurvivesTheCron() = runBlocking {
+        seed(null)
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("p1"), at(25, 12), ZONE) { false })
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("p2"), at(25, 12), ZONE) { false })
+        assertEquals("yesterday's 4 are not in it", 2, h1().cUp)
+        assertTrue(repo.runCron(at(25, 13)))
+        assertEquals("the cron leaves today's taps", 2, h1().cUp)
+        assertTrue(repo.runCron(at(26, 13)))
+        assertEquals("the next day resets as always", 0, h1().cUp)
+    }
+
+    @Test fun weeklyCounter_inTheSameWeek_goesOn() = runBlocking {
+        seed("weekly") // 24 and 25 September 2026: Thursday, Friday
+        assertEquals(TapResult.APPLIED, repo.applyHabitTap(rec("w1"), at(25, 12), ZONE) { false })
+        assertEquals(5, h1().cUp)
+        assertTrue(repo.runCron(at(25, 13)))
+        assertEquals(5, h1().cUp)
+    }
+}
+
 /** WP-8.6 card: NearMidnightTapTest (D23: the day is judged on the PHYSICAL clock, not the HLC). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -164,11 +199,35 @@ class LocalTapQueueTest : TapTestBase() {
         val bad = rec("x")
         assertEquals(TapResult.ERROR, q.enqueue(bad))
         assertEquals(1, q.pending().size)
-        assertEquals(TapResult.ERROR, q.drain(at(25, 12)).single().second)
+        assertEquals(TapResult.ERROR, q.drain(at(25, 12, 10)).single().second)
         assertEquals(1, q.pending().size)
-        assertEquals(TapResult.ERROR, q.drain(at(25, 12)).single().second)
+        assertEquals(TapResult.ERROR, q.drain(at(25, 12, 20)).single().second)
         assertTrue("dropped after 3 attempts", q.pending().isEmpty())
         assertEquals(1, repo.allLogs.first().count { it.kind == "tapError" && it.synthetic })
+    }
+
+    /** Every tap and every round drains: with a full storage three tries passed in a second. */
+    @Test fun triesInQuickSuccession_countAsOne() = runBlocking {
+        var storageFull = true
+        val q = LocalTapQueue(dev.syncDataStore, repo, { ZONE }, { at(25, 12) },
+            apply = { r, n -> if (storageFull) TapResult.ERROR else repo.applyHabitTap(r, n, ZONE) { false } })
+        q.enqueue(rec("x"), at(25, 12))
+        for (s in 1..4) q.drain(at(25, 12, 0, s))
+        assertEquals("still waiting", 1, q.pending().size)
+        storageFull = false
+        assertEquals(TapResult.APPLIED, q.drain(at(25, 12, 1)).single().second)
+        assertEquals(1, h1().cUp)
+    }
+
+    @Test fun anUnreadableList_isKeptAside_andTheNextTapCounts() = runBlocking {
+        val broken = "[{\"rec\":{\"id\":\"old\""
+        dev.syncDataStore.updatePendingTaps { broken }
+        val q = LocalTapQueue(dev.syncDataStore, repo, { ZONE }, { at(25, 12) }, apply = { r, n -> repo.applyHabitTap(r, n, ZONE) { false } })
+        assertEquals(TapResult.APPLIED, q.enqueue(rec("new")))
+        assertEquals(1, h1().cUp)
+        assertEquals(broken, dev.syncDataStore.dataStore.data.first()[SyncKeys.PENDING_TAPS_UNREADABLE])
+        q.drain(at(25, 12))
+        assertEquals("told once", 1, repo.allLogs.first().count { it.kind == "tapError" && it.synthetic })
     }
 
     @Test fun appliedEventOnlyUnknownAlreadyApplied_areDropped() = runBlocking {
@@ -186,5 +245,61 @@ class LocalTapQueueTest : TapTestBase() {
         BootGate.bootStartDay(configured = true, barrierDone = true)
         q.enqueue(rec("dup")); q.enqueue(rec("dup"))
         assertEquals(1, q.pending().size)
+    }
+}
+
+/** One action of the user marks the local save once, after the commit; a rolled back one never. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SaveIsMarkedOnceTest : TapTestBase() {
+    private val file = File.createTempFile("ds_count", ".preferences_pb").also { it.delete() }
+
+    /** Counts the edits that move localSavedAt: each one writes the whole settings file. */
+    private class Counting(private val real: DataStore<Preferences>) : DataStore<Preferences> {
+        @Volatile var marks = 0
+        override val data get() = real.data
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = real.updateData { old ->
+            val next = transform(old)
+            if (next[SyncDataStore.LOCAL_SAVED_AT] != old[SyncDataStore.LOCAL_SAVED_AT]) marks++
+            next
+        }
+    }
+
+    private val store = Counting(PreferenceDataStoreFactory.create(produceFile = { file }))
+    private val counted by lazy {
+        val db = dev.db
+        RpgRepository(
+            db.characterDao(), db.taskDao(), db.rewardDao(), db.eventLogDao(), db.tagDao(), db.deviceDao(),
+            db.charHistoryDao(), db.tombstoneDao(), db.customViewDao(), db.snapshotExtrasDao(), db.metricsExtrasDao(),
+            SyncDataStore(context, store), db, dev.hlc
+        )
+    }
+
+    @After fun deleteFile() { file.delete() }
+
+    @Test fun aTap_marksOnce_aRolledBackTap_never() = runBlocking {
+        counted.getCharacterSync()
+        store.marks = 0
+        assertEquals(TapResult.APPLIED, counted.applyHabitTap(rec("a"), at(25, 12), ZONE) { false })
+        assertEquals(1, store.marks)
+        assertEquals(TapResult.EVENT_ONLY, counted.applyHabitTap(rec("b", ts = at(24, 8)), at(25, 12), ZONE) { false })
+        assertEquals(2, store.marks)
+        val noRise: suspend (TaskEntity, Int, String, Long, String, String) -> TaskEntity = { t, d, u, ts, s, dv ->
+            counted.scoreHabitTapped(t, d, u, ts, s, dv)
+            t
+        }
+        assertEquals(TapResult.ERROR, counted.applyHabitTapWith(rec("c"), at(25, 12), ZONE, { false }, noRise))
+        assertEquals("nothing was saved", 2, store.marks)
+    }
+
+    @Test fun manyRowsInOneUserEdit_markOnce() = runBlocking {
+        store.marks = 0
+        counted.userEdit {
+            counted.getAllTasksSync().forEachIndexed { i, t -> counted.updateTask(t.copy(orderIndex = 10L + i)) }
+            true
+        }
+        assertEquals(1, store.marks)
+        counted.userEdit { false }
+        assertEquals("nothing written, nothing marked", 1, store.marks)
     }
 }

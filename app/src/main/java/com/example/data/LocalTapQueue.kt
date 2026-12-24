@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.time.ZoneId
@@ -20,7 +21,8 @@ import java.time.ZoneId
  * end of every settled round (`SyncManager.tapQueue`).
  * - keeps GATED;
  * - keeps ERROR with `attempts + 1`, and drops it after [MAX_ATTEMPTS] with a synthetic
- *   diagnostic event `tapError`;
+ *   diagnostic event `tapError`. Tries closer than [ATTEMPT_PAUSE_MS] count as one: every tap and
+ *   every round drains, so a full storage used up all of them within seconds;
  * - drops APPLIED / EVENT_ONLY / UNKNOWN / ALREADY_APPLIED (m5).
  */
 class LocalTapQueue(
@@ -32,19 +34,44 @@ class LocalTapQueue(
     private val apply: suspend (TapRecord, Long) -> TapResult = { r, n -> repo.applyHabitTap(r, n, zone()) },
 ) {
     @Serializable
-    internal data class Pending(val rec: TapRecord, val attempts: Int = 0)
+    internal data class Pending(val rec: TapRecord, val attempts: Int = 0, /** When an attempt was last counted. */ val lastTry: Long = 0)
 
     private val drainLock = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
     private val listSer = ListSerializer(Pending.serializer())
 
-    private fun decode(raw: String?): List<Pending> =
-        if (raw.isNullOrEmpty()) emptyList() else try { json.decodeFromString(listSer, raw) } catch (e: Exception) { emptyList() }
+    private fun decodeOrNull(raw: String?): List<Pending>? =
+        if (raw.isNullOrEmpty()) emptyList() else try { json.decodeFromString(listSer, raw) } catch (e: Exception) { null }
+
+    private fun decode(raw: String?): List<Pending> = decodeOrNull(raw) ?: emptyList()
+
+    /** A list that cannot be read is kept under its own key; the next tap would overwrite it. */
+    private suspend fun setUnreadableAside() {
+        val raw = ds.pendingTapsRaw() ?: return
+        if (decodeOrNull(raw) == null && ds.setPendingTapsAside(raw)) tapError(null) { put("unreadable", JsonPrimitive(true)) }
+    }
+
+    private suspend fun tapError(habitId: String?, details: JsonObjectBuilder.() -> Unit) {
+        try {
+            repo.insertLog(EventLogEntity(
+                timestamp = physicalNow(),
+                kind = "tapError",
+                taskId = habitId,
+                synthetic = true,
+                payloadJson = buildJsonObject(details).toString()
+            ))
+        } catch (e: Exception) {
+            // The tap is lost either way, but a silent drop looks like the tap never happened,
+            // so leave a trace behind for logcat.
+            Log.w(TAG, "could not record tapError for $habitId", e)
+        }
+    }
 
     private fun encode(list: List<Pending>): String? = if (list.isEmpty()) null else json.encodeToString(listSer, list)
 
     /** Queues [rec] (once per id) and drains at once. Returns [rec]'s outcome of that drain. */
     suspend fun enqueue(rec: TapRecord, nowMs: Long = physicalNow()): TapResult {
+        setUnreadableAside()
         ds.updatePendingTaps { raw ->
             val cur = decode(raw)
             if (cur.any { it.rec.id == rec.id }) raw else encode(cur + Pending(rec))
@@ -54,6 +81,7 @@ class LocalTapQueue(
 
     /** Applies every pending tap once, in queue order. */
     suspend fun drain(nowMs: Long): List<Pair<TapRecord, TapResult>> = drainLock.withLock {
+        setUnreadableAside()
         val snapshot = decode(ds.pendingTapsRaw())
         if (snapshot.isEmpty()) return@withLock emptyList()
         val out = ArrayList<Pair<TapRecord, TapResult>>(snapshot.size)
@@ -63,30 +91,22 @@ class LocalTapQueue(
             out += p.rec to r
             next[p.rec.id] = when (r) {
                 TapResult.GATED -> p
-                TapResult.ERROR -> {
+                // A clock that was set back counts, too; else the tap would wait for it.
+                TapResult.ERROR -> if (nowMs - p.lastTry in 0 until ATTEMPT_PAUSE_MS) p else {
                     val attempts = p.attempts + 1
                     if (attempts >= MAX_ATTEMPTS) {
-                        try {
-                            repo.insertLog(EventLogEntity(
-                                timestamp = physicalNow(),
-                                kind = "tapError",
-                                taskId = p.rec.habitId,
-                                synthetic = true,
-                                payloadJson = buildJsonObject {
-                                    put("tapId", JsonPrimitive(p.rec.id))
-                                    put("attempts", JsonPrimitive(attempts))
-                                }.toString()
-                            ))
-                        } catch (e: Exception) {
-                            // The tap is dropped either way (the queue drops it at MAX_ATTEMPTS),
-                            // but a silent drop of a launcher tap is indistinguishable from the
-                            // tap never happening, so leave a trace behind for logcat.
-                            Log.w(TAG, "could not record tapError for ${p.rec.habitId}; tap dropped", e)
+                        tapError(p.rec.habitId) {
+                            put("tapId", JsonPrimitive(p.rec.id))
+                            put("attempts", JsonPrimitive(attempts))
                         }
                         null
-                    } else p.copy(attempts = attempts)
+                    } else p.copy(attempts = attempts, lastTry = nowMs)
                 }
-                else -> null
+                else -> {
+                    // It keeps its own time: if later events are uploaded already, its month has to go up again.
+                    ds.lowerEvtLastUploadTs(p.rec.ts - 1)
+                    null
+                }
             }
         }
         // One edit: taps enqueued while this drain ran are kept as they are.
@@ -101,6 +121,7 @@ class LocalTapQueue(
 
     companion object {
         const val MAX_ATTEMPTS = 3
+        const val ATTEMPT_PAUSE_MS = 10 * 60_000L
         private const val TAG = "LocalTapQueue"
     }
 }

@@ -15,6 +15,7 @@ import com.example.QuestaApplication
 import com.example.data.boot.BootGate
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.ExportSections
 import com.example.data.sync.FirstConnectChoice
@@ -38,6 +39,8 @@ import com.example.reminders.AndroidReminderNotifier
 import com.example.reminders.ReminderPayload
 import com.example.startup.StartupMigrations
 import com.example.ui.CardPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -68,6 +71,10 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override val saveBtnTop: Flow<Boolean> = store.isSaveButtonTop
     override val notificationsEnabled: Flow<Boolean> = prefs.data.map { it[SyncKeys.NOTIFICATIONS_ENABLED] ?: false }
     override val lastExportTs: Flow<Long> = store.lastExportTs
+    override val safetyCopy: Flow<SafetyCopies.Copy?> get() = app.safetyCopies.latest
+    override suspend fun safetyCopyText(): String = withContext(Dispatchers.IO) {
+        app.safetyCopies.all().firstOrNull()?.file?.readText() ?: throw java.io.IOException("There is no safety copy")
+    }
     override val startupStatus: Flow<String?> = StartupMigrations.status
     override val localEditAt: Flow<Long?> = store.localEditAt
 
@@ -95,7 +102,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun deviceId(): String = store.getOrCreateDeviceId()
     override suspend fun paused(): Boolean = repo.pauseState().paused
     override suspend fun autoBackup(): AutoBackupEnabled = backupPrefs.autoBackupEnabled()
-    override suspend fun eventCount(): Int? = repo.allLogs.first().size
+    override suspend fun eventCount(): Int? = repo.eventCount()
     override suspend fun firstConnectPending(): Boolean {
         if (!store.isDropboxEnabled.first()) return false
         val bases = repo.baseStore ?: return false
@@ -105,7 +112,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
 
     // ---- WP-8.22-B: Bubblewrap quick-log rows; reads only, no sync is started ----
     // Review 44 item 2: one COUNT(*) (no rows loaded) and the prefs reads, all on IO.
-    override suspend fun waitingToUpload(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    override suspend fun waitingToUpload(): Int = withContext(Dispatchers.IO) {
         val since = com.example.data.sync.DataStoreEventWatermark(store).get()
         val events = com.example.data.local.AppDatabase.getDatabase(app).eventLogDao()
             .countUploadableSince(since, store.getOrCreateDeviceId())
@@ -113,9 +120,9 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         com.example.launcher.QuickLogStatus.uploadBacklog(events, taps)
     }
     override suspend fun remindersScheduled(): Int =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.reminders.PrefsArmedKeyStore(app).read().size }
+        withContext(Dispatchers.IO) { com.example.reminders.PrefsArmedKeyStore(app).read().size }
     override suspend fun remindersLastChecked(): Long =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.reminders.PrefsArmedKeyStore(app).lastCheckedAt() }
+        withContext(Dispatchers.IO) { com.example.reminders.PrefsArmedKeyStore(app).lastCheckedAt() }
 
     override suspend fun blockedEventFiles(): Int = DataStoreEvtCfgStore(prefs).read().pushBlocked.size
 
@@ -131,7 +138,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         return owed
     }
 
-    override suspend fun saveCharacter(c: CharacterEntity) = repo.insertCharacter(c)
+    override suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) = repo.editCharacter(change)
 
     override suspend fun authorizationUri(forForcePush: Boolean): String {
         // WP-8.I W4: Connect & Force Push marks the intent BEFORE the auth URL; a plain Connect clears it.
@@ -165,29 +172,30 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         AndroidReminderNotifier(app).post(ReminderPayload("Questa Test", "Notifications are working! ⚔️", "questa-test"))
     }
 
-    override suspend fun previewImport(text: String): ImportPreview {
+    override suspend fun previewImport(text: String): ImportPreview = withContext(Dispatchers.Default) {
         val data = importer.decode(parseBackupJson(text))
         val detected = ExportSections.detect(data)
         val partial = (data["_backup"] as? JsonObject)?.get("partial")?.let { SyncSubset.jsTruthy(it) } == true
-        return ImportPreview(detected, detected.associateWith { ExportSections.count(it, data) }, partial)
+        ImportPreview(detected, detected.associateWith { ExportSections.count(it, data) }, partial)
     }
 
     override suspend fun importBackup(text: String, sections: Set<Section>, mode: ImportMode): ImportResult =
-        importer.importBackupText(text, sections, mode)
+        withContext(Dispatchers.Default) { importer.importBackupText(text, sections, mode) }
 
     override suspend fun startDay() {
         // Same body and lock as BootGate B3 (RYA opener when bound, else the real startDay).
         BootGate.dayMutex.withLock { repo.startDayBinding()() }
     }
 
-    override suspend fun exportCounts(): Map<Section, Int?> {
+    override suspend fun exportCounts(): Map<Section, Int?> = withContext(Dispatchers.Default) {
         val s = live.fullLocalState().toSnapshot()
-        val events = try { repo.allLogs.first().size } catch (e: Exception) { null }
-        return Section.entries.associateWith { if (it == Section.EVENTS) events else ExportSections.count(it, s) }
+        val events = try { repo.eventCount() } catch (e: Exception) { null }
+        Section.entries.associateWith { if (it == Section.EVENTS) events else ExportSections.count(it, s) }
     }
 
-    override suspend fun exportText(sections: Set<Section>): String =
+    override suspend fun exportText(sections: Set<Section>): String = withContext(Dispatchers.Default) {
         CanonicalJson.stringifyPretty(live.exporter().export(sections.takeUnless { ExportSections.isFull(it) }))
+    }
 
     // ---- WP-8.15 ----
     override val cardPrefs: Flow<CardPrefs> = CardPrefs.flow(prefs.data)

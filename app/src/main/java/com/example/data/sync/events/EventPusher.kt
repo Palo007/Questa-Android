@@ -3,7 +3,10 @@ package com.example.data.sync.events
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.EventSyncEngine
 import com.example.data.sync.EventWatermark
+import com.example.data.local.entities.EventLogEntity
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -34,11 +37,14 @@ class EventPusher(
     suspend fun push(remote: EventsRemote, opts: PushOpts = PushOpts()): PushReport {
         val myDev = deviceId()
         val c = cfg.read()
-        val since = w.get()
+        val stored = w.get()
+        // F84: marks written while the clock was ahead are not believed; else nothing goes up until that date.
+        val since = if (stored > clock() + EvtUploadPolicy.MAX_FUTURE_SKEW_MS) 0L else stored
+        val fullPushDue = c.fullPushAt != 0L && (clock() - c.fullPushAt).let { it > EvtUploadPolicy.FULL_PUSH_INTERVAL_MS || it < -EvtUploadPolicy.MAX_FUTURE_SKEW_MS }
         var effectiveSince = since
         if (opts.forceFullPush) {
             effectiveSince = 0L
-        } else if (c.fullPushAt != 0L && (clock() - c.fullPushAt) > EvtUploadPolicy.FULL_PUSH_INTERVAL_MS) {
+        } else if (fullPushDue) {
             effectiveSince = 0L
         }
         val fresh = store.since(effectiveSince).filter { EvtUploadPolicy.uploadable(it, myDev, effectiveSince) }
@@ -54,10 +60,21 @@ class EventPusher(
         val uploaded = mutableListOf<String>()
         for (mk in months) {
             val (from, to) = EventSyncEngine.evtMonthRange(mk)
-            val recs = store.inRange(from, to).filter { EvtUploadPolicy.ownMonthRecord(it, myDev) }
+            // Too old: no device reads that file any more. Not begun: a wrong clock; it goes up when it begins, not in every round.
+            if (EventSyncEngine.evtMonthOlderThan(mk, clock(), ageLimitMs) || from > clock() + EvtUploadPolicy.MAX_FUTURE_SKEW_MS) continue
+            var recs = store.inRange(from, to).filter { EvtUploadPolicy.ownMonthRecord(it, myDev) }
             if (recs.isEmpty()) continue
             val fname = "$myDev-$mk.json"
-            when (val d = EvtPushGuard.decide(from, fileCounts[fname], recs, clock(), ageLimitMs, opts.force)) {
+            // F68: events this device uploaded once are gone here. An upload would delete them in Dropbox too,
+            // so they come back from there first. With force always: the file is the only one who knows.
+            var complete = false
+            if (opts.force || (EvtPushGuard.lost(fileCounts[fname], recs) && from >= clock() - ageLimitMs)) {
+                if (restoreOwn(remote, fname, recs, myDev, opts.force)) {
+                    recs = store.inRange(from, to).filter { EvtUploadPolicy.ownMonthRecord(it, myDev) }
+                    complete = true
+                }
+            }
+            when (val d = EvtPushGuard.decide(from, fileCounts[fname], recs, clock(), ageLimitMs, opts.force || complete)) {
                 is PushDecision.Blocked -> {
                     anyBlocked = true
                     diag.push("evtPushShrinkBlocked", mapOf(
@@ -76,25 +93,53 @@ class EventPusher(
                 }
                 PushDecision.Upload -> Unit
             }
+            recs.forEach { if (it.timestamp > maxTs) maxTs = it.timestamp }
+            // F115: the file in Dropbox has exactly these events.
+            if (!opts.force && EvtPushGuard.sameAsUploaded(fileCounts[fname], recs)) { pushBlocked.remove(fname); continue }
             val body = CanonicalJson.canonicalJsonString(JsonArray(recs.map { EventSyncEngine.buildEventPushJson(it) }))
             remote.uploadText(EventsDir.file(fname), body)
             fileCounts[fname] = EvtPushGuard.fileCountEntry(recs)
             pushBlocked.remove(fname)
             uploaded.add(fname)
-            recs.forEach { if (it.timestamp > maxTs) maxTs = it.timestamp }
         }
         val now = clock()
         val finalMaxTs = EvtUploadPolicy.watermark(maxTs, now)
         val bounded: Map<String, JsonElement> = EvtPushGuard.boundFileCounts(fileCounts, now, ageLimitMs)
-        val newTs = if (anyBlocked) since else finalMaxTs
+        var newTs = if (anyBlocked) since else finalMaxTs
+        // F101: a late tap lowered the mark during the upload: it stays low, so that tap goes up next.
+        val current = w.get()
+        if (current != stored) newTs = minOf(newTs, current)
         // Opti writes the value outright; through the EventWatermark API that is a raise, or a lower
         // when a poisoned (future) watermark is clamped back to now.
-        if (newTs > since) w.advanceTo(newTs) else if (newTs < since) w.lowerTo(newTs)
+        if (newTs > current) w.advanceTo(newTs) else if (newTs < current) w.lowerTo(newTs)
         val t = clock()
-        val fullPushAt = if (opts.forceFullPush || c.fullPushAt == 0L || (t - c.fullPushAt) > EvtUploadPolicy.FULL_PUSH_INTERVAL_MS) t else c.fullPushAt
+        val fullPushAt = if (opts.forceFullPush || c.fullPushAt == 0L || fullPushDue) t else c.fullPushAt
         cfg.savePush(fullPushAt, bounded, pushBlocked)
         val toast = if (anyBlocked) blockedToast(pushBlocked.size) else null
         return PushReport(uploaded, pushBlocked.keys.toList(), toast)
+    }
+
+    /**
+     * Stores the own events of the file [fname] that are missing here. True = everything in the file is
+     * here now. With [force] a failed download fails the push; without it the guard decides as before.
+     */
+    private suspend fun restoreOwn(remote: EventsRemote, fname: String, recs: List<EventLogEntity>, myDev: String, force: Boolean): Boolean {
+        val file = try {
+            remote.downloadRaw(EventsDir.file(fname)) ?: return false
+        } catch (e: EventsHttpException) {
+            if (force) throw e
+            return false
+        }
+        val rows = try { Json.parseToJsonElement(file.text) as? JsonArray } catch (e: Exception) { null } ?: return false
+        val here = recs.mapNotNull { it.uid }.toHashSet()
+        val cutoff = clock() - ageLimitMs
+        val missing = rows.filterIsInstance<JsonObject>().map { EventSyncEngine.parseIncomingEventJson(it) }
+            .filter { it.dev == myDev && !it.uid.isNullOrEmpty() && it.uid !in here && it.timestamp >= cutoff }
+        if (missing.isEmpty()) return true
+        diag.push("evtPushRestored", mapOf("file" to JsonPrimitive(fname), "count" to JsonPrimitive(missing.size)))
+        if (store.insertAll(missing)) return true
+        if (force) throw EventsHttpException("events of $fname could not be stored", 0)
+        return false
     }
 
     companion object {

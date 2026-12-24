@@ -169,7 +169,6 @@ fun DashboardScreen(
     val characterState by viewModel.character.collectAsState()
     val tasksState by viewModel.allTasks.collectAsState()
     val rewardsState by viewModel.allRewards.collectAsState()
-    val logsState by viewModel.allLogs.collectAsState()
     val levelUpEvent by viewModel.levelUpEvent.collectAsState()
     val deathEvent by viewModel.deathEvent.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -200,6 +199,7 @@ fun DashboardScreen(
 
     // §5.0 B13: the "syncing…" banner and layer 2 read BootGate.pending (app.js:2789, :5107).
     val inputGated by BootGate.pending.collectAsStateWithLifecycle()
+    val waitsForRound by BootGate.waitsForRound.collectAsStateWithLifecycle()
     // §5.0 B8: the swipe is off while a sheet is open (app.js:8480); RYA counts for the swipe only.
     val modalOpen by viewModel.modalOpen.collectAsStateWithLifecycle()
     val ryaShowing by viewModel.rya.collectAsStateWithLifecycle()
@@ -390,7 +390,7 @@ fun DashboardScreen(
                         }
 
                         // §5.0 B13: Opti prepends `<div class="syncGate">syncing…</div>` to #view.
-                        SyncGateBanner(inputGated)
+                        SyncGateBanner(inputGated, waitsForRound, onStartNow = BootGate::runDayRollover)
                         // WP-8.22-D item 1: a failed start-up is said here, not only in Settings.
                         com.example.ui.gestures.StartupFailedBanner(settingsUi.startupFailed)
                         // CR-KT-014: the prune warning when the notification could not be posted (all tabs).
@@ -904,15 +904,17 @@ fun DashboardScreen(
                                     },
                                 )
                                 // CR-KT-012: the Activity tab. Settings' feed filters stay the only source of truth.
-                                5 -> com.example.ui.activity.ActivityScreen(
-                                    logs = logsState,
-                                    feedFilters = settingsUi.feed,
-                                    nav = activityNav,
-                                    onNavChange = { activityNav = it },
-                                    onToggleDiag = { hide -> settingsViewModel.setHideSyncDiag(hide) },
-                                    zone = analyticsViewModel.zone(),
-                                    nowMs = analyticsViewModel.nowMs,
-                                )
+                                5 -> viewModel.allLogs.collectAsState().value?.let { logs ->
+                                    com.example.ui.activity.ActivityScreen(
+                                        logs = logs,
+                                        feedFilters = settingsUi.feed,
+                                        nav = activityNav,
+                                        onNavChange = { activityNav = it },
+                                        onToggleDiag = { hide -> settingsViewModel.setHideSyncDiag(hide) },
+                                        zone = analyticsViewModel.zone(),
+                                        nowMs = analyticsViewModel.nowMs,
+                                    )
+                                }
                             }
                         }
 

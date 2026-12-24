@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.DeviceEntity
+import com.example.data.sync.SafetyCopies
 import com.example.data.sync.FirstConnect
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
@@ -68,6 +69,9 @@ interface SettingsBackend {
     val saveBtnTop: Flow<Boolean>
     val notificationsEnabled: Flow<Boolean>
     val lastExportTs: Flow<Long>
+    /** The newest safety copy ([com.example.data.sync.SafetyCopies]), and its text. */
+    val safetyCopy: Flow<SafetyCopies.Copy?> get() = flowOf(null)
+    suspend fun safetyCopyText(): String = ""
     /** [com.example.startup.StartupMigrations.status]. */
     val startupStatus: Flow<String?>
     /** CR-KT-018: [com.example.data.sync.SyncDataStore.localEditAt]. */
@@ -92,7 +96,7 @@ interface SettingsBackend {
     /** True once after the EXPORT_INTERVAL_DAYS=14 migration (Opti toasts once, app.js:257-259). */
     suspend fun takeMigratedToast(): Boolean
 
-    suspend fun saveCharacter(c: CharacterEntity)
+    suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity)
     /** Clears (plain connect) or sets (Connect & Force Push) the pending intent, then the auth URL. */
     suspend fun authorizationUri(forForcePush: Boolean): String
     suspend fun sync(): SyncResult?
@@ -175,7 +179,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     /**
      * CR-KT-018: the header sync badge (Opti `updateSyncBadge`, app.js:7473-7495). Re-evaluated on
-     * every change of its four inputs and every [SYNC_BADGE_POLL_MS] (Opti's 5 s poll). The poll
+     * every change of its five inputs and every [SYNC_BADGE_POLL_MS] (Opti's 5 s poll). The poll
      * lives in the upstream of a `WhileSubscribed(0)` share, so it runs only while a
      * lifecycle-aware collector is active (app in the foreground; Opti: page visible); a new
      * subscription on resume re-evaluates at once (Opti: visibilitychange). Accepted difference:
@@ -184,12 +188,12 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val syncBadge: StateFlow<SyncBadgeState> =
-        combine(backend.connected, backend.localEditAt, backend.lastSyncAt, backend.lastSyncError) { c, e, at, err ->
-            SyncBadgeInputs(c, e, at, err)
+        combine(backend.connected, backend.localEditAt, backend.lastSyncAt, backend.lastSyncError, backend.authState) { c, e, at, err, auth ->
+            SyncBadgeInputs(c, e, at, err, auth == AuthState.RECONNECT_REQUIRED)
         }
             .transformLatest { i ->
                 while (true) {
-                    emit(syncBadgeFrom(i.enabled, i.localEditAt, i.lastSyncAt, i.lastError, backend.syncClockMs()))
+                    emit(syncBadgeFrom(i.enabled, i.localEditAt, i.lastSyncAt, i.lastError, backend.syncClockMs(), i.reconnectRequired))
                     delay(SYNC_BADGE_POLL_MS)
                 }
             }
@@ -243,6 +247,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                 }
         }
         viewModelScope.launch {
+            backend.safetyCopy
+                .catch { e -> if (e is CancellationException) throw e }
+                .collect { c -> _state.update { it.copy(safetyCopy = c) } }
+        }
+        viewModelScope.launch {
             combine(backend.cardPrefs, backend.feedFilters, backend.hasAvatarImage) { c, f, a -> Triple(c, f, a) }
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { (c, f, a) -> _state.update { it.copy(card = c, feed = f, hasAvatarImage = a) } }
@@ -282,13 +291,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     // ---- Character (Opti setCharName / setCharFace) ----
 
     override fun setCharName(v: String) = launchSafe {
-        val c = backend.character.firstOrNullValue() ?: return@launchSafe
-        backend.saveCharacter(c.copy(name = v.trim().ifEmpty { "Adventurer" }))
+        backend.editCharacter { it.copy(name = v.trim().ifEmpty { "Adventurer" }) }
     }
 
     override fun setCharFace(v: String) = launchSafe {
-        val c = backend.character.firstOrNullValue() ?: return@launchSafe
-        backend.saveCharacter(c.copy(face = v.ifEmpty { "🧙" }))
+        backend.editCharacter { it.copy(face = v.ifEmpty { "🧙" }) }
     }
 
     // ---- Sync block ----
@@ -591,6 +598,15 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 
     /** Asks the host for a Save dialog with Opti's file name; the host then writes [diagnosticsExportText]. */
+    /** "Save safety copy": the host asks for a file under this name. */
+    private val _safetyRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val safetyRequests: SharedFlow<String> = _safetyRequests.asSharedFlow()
+    override fun saveSafetyCopy() {
+        val c = _state.value.safetyCopy ?: return
+        _safetyRequests.tryEmit("questa-safety-" + c.savedAt + ".json")
+    }
+    suspend fun safetyCopyText(): String = backend.safetyCopyText()
+
     private val _diagExportRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val diagExportRequests: SharedFlow<String> = _diagExportRequests.asSharedFlow()
 
@@ -816,8 +832,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 }
 
-/** CR-KT-018: the four inputs of [syncBadgeFrom], minus the clock. */
-private data class SyncBadgeInputs(val enabled: Boolean, val localEditAt: Long?, val lastSyncAt: Long, val lastError: String?)
+/** CR-KT-018: the five inputs of [syncBadgeFrom], minus the clock. */
+private data class SyncBadgeInputs(val enabled: Boolean, val localEditAt: Long?, val lastSyncAt: Long, val lastError: String?, val reconnectRequired: Boolean)
 
 /** Parse helper kept here so the backend stays thin. */
 internal fun parseBackupJson(text: String): JsonObject =

@@ -123,7 +123,7 @@ class CrKt022BackfillTest {
             val task = SerializationEngine.parseTaskEntity(obj(c, "task_before"))
             val events = c.getValue("events").jsonArray.map { event(it.jsonObject) }
 
-            val repaired = HistoryBackfill.repair(task, events)
+            val repaired = HistoryBackfill.repair(task, events, zone)
             val actual = JsonArray(repaired.map { SerializationEngine.buildTaskHistoryPointJson(it) })
             assertHistory(name, c.getValue("expected_history").jsonArray, actual)
         }

@@ -17,8 +17,8 @@ import java.time.ZoneId
  *
  * Built on the WP-8.4 primitives ([CharTiebreak], [CharAccumulate], [CounterAccumulate],
  * [PauseMerge], [ClampPolicy]). Values are handled as JSON with the JS coercions in [Js], so
- * malformed input behaves as it does in Opti; where Opti throws a TypeError, this throws
- * [OptiMergeTypeError] (the caller aborts the round, as `_syncNowAttempt`'s catch does).
+ * malformed input behaves as it does in Opti: damaged rows are skipped first ([soundState]), and where
+ * Opti still throws a TypeError, this throws [OptiMergeTypeError] (the caller aborts the round).
  *
  * D18: no clock is read here. The physical "now" of the round, the future ceiling, the local
  * day and the zone all come from [MergeContext].
@@ -32,7 +32,44 @@ import java.time.ZoneId
 class OptiSnapshotMerger : SnapshotMerger {
 
     override fun merge(base: JsonObject?, local: JsonObject, remote: JsonObject, ctx: MergeContext, sink: ConflictSink): JsonObject {
-        val b: JsonObject = base ?: EMPTY
+        val (b, l, r) = soundChecklists(listOf(base ?: EMPTY, local, remote).map(::soundState))
+        return mergeSound(b, l, r, ctx, sink)
+    }
+
+    /**
+     * F86, F90 (sync.js `_soundState`, `_rows`): one damaged row (null, no id) or a list that is none
+     * stopped every round for good. Such rows are skipped; what is no list counts as missing, never as empty.
+     */
+    private fun soundState(st: JsonObject): JsonObject {
+        val out = LinkedHashMap(st)
+        fun rows(into: MutableMap<String, JsonElement>, key: String, byId: Boolean) {
+            val a = into[key] as? JsonArray
+            if (a == null) { into.remove(key); return }
+            val ok = a.filter { x -> x is JsonObject && (!byId || x["id"].let { it != null && it !is JsonNull }) }
+            if (ok.size != a.size) into[key] = JsonArray(ok)
+        }
+        for (k in listOf("tasks", "rewards", "tags", "devices")) rows(out, k, true)
+        rows(out, "deletions", false)
+        if (out["monthlyBackups"] !is JsonArray) out.remove("monthlyBackups")
+        val an = LinkedHashMap((st["an"] as? JsonObject) ?: EMPTY)
+        for (k in listOf("views", "metrics")) rows(an, k, true)
+        out["an"] = JsonObject(an)
+        return JsonObject(out)
+    }
+
+    /** A task whose checklist is no list: another copy of the task counts; without one it loses only the list. */
+    private fun soundChecklists(sides: List<JsonObject>): List<JsonObject> {
+        fun tasks(st: JsonObject) = (st["tasks"] as? JsonArray).orEmpty().map { it as JsonObject }
+        fun whole(t: JsonObject) = t["checklist"].let { it == null || it is JsonNull || it is JsonArray }
+        if (sides.all { tasks(it).all(::whole) }) return sides
+        val ids = sides.flatMap { st -> tasks(st).filter(::whole).map { Js.mapKey(it["id"]) } }.toSet()
+        return sides.map { st ->
+            JsonObject(st + ("tasks" to JsonArray(tasks(st).filter { whole(it) || Js.mapKey(it["id"]) !in ids }
+                .map { if (whole(it)) it else JsonObject(it + ("checklist" to JsonArray(emptyList()))) })))
+        }
+    }
+
+    private fun mergeSound(b: JsonObject, local: JsonObject, remote: JsonObject, ctx: MergeContext, sink: ConflictSink): JsonObject {
         val baseAn = b["an"].orEmptyObj()
         val localAn = local["an"].orEmptyObj()
         val remoteAn = remote["an"].orEmptyObj()
@@ -44,9 +81,10 @@ class OptiSnapshotMerger : SnapshotMerger {
         val rEff = if (Js.gt(rCron, todayEl)) lCron else rCron
         val mergedLastCron: JsonElement = if (Js.ge(lCron, rEff)) lCron else rEff
 
-        // Tombstones (:2150-2167): union base+remote+local, newest `at` per id, 180-day GC.
+        // Tombstones (:2150-2167): union remote+local+base, newest `at` per id, 180-day GC.
         val tomb = LinkedHashMap<Any, Pair<JsonElement, Double>>()
-        for (d in Js.concatArg(b["deletions"]) + Js.concatArg(remote["deletions"]) + Js.concatArg(local["deletions"])) {
+        // Dropbox first: with the order of the own base two devices uploaded the same marks in turns, for ever.
+        for (d in Js.concatArg(remote["deletions"]) + Js.concatArg(local["deletions"]) + Js.concatArg(b["deletions"])) {
             if (!Js.truthy(d)) continue
             val id = Js.get(d, "id")
             if (id == null || id is JsonNull) continue
@@ -72,10 +110,10 @@ class OptiSnapshotMerger : SnapshotMerger {
             "views" to mergeCollection(Js.get(baseAn, "views"), Js.get(localAn, "views"), Js.get(remoteAn, "views"), tombAt, ctx, sink),
             "metrics" to mergeCollection(Js.get(baseAn, "metrics"), Js.get(localAn, "metrics"), Js.get(remoteAn, "metrics"), tombAt, ctx, sink),
         ))
-        out["pause"] = PauseMerge.merge(b["pause"] as? JsonObject, local["pause"] as? JsonObject, remote["pause"] as? JsonObject, ctx.futureCeil)
+        out["pause"] = PauseMerge.merge(b["pause"] as? JsonObject, local["pause"] as? JsonObject, remote["pause"] as? JsonObject, ctx.futureCeil, ctx.localSavedAt)
             ?: JsonObject(emptyMap())
-        out["history"] = mergeDayArrayRaw(local["history"], remote["history"], ctx.zone)
-        out["charHistory"] = mergeDayArrayRaw(local["charHistory"], remote["charHistory"], ctx.zone)
+        out["history"] = mergeDayArrayRaw(b["history"], local["history"], remote["history"], ctx.zone)
+        out["charHistory"] = mergeDayArrayRaw(b["charHistory"], local["charHistory"], remote["charHistory"], ctx.zone)
         out["monthlyBackups"] = monthlyBackups(local["monthlyBackups"], remote["monthlyBackups"])
         out["lastCron"] = mergedLastCron
         out["deletions"] = JsonArray(tomb.values.map { (id, at) -> JsonObject(linkedMapOf("id" to id, "at" to Js.jsonNum(at))) })
@@ -92,7 +130,7 @@ class OptiSnapshotMerger : SnapshotMerger {
 
     /** sync.js `resolveDailyConflict(l, r, localDeviceId, remoteDeviceId)` (:997). Emits missReverted to [sink]. */
     fun resolveDailyConflict(l: JsonObject, r: JsonObject, ctx: MergeContext, sink: ConflictSink = ConflictSink { }): JsonObject =
-        resolveDailyConflictRaw(l, r, ctx, sink) as JsonObject
+        resolveDailyConflictRaw(l, r, null, ctx, sink) as JsonObject
 
     /** sync.js `_isCronEchoReset(l, r)` (:1071); `today` is [MergeContext.localToday]. */
     fun isCronEchoReset(side: JsonObject, other: JsonObject, ctx: MergeContext): Boolean = isCronEchoResetRaw(side, other, ctx)
@@ -116,12 +154,8 @@ class OptiSnapshotMerger : SnapshotMerger {
     /** sync.js `mergeDevices(baseArr, localArr, remoteArr, localDeviceId, remoteDeviceId)` (:1598). */
     fun mergeDevices(b: JsonArray?, l: JsonArray, r: JsonArray, ctx: MergeContext): JsonArray = mergeDevicesRaw(b, l, r, ctx)
 
-    /**
-     * sync.js `mergeDayArray(localArr, remoteArr)` (:2028). The base is accepted for the card's
-     * signature but, exactly as in Opti, never read.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun mergeDayArray(b: JsonArray?, l: JsonArray, r: JsonArray, zone: ZoneId): JsonArray = mergeDayArrayRaw(l, r, zone)
+    /** sync.js `mergeDayArray(localArr, remoteArr, baseArr)`. */
+    fun mergeDayArray(b: JsonArray?, l: JsonArray, r: JsonArray, zone: ZoneId): JsonArray = mergeDayArrayRaw(b, l, r, zone)
 
     /** sync.js `normalizeDailyResets(tasks, mergedLastCron)` (:1039). */
     fun normalizeDailyResets(tasks: JsonArray, mergedLastCron: DayStamp, zone: ZoneId): JsonArray =
@@ -173,8 +207,9 @@ class OptiSnapshotMerger : SnapshotMerger {
             val remoteHad = key in remoteMap
             val l = localMap[key]?.value
             val r = remoteMap[key]?.value
-            val localChanged = !Js.deepEqual(l, b)
-            val remoteChanged = !Js.deepEqual(r, b)
+            // F4: the echo of the other device's new day (see isCronEchoReset) is no change.
+            val localChanged = !Js.deepEqual(l, b) && !(!Js.truthy(b) && isCronEchoResetRaw(r, l, ctx))
+            val remoteChanged = !Js.deepEqual(r, b) && !isCronEchoResetRaw(if (Js.truthy(b)) b else l, r, ctx)
 
             if (!localChanged && !remoteChanged) {
                 if (Js.truthy(b)) result[key] = b!!
@@ -192,8 +227,6 @@ class OptiSnapshotMerger : SnapshotMerger {
             }
             if (!localChanged && remoteChanged) {
                 if (remoteHad) {
-                    // GUARD 2 (K5): the cross-TZ cron echo keeps local wholesale.
-                    if (localHad && isCronEchoResetRaw(l, r, ctx)) { result[key] = l!!; continue }
                     // GUARD 1 (CR-PWA-005, F63): only the unchanged LOCAL side is clamped. Its stamp from
                     // the future made this device undo every real edit of the others. `r` stays RAW.
                     if (localHad && ClampPolicy.clampD(ClampPolicy.uaRawD(l), ctx.futureCeil) > ClampPolicy.uaRawD(r)) {
@@ -220,8 +253,21 @@ class OptiSnapshotMerger : SnapshotMerger {
             if (!localHad && !remoteHad) { if (Js.truthy(b)) result[key] = b!!; continue }
 
             var winner: JsonElement
+            var missed: JsonElement? = null
+            var unticked: JsonElement? = null
             if (isDaily(l) || isDaily(r)) {
-                winner = resolveDailyConflictRaw(l!!, r!!, ctx, sink)
+                fun ua(x: JsonElement?) = ClampPolicy.clampD(ClampPolicy.uaRawD(x), ctx.futureCeil)
+                winner = resolveDailyConflictRaw(l!!, r!!, b, ctx, sink)
+                // An un-tick decides only what belongs to the tick: a newer copy keeps its note, title, ...
+                val kept = if (winner === l) r else l
+                if (isUntick(b, winner, kept, ctx) && ua(kept) > ua(winner)) { unticked = winner; winner = kept }
+                // Won only by the miss that a new day wrote (no edit): the newer copy of the user counts,
+                // with the result of that new day (see runCron).
+                val other = if (winner === l) r else l
+                val day = dailyEventDay(winner, ctx)
+                if (unticked == null && !Js.truthy(Js.get(winner, "done")) && day > dailyEventDay(other, ctx) && missedOnIs(winner, day) &&
+                    ua(other) > ua(winner)
+                ) { missed = winner; winner = other }
             } else {
                 val luc = ClampPolicy.clampFutureD(Js.orZeroEl(Js.get(l, "updatedAt")), ctx.futureCeil)
                 val ruc = ClampPolicy.clampFutureD(Js.orZeroEl(Js.get(r, "updatedAt")), ctx.futureCeil)
@@ -234,20 +280,19 @@ class OptiSnapshotMerger : SnapshotMerger {
             }
             // Winner identity captured BEFORE the rebuilds below (2026-09-18 round 2).
             val winIsLocal = winner === l
-
-            // K5 round 2: GUARD 2's echo rule inside the both-changed branch.
-            val echoKeep: JsonElement? = when {
-                isCronEchoResetRaw(l, r, ctx) -> l
-                isCronEchoResetRaw(r, l, ctx) -> r
-                else -> null
+            unticked?.let { u ->
+                winner = Js.assign(winner, "done" to FALSE, "streak" to Js.get(u, "streak"), "value" to Js.get(u, "value"),
+                    "history" to Js.get(u, "history"), "_gr" to JsonNull, "doneAt" to null, "doneDay" to null, "_histCreated" to null,
+                    "missedOn" to Js.get(u, "missedOn").takeIf { Js.truthy(it) })
             }
+            missed?.let { m ->
+                winner = Js.assign(winner, "done" to FALSE, "missedOn" to Js.get(m, "missedOn"), "streak" to Js.get(m, "streak"),
+                    "value" to Js.get(m, "value"), "history" to Js.get(m, "history"))
+            }
+
             val lc = Js.get(l, "checklist"); val rc = Js.get(r, "checklist")
             if (lc is JsonArray || rc is JsonArray) {
-                val cl: JsonArray = if (echoKeep != null) {
-                    JsonArray(Js.arrayOrThrow(Js.get(echoKeep, "checklist"), "checklist").map { Js.assign(it) })
-                } else {
-                    mergeChecklistRaw(if (Js.truthy(b)) Js.get(b, "checklist") else null, Js.orEmptyArr(lc), Js.orEmptyArr(rc), winIsLocal, ctx)
-                }
+                val cl = mergeChecklistRaw(if (Js.truthy(b)) Js.get(b, "checklist") else null, Js.orEmptyArr(lc), Js.orEmptyArr(rc), winIsLocal, ctx)
                 winner = Js.assign(winner, "checklist" to cl)
             }
             // CR-KT-015: the attachments splice, next to the checklist splice (sync.js :1498-1504).
@@ -256,12 +301,18 @@ class OptiSnapshotMerger : SnapshotMerger {
             if (l is JsonObject && r is JsonObject && winner is JsonObject) {
                 winner = CounterAccumulate.accumulate(b as? JsonObject, l, r, winner, localDev, remoteDev, ctx.localToday)
             }
+            // A daily can win with the older stamp (by its day). The other device would then keep its own
+            // newer copy (GUARD 1) and undo this result, so the winner takes the newer stamp.
+            val newest = Js.max(ClampPolicy.clampD(ClampPolicy.uaRawD(l), ctx.futureCeil), ClampPolicy.clampD(ClampPolicy.uaRawD(r), ctx.futureCeil))
+            if (ClampPolicy.uaRawD(winner) < newest) winner = Js.assign(winner, "updatedAt" to Js.jsonNum(newest))
             // T4: one conflictResolved per task id per round.
             if (ctx.throttle.firstTime("task:" + Js.jsString(idEl))) {
                 val rd: JsonElement = remoteDev?.let { JsonPrimitive(it) } ?: JsonNull
                 val ld: JsonElement = JsonPrimitive(localDev)
                 val type = Js.get(winner, "type")
                 val title = Js.get(winner, "title")
+                val byDay = Js.strictEq(type, DAILY) &&
+                    dailyEventDay(if (winIsLocal) l else r, ctx) > dailyEventDay(if (winIsLocal) r else l, ctx)
                 sink.emit(ConflictEvent(
                     kind = ConflictEvent.CONFLICT_RESOLVED,
                     taskType = if (Js.truthy(type)) type else JsonPrimitive("task"),
@@ -271,7 +322,7 @@ class OptiSnapshotMerger : SnapshotMerger {
                     loser = if (winIsLocal) "remote" else "local",
                     winnerDev = if (winIsLocal) ld else rd,
                     loserDev = if (winIsLocal) rd else ld,
-                    reason = ConflictEvent.REASON_RECENCY,
+                    reason = if (byDay) ConflictEvent.REASON_DAILY_DAY else ConflictEvent.REASON_RECENCY,
                 ))
             }
             result[key] = winner
@@ -286,22 +337,32 @@ class OptiSnapshotMerger : SnapshotMerger {
                 if (ts >= ClampPolicy.uaRawD(e.value)) it.remove()
             }
         }
-        return JsonArray(orderLocalRemoteRest(localArr, remoteArr, result))
+        return JsonArray(mergeOrder(baseArr, localArr, remoteArr, result))
     }
 
-    /** Local order, then remote-only, then the rest (:1554-1558, :1648-1652). */
-    private fun orderLocalRemoteRest(localArr: JsonElement?, remoteArr: JsonElement?, result: LinkedHashMap<Any, JsonElement>): List<JsonElement> {
-        val out = ArrayList<JsonElement>()
-        val placed = HashSet<Any>()
-        for (arr in listOf(localArr, remoteArr)) {
-            for (x in Js.arrayOrThrow(arr, "collection")) {
-                val k = Js.mapKey(Js.getOrThrow(x, "id"))
-                val v = result[k]
-                if (v != null && placed.add(k)) out += v
-            }
+    /**
+     * F48 (sync.js `_mergeOrder`): the order both devices agree on. "Local order first" gave every
+     * device its own, so they uploaded in turns for ever. This side's order counts only if it moved
+     * something since the base; else the remote order. What only the other list has goes behind the
+     * entry it follows there, at the top if it is first (new tasks are added at the top).
+     */
+    private fun mergeOrder(baseArr: JsonElement?, localArr: JsonElement?, remoteArr: JsonElement?, result: LinkedHashMap<Any, JsonElement>): List<JsonElement> {
+        fun ids(arr: JsonElement?) = Js.arrayOrThrow(arr, "collection").mapTo(LinkedHashSet<Any>()) { Js.mapKey(Js.getOrThrow(it, "id")) }
+        val b = ids(baseArr); val l = ids(localArr); val r = ids(remoteArr)
+        val moved = l.filter { it in b } != b.filter { it in l }
+        val main = (if (moved) l else r).filter { it in result }
+        val inMain = main.toHashSet()
+        val top = ArrayList<Any>()
+        val behind = HashMap<Any, ArrayList<Any>>()
+        var list = top
+        for (id in if (moved) r else l) {
+            if (id in inMain) list = behind.getOrPut(id) { ArrayList() }
+            else if (id in result) list.add(id)
         }
-        for ((k, v) in result) if (placed.add(k)) out += v
-        return out
+        val out = LinkedHashSet<Any>(top)
+        for (id in main) { out.add(id); behind[id]?.let { out.addAll(it) } }
+        out.addAll(result.keys) // only in the base
+        return out.map { result.getValue(it) }
     }
 
     private fun isDaily(x: JsonElement?): Boolean = Js.truthy(x) && Js.strictEq(Js.get(x, "type"), DAILY)
@@ -316,9 +377,27 @@ class OptiSnapshotMerger : SnapshotMerger {
         return if (d != 0.0) d else dayStampOfD(Js.orZeroEl(Js.get(x, "doneAt")), zone)
     }
 
-    private fun dailyEventDay(x: JsonElement?, zone: ZoneId): Double {
+    /** F53: a day later than tomorrow comes from a wrong clock and decides nothing (tomorrow is possible in another time zone). */
+    private fun dayIsWrong(day: Double, ctx: MergeContext): Boolean = day > dayStampOfD(JsonPrimitive(ctx.nowPhysical + 86_400_000L), ctx.zone)
+
+    private fun dailyEventDay(x: JsonElement?, ctx: MergeContext): Double {
         if (!Js.truthy(x)) return 0.0
-        return Js.max(doneDayOfD(x, zone), Js.number(Js.orZeroEl(Js.get(x, "missedOn"))))
+        val done = doneDayOfD(x, ctx.zone)
+        val missed = Js.number(Js.orZeroEl(Js.get(x, "missedOn")))
+        return Js.max(if (dayIsWrong(done, ctx)) 0.0 else done, if (dayIsWrong(missed, ctx)) 0.0 else missed)
+    }
+
+    /**
+     * F64: an un-tick leaves no day behind, so rule 1 would always bring the tick back. With the base
+     * it is visible: [u] took back the very tick that the other side only still has.
+     */
+    private fun isUntick(b: JsonElement?, u: JsonElement, o: JsonElement, ctx: MergeContext): Boolean {
+        if (!Js.truthy(b) || !Js.truthy(Js.get(b, "done"))) return false
+        val day = doneDayOfD(b, ctx.zone)
+        if (Js.orZero(day) == 0.0 || !Js.truthy(u) || !Js.truthy(o)) return false
+        return !Js.truthy(Js.get(u, "done")) && !Js.truthy(Js.get(u, "doneAt")) && !Js.truthy(Js.get(u, "doneDay")) &&
+            ClampPolicy.uaRawD(u) > ClampPolicy.uaRawD(b) && dailyEventDay(o, ctx) == day && doneDayOfD(o, ctx.zone) == day &&
+            Js.number(Js.get(o, "doneAt")) == Js.number(Js.get(b, "doneAt"))
     }
 
     /** `(x.missedOn || 0) === day` (strict: a string missedOn never equals a number). */
@@ -327,10 +406,12 @@ class OptiSnapshotMerger : SnapshotMerger {
         return Js.isNumber(m) && Js.number(m) == day
     }
 
-    private fun resolveDailyConflictRaw(l: JsonElement, r: JsonElement, ctx: MergeContext, sink: ConflictSink): JsonElement {
+    private fun resolveDailyConflictRaw(l: JsonElement, r: JsonElement, b: JsonElement?, ctx: MergeContext, sink: ConflictSink): JsonElement {
+        if (isUntick(b, l, r, ctx)) return l
+        if (isUntick(b, r, l, ctx)) return r
         val zone = ctx.zone
-        val led = dailyEventDay(l, zone)
-        val red = dailyEventDay(r, zone)
+        val led = dailyEventDay(l, ctx)
+        val red = dailyEventDay(r, ctx)
         if (led != red) return if (led > red) l else r // rule 1 (NaN: != true, > false -> r, as JS)
         val ledT = Js.orZero(led) != 0.0
         val redT = Js.orZero(red) != 0.0
@@ -338,13 +419,12 @@ class OptiSnapshotMerger : SnapshotMerger {
         val rDoneToday = Js.truthy(r) && redT && doneDayOfD(r, zone) == red
         val lMissToday = Js.truthy(l) && ledT && missedOnIs(l, led)
         val rMissToday = Js.truthy(r) && redT && missedOnIs(r, red)
-        if (lDoneToday && rMissToday && !rDoneToday) {
-            sink.emit(ConflictEvent(ConflictEvent.MISS_REVERTED, taskType = DAILY, taskId = Js.get(l, "id"), taskTitle = Js.get(l, "title"), day = Js.jsonNum(led)))
-            return l
-        }
-        if (rDoneToday && lMissToday && !lDoneToday) {
-            sink.emit(ConflictEvent(ConflictEvent.MISS_REVERTED, taskType = DAILY, taskId = Js.get(r, "id"), taskTitle = Js.get(r, "title"), day = Js.jsonNum(red)))
-            return r
+        val won = if (lDoneToday && rMissToday && !rDoneToday) l else if (rDoneToday && lMissToday && !lDoneToday) r else null
+        if (won != null) {
+            val id = Js.get(won, "id")
+            if (ctx.throttle.firstTime("miss:" + Js.jsString(id))) // once per round, like conflictResolved
+                sink.emit(ConflictEvent(ConflictEvent.MISS_REVERTED, taskType = DAILY, taskId = id, taskTitle = Js.get(won, "title"), day = Js.jsonNum(led)))
+            return won
         }
         // rule 3: clamped updatedAt, deviceId tiebreak on an exact tie.
         val luc = ClampPolicy.clampFutureD(Js.orZeroEl(Js.get(l, "updatedAt")), ctx.futureCeil)
@@ -360,6 +440,8 @@ class OptiSnapshotMerger : SnapshotMerger {
     private fun normalizeDailyResetsRaw(tasks: JsonArray, mergedLastCron: JsonElement, zone: ZoneId): JsonArray {
         val cron = Js.number(Js.orZeroEl(mergedLastCron))
         return JsonArray(tasks.map { t ->
+            // Known limit: an old subtask tick can survive here. Its day is unknown (touchedAt is only a
+            // time), so clearing it lost ticks of today in other time zones.
             if (!Js.truthy(t) || !Js.strictEq(Js.get(t, "type"), DAILY) || !Js.truthy(Js.get(t, "done"))) return@map t
             if (doneDayOfD(t, zone) < cron) {
                 val cl = Js.get(t, "checklist")
@@ -376,7 +458,8 @@ class OptiSnapshotMerger : SnapshotMerger {
         if (ClampPolicy.uaRawD(l) != ClampPolicy.uaRawD(r)) return false // RAW: a real edit bumps updatedAt
         val da = Js.num(Js.get(r, "doneAt"))
         if (da == 0.0) return false // doneAt retracted -> a real un-tick
-        return doneDayOfD(r, ctx.zone) >= ctx.localToday.toDouble()
+        val day = doneDayOfD(r, ctx.zone)
+        return day >= ctx.localToday.toDouble() && !dayIsWrong(day, ctx)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -462,9 +545,12 @@ class OptiSnapshotMerger : SnapshotMerger {
                     ltc != rtc -> if (ltc > rtc) lText else rText
                     else -> if (preferLocal) lText else rText
                 }
+                // A new day clears `done` but not touchedAt. Against that, a tick of the user counts even
+                // when it only brings back the value of the base (ticked yesterday and again today).
+                val bt = Js.orZeroEl(if (b != null) Js.get(b, "touchedAt") else null)
                 val done: Boolean = when {
-                    lDoneChanged && !rDoneChanged -> lDone
-                    !lDoneChanged && rDoneChanged -> rDone
+                    lDoneChanged && !rDoneChanged -> if (Js.strictEq(lt, bt) && rtc > Js.number(bt)) rDone else lDone
+                    !lDoneChanged && rDoneChanged -> if (Js.strictEq(rt, bt) && ltc > Js.number(bt)) lDone else rDone
                     !lDoneChanged && !rDoneChanged -> bDone ?: rDone
                     lDone == rDone -> lDone
                     ltc != rtc -> if (ltc > rtc) lDone else rDone
@@ -550,7 +636,7 @@ class OptiSnapshotMerger : SnapshotMerger {
             }
             if (Js.truthy(winner)) result[key] = winner!!
         }
-        return cleanDevicesRaw(JsonArray(orderLocalRemoteRest(localArr, remoteArr, result)))
+        return cleanDevicesRaw(JsonArray(mergeOrder(baseArr, localArr, remoteArr, result)))
     }
 
     /** `(arr||[]).map(d => d && d.id).filter(id => id && id !== ld)[0] || null` (:1641-1642, :2285-2286). */
@@ -569,28 +655,34 @@ class OptiSnapshotMerger : SnapshotMerger {
     // mergeDayArray (:2028-2100)
     // ---------------------------------------------------------------------------------------
 
-    private fun mergeDayArrayRaw(localArr: JsonElement?, remoteArr: JsonElement?, zone: ZoneId): JsonArray {
-        val buckets = LinkedHashMap<Double, JsonObject>()
-        fun rowWins(cand: JsonObject, cur: JsonObject): Boolean {
-            fun bothNum(k: String) = Js.isNumber(cand[k]) && Js.isNumber(cur[k])
-            if (bothNum("lvl") && Js.number(cand["lvl"]) != Js.number(cur["lvl"])) return Js.number(cand["lvl"]) > Js.number(cur["lvl"])
-            if (bothNum("xp") && Js.number(cand["xp"]) != Js.number(cur["xp"])) return Js.number(cand["xp"]) > Js.number(cur["xp"])
-            return Js.gt(Js.orZeroEl(cand["date"]), Js.orZeroEl(cur["date"]))
+    /**
+     * One row per local day; a row wins or loses as a whole. F36: the later row counts, because a
+     * death lowers level and XP. If only one side changed the day since the base its row counts, or an
+     * app with the old rule (higher level) and this one would upload in turns.
+     */
+    private fun mergeDayArrayRaw(baseArr: JsonElement?, localArr: JsonElement?, remoteArr: JsonElement?, zone: ZoneId): JsonArray {
+        fun date(x: JsonElement) = Js.number(Js.orZeroEl(Js.get(x, "date")))
+        fun later(a: JsonElement, b: JsonElement) = if (date(a) != date(b)) date(a) > date(b) else Js.stableStringify(a) > Js.stableStringify(b)
+        fun byDay(arr: JsonElement?): LinkedHashMap<Double, JsonElement> {
+            val days = LinkedHashMap<Double, JsonElement>()
+            for (x in (arr as? JsonArray).orEmpty()) {
+                if (!Js.truthy(x) || !Js.isObjectLike(x)) continue // malformed row skipped
+                val day = dayStampOfD(Js.orZeroEl(Js.get(x, "date")), zone).let { if (it == 0.0) 0.0 else it }
+                val cur = days[day]
+                if (cur == null || later(x, cur)) days[day] = x
+            }
+            return days
         }
-        fun fold(entry: JsonElement) {
-            if (!Js.truthy(entry) || !Js.isObjectLike(entry)) return // malformed row skipped
-            val row = Js.assign(entry)
-            val k = dayStampOfD(Js.orZeroEl(Js.get(entry, "date")), zone).let { if (it == 0.0) 0.0 else it }
-            val cur = buckets[k]
-            if (cur == null || rowWins(row, cur)) buckets[k] = row
+        val base = byDay(baseArr)
+        val out = byDay(localArr)
+        for ((day, r) in byDay(remoteArr)) {
+            val l = out[day]
+            val b = base[day]
+            if (l == null || (b != null && Js.deepEqual(l, b)) || later(r, l)) out[day] = r
         }
-        (localArr as? JsonArray)?.forEach(::fold)
-        (remoteArr as? JsonArray)?.forEach(::fold)
-        // .sort((a, b) => (a.date || 0) - (b.date || 0)); a NaN difference counts as equal.
-        return JsonArray(buckets.values.sortedWith { a, b ->
-            val d = Js.number(Js.orZeroEl(a["date"])) - Js.number(Js.orZeroEl(b["date"]))
-            if (d.isNaN() || d == 0.0) 0 else if (d < 0) -1 else 1
-        })
+        // A row without a usable date counts as 0: a comparator that calls it equal to all can throw.
+        fun sortKey(x: JsonElement) = date(x).let { if (it.isNaN()) 0.0 else it }
+        return JsonArray(out.values.map { Js.assign(it) }.sortedBy(::sortKey))
     }
 
     // ---------------------------------------------------------------------------------------

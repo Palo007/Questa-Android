@@ -43,7 +43,11 @@ class RoomEventStore(private val db: AppDatabase) : LocalEventStore {
     override suspend fun insertAll(records: List<EventLogEntity>): Boolean {
         if (records.isEmpty()) return true
         return try {
-            db.withTransaction { records.forEach { dao.insertLog(it) } }
+            db.withTransaction {
+                // Looked up here and not before: a restore may have stored the same events meanwhile.
+                val known = dao.getUidsInRangeSync(records.minOf { it.timestamp }, records.maxOf { it.timestamp }).toHashSet()
+                records.forEach { if (it.uid == null || known.add(it.uid)) dao.insertLog(it) }
+            }
             true
         } catch (e: CancellationException) {
             throw e

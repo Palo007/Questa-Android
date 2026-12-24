@@ -15,9 +15,19 @@ interface SyncEngineInternals {
     /** Upload [body] (a frozen `state` JSON string, wrapped here) in update mode at [rev], or add mode when null. */
     suspend fun uploadFrozen(body: String, rev: String?): UploadOutcome
 
-    /** Apply [remote] (a `state` object) to Room as Opti `syncApply(raw remote)` does. */
-    suspend fun applyRemoteAsLocal(remote: JsonObject)
+    /**
+     * Apply [remote] (a `state` object) to Room as Opti `syncApply(raw remote)` does. With [rev] it
+     * becomes the base in the SAME transaction: with the rows stored and the old base left, the next
+     * round would count everything Dropbox had gained once more. [BaseWriteFailed] = nothing was written.
+     */
+    suspend fun applyRemoteAsLocal(remote: JsonObject, rev: String? = null)
+
+    /** F73: before a forced upload, this device's state is stamped to hold against [was], the state it replaces. */
+    suspend fun holdForced(was: JsonObject?)
 
     /** Write the base for (APP_KEY, linked account) atomically. [body] is the frozen state string. */
     suspend fun writeBase(rev: String, body: String)
 }
+
+/** The base could not be stored; the transaction it belongs to was undone. */
+class BaseWriteFailed(cause: Exception) : Exception(cause)

@@ -5,13 +5,16 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.RpgRepository
 import com.example.data.local.AppDatabase
+import com.example.data.local.entities.RewardEntity
 import com.example.data.local.entities.TaskEntity
+import com.example.data.sync.BaseStoreMigration
+import com.example.data.sync.RoomBaseStore
 import com.example.data.sync.SyncDataStore
 import com.example.data.sync.SyncManager
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -146,12 +149,34 @@ class BulkSelectionViewModelTest {
             assertNotNull(db.taskDao().getTaskByIdSync("t2"))
             assertNotNull(db.tombstoneDao().getTombstoneById("t1"))
             assertNotNull(db.tombstoneDao().getTombstoneById("t3"))
-            val deletions = syncDataStore.localDeletions.first().map { it.first }.toSet()
-            assertTrue(deletions.contains("t1"))
-            assertTrue(deletions.contains("t3"))
             assertFalse(viewModel.selectionMode.value)
             assertTrue(viewModel.selectedIds.value.isEmpty())
         }
+    }
+
+    @Test
+    fun `a deleted task that came back is not deleted again at the next app start`() = runBlocking {
+        syncDataStore.clearLocalDeletionsKey()
+        listOf("t1", "t2").forEach { db.taskDao().insertTask(task(it)) }
+        db.rewardDao().insertReward(RewardEntity(id = "r1", title = "r", cost = 1.0, createdAt = 1000L, updatedAt = 1000L))
+        viewModel.deleteTask("t1")
+        viewModel.selectAll(listOf("t2"))
+        viewModel.bulkDeleteSelected()
+        viewModel.deleteReward("r1")
+        awaitAssert {
+            listOf("t1", "t2", "r1").forEach { assertNotNull(db.tombstoneDao().getTombstoneById(it)) }
+            assertTrue(viewModel.selectedIds.value.isEmpty())
+        }
+        // The last write of each delete is done before the "restart" below.
+        delay(200)
+
+        // Force pull brings a task back: the row is there again and its tombstone is gone.
+        listOf("t1", "t2").forEach { db.taskDao().insertTask(task(it)) }
+        listOf("t1", "t2", "r1").forEach { db.tombstoneDao().deleteTombstoneById(it) }
+        // The next app start.
+        BaseStoreMigration(syncDataStore, RoomBaseStore(db.syncBaseDao()), db.tombstoneDao()).runIfNeeded("key")
+
+        assertEquals(emptyList<Any>(), db.tombstoneDao().getAllTombstonesSync())
     }
 
     @Test

@@ -56,7 +56,7 @@ android {
 
   defaultConfig {
     applicationId = "io.github.palo007.questa" // DEC-6; namespace stays com.example
-    minSdk = 24
+    minSdk = 26
     targetSdk = 36
     // Set by hand in gradle.properties (appVersionName, appVersionCode); raise both for each
     // release. Shown at the bottom of Settings as "v<appVersionName>"; build.bat uses the same

@@ -1,6 +1,7 @@
 package com.example.data.sync.events
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -40,7 +41,7 @@ interface EvtCfgStore {
     suspend fun saveFullPushAt(ts: Long)
 
     /** The pull's final `syncCfgSave` (sync.js:3607-3612). One edit. */
-    suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long)
+    suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long, fileCounts: Map<String, JsonElement>)
 
     /** Reads and removes PENDING_PURGE_DEV in one edit (Opti: getItem, then removeItem). */
     suspend fun takePendingPurgeDev(): String?
@@ -54,6 +55,9 @@ interface EvtCfgStore {
  * reset clears; Opti's value is a map `{fname: {at, local, known}}`. So the map is stored under
  * [EVT_PUSH_BLOCKED_FILES] and the boolean is its "any blocked" flag: the map is read only while
  * the flag is true, so every writer that clears the flag (restore reset) also clears the map.
+ *
+ * A push and a pull [read] at their start and save at their end. If the account changed in between,
+ * nothing is saved: the marks belong to the old account.
  */
 class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgStore {
 
@@ -70,8 +74,18 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
         private fun write(m: Map<String, JsonElement>): String = JsonObject(m).toString()
     }
 
+    /** The account of the last [read]; null before it. */
+    @Volatile private var readFor: Account? = null
+    private class Account(val id: String?)
+
+    private suspend fun save(change: (MutablePreferences) -> Unit) {
+        val account = readFor
+        prefs.edit { p -> if (account == null || p[SyncKeys.ACCOUNT_ID] == account.id) change(p) }
+    }
+
     override suspend fun read(): EvtCfg {
         val p = prefs.data.first()
+        readFor = Account(p[SyncKeys.ACCOUNT_ID])
         return EvtCfg(
             fullPushAt = p[SyncKeys.EVT_FULL_PUSH_AT] ?: 0L,
             fileCounts = parseMap(p[SyncKeys.EVT_FILE_COUNTS]),
@@ -84,7 +98,7 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
     }
 
     override suspend fun savePush(fullPushAt: Long, fileCounts: Map<String, JsonElement>, pushBlocked: Map<String, JsonElement>) {
-        prefs.edit { p ->
+        save { p ->
             p[SyncKeys.EVT_FULL_PUSH_AT] = fullPushAt
             p[SyncKeys.EVT_FILE_COUNTS] = write(fileCounts)
             p[EVT_PUSH_BLOCKED_FILES] = write(pushBlocked)
@@ -93,15 +107,16 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
     }
 
     override suspend fun saveFullPushAt(ts: Long) {
-        prefs.edit { it[SyncKeys.EVT_FULL_PUSH_AT] = ts }
+        save { it[SyncKeys.EVT_FULL_PUSH_AT] = ts }
     }
 
-    override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long) {
-        prefs.edit { p ->
+    override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long, fileCounts: Map<String, JsonElement>) {
+        save { p ->
             p[SyncDataStore.EVT_FILE_REVS] = write(fileRevs)
             p[SyncKeys.EVT_BAD_REVS] = write(badRevs)
             p[SyncDataStore.EVT_LAST_PULL_AT] = lastPullAt
             p[SyncKeys.EVT_FULL_SCAN_AT] = fullScanAt
+            p[SyncKeys.EVT_FILE_COUNTS] = write(fileCounts)
         }
     }
 
@@ -117,18 +132,4 @@ class DataStoreEvtCfgStore(private val prefs: DataStore<Preferences>) : EvtCfgSt
     override suspend fun setPendingPurgeDev(deviceId: String?) {
         prefs.edit { p -> if (deviceId == null) p.remove(SyncKeys.PENDING_PURGE_DEV) else p[SyncKeys.PENDING_PURGE_DEV] = deviceId }
     }
-}
-
-/** Test and preview home. */
-class InMemoryEvtCfgStore(var cfg: EvtCfg = EvtCfg(), var pendingPurgeDev: String? = null) : EvtCfgStore {
-    override suspend fun read(): EvtCfg = cfg
-    override suspend fun savePush(fullPushAt: Long, fileCounts: Map<String, JsonElement>, pushBlocked: Map<String, JsonElement>) {
-        cfg = cfg.copy(fullPushAt = fullPushAt, fileCounts = LinkedHashMap(fileCounts), pushBlocked = LinkedHashMap(pushBlocked))
-    }
-    override suspend fun saveFullPushAt(ts: Long) { cfg = cfg.copy(fullPushAt = ts) }
-    override suspend fun savePull(fileRevs: Map<String, JsonElement>, badRevs: Map<String, JsonElement>, lastPullAt: Long, fullScanAt: Long) {
-        cfg = cfg.copy(fileRevs = LinkedHashMap(fileRevs), badRevs = LinkedHashMap(badRevs), lastPullAt = lastPullAt, fullScanAt = fullScanAt)
-    }
-    override suspend fun takePendingPurgeDev(): String? = pendingPurgeDev.also { pendingPurgeDev = null }
-    override suspend fun setPendingPurgeDev(deviceId: String?) { pendingPurgeDev = deviceId }
 }

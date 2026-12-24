@@ -99,8 +99,9 @@ class CrKt022BackfillMergeTest {
 
         val w = merge(base, phone, pwa, ctx("phone", "pwa"))
 
-        // Rule 1 decides before updatedAt: the newer stamp does not help.
-        assertEquals(stable(pwa), stable(w))
+        // Rule 1 decides before updatedAt: the newer stamp does not help. The winner takes it over,
+        // else the phone would keep its own copy at the next merge.
+        assertEquals(stable(Js.assign(pwa, "updatedAt" to JsonPrimitive(U_STAMP))), stable(w))
         assertEquals("[]", stable(w["history"]))
     }
 

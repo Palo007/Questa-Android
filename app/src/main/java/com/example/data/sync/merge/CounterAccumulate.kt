@@ -88,8 +88,9 @@ object CounterAccumulate {
             if (l < b && r < b) return maxOf(l + r, l, r) // both restarted from 0
             return maxOf(b + maxOf(0.0, l - b) + maxOf(0.0, r - b), l, r)
         }
-        val effL = if (lReset) 0.0 else b
-        val effR = if (rReset) 0.0 else b
-        return maxOf(0.0, (if (lReset || rReset) 0.0 else b) + (l - effL) + (r - effR))
+        // F23: only one side has started the new period: its count is the new period's, and the
+        // taps of the other side belong to the old one, whatever the order of the syncs.
+        if (lReset != rReset) return if (lReset) l else r
+        return if (lReset) l + r else maxOf(0.0, l + r - b)
     }
 }

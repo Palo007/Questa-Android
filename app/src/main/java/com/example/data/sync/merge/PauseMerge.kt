@@ -4,11 +4,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /**
  * WP-8.4 -- sync.js `_mergeInner` `pause` (:2178-2191), ported exactly.
  *
- * - winner: LWW by the CLAMPED `at` (base ignored), tie -> local (F1, 2026-08-18);
+ * - winner: the side that changed `paused` since the base (F41), but a later `at` of the other side
+ *   wins; without a base the newer clamped `at`, on a tie "paused";
  * - `pausedDays`: union of base + local + remote, finite numbers only, de-duplicated,
  *   ascending, last 7;
  * - `at`: `Math.max` of the RAW local/remote values (never clamped, so never deleted).
@@ -18,7 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * never returns null; the nullable return type is the WP-8.4 contract's.
  */
 object PauseMerge {
-    fun merge(base: JsonObject?, local: JsonObject?, remote: JsonObject?, futureCeil: Long): JsonObject? {
+    fun merge(base: JsonObject?, local: JsonObject?, remote: JsonObject?, futureCeil: Long, localSavedAt: Long? = null): JsonObject? {
         val baseP = base ?: EMPTY
         val localP = local ?: EMPTY
         val remoteP = remote ?: EMPTY
@@ -26,7 +28,24 @@ object PauseMerge {
         val rAt = Js.num(remoteP["at"])
         val lAtc = ClampPolicy.clampD(lAt, futureCeil)
         val rAtc = ClampPolicy.clampD(rAt, futureCeil)
-        val src = if (lAtc >= rAtc) localP else remoteP
+        // F41: who changed it since the base decides, so a wrong clock cannot make both sides keep their
+        // own value. But a later `at` of the other side wins (paused and back is a change too), and a local
+        // state from before the base (storage fell back, see GUARD 3) changed nothing.
+        // Without a base: the newer `at`; on a tie "paused", it costs no streak.
+        fun paused(p: JsonObject) = (p["paused"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        val known = paused(baseP) != null && paused(localP) != null && paused(remoteP) != null
+        val paused = when {
+            known -> {
+                val bAt = Js.num(baseP["at"])
+                val back = localSavedAt != null && bAt >= localSavedAt.toDouble()
+                val localWins = !back && paused(localP) != paused(baseP)
+                val (firstAt, otherAt) = if (localWins) lAt to rAt else rAt to lAt
+                val later = !back && otherAt != bAt && ClampPolicy.clampD(otherAt, futureCeil) > ClampPolicy.clampD(firstAt, futureCeil)
+                paused(if (localWins != later) localP else remoteP)!!
+            }
+            lAtc == rAtc -> Js.truthy(localP["paused"]) || Js.truthy(remoteP["paused"])
+            else -> Js.truthy((if (lAtc > rAtc) localP else remoteP)["paused"])
+        }
 
         // [].concat(a || [], b || [], c || []).filter(v => typeof v === "number" && isFinite(v))
         val union = ArrayList<Double>()
@@ -44,7 +63,7 @@ object PauseMerge {
         val days = seen.sorted().takeLast(7)
 
         val out = LinkedHashMap<String, JsonElement>()
-        out["paused"] = JsonPrimitive(Js.truthy(src["paused"]))
+        out["paused"] = JsonPrimitive(paused)
         out["pausedDays"] = JsonArray(days.map { Js.jsonNum(it) })
         out["at"] = Js.jsonNum(maxOf(lAt, rAt))
         return JsonObject(out)

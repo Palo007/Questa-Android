@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import com.example.data.local.entities.EventLogEntity
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -8,7 +9,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.util.Calendar
 import java.util.Locale
@@ -179,31 +179,35 @@ object EventSyncEngine {
     fun parseIncomingEventJson(obj: JsonObject): EventLogEntity {
         // WP-8.7: no clock fallback (the ingest filter guarantees a numeric ts). A fractional JS ts
         // is truncated to Room's Long column [DEFERRED_OPEN_QUESTION].
-        val ts = obj["ts"]?.jsonPrimitive?.let { p -> p.longOrNull ?: p.doubleOrNull?.toLong() } ?: 0L
-        val uid = obj["uid"]?.jsonPrimitive?.contentOrNull
-        val dev = obj["dev"]?.jsonPrimitive?.contentOrNull
-        val kind = obj["kind"]?.jsonPrimitive?.contentOrNull ?: "info"
-        val taskType = obj["taskType"]?.jsonPrimitive?.contentOrNull
-        val taskId = obj["taskId"]?.jsonPrimitive?.contentOrNull
-        val taskTitle = obj["taskTitle"]?.jsonPrimitive?.contentOrNull
-        val streak = obj["streak"]?.jsonPrimitive?.intOrNull
-        val damage = obj["dmg"]?.jsonPrimitive?.doubleOrNull
-        val direction = obj["dir"]?.jsonPrimitive?.intOrNull
-        val reps = obj["reps"]?.jsonPrimitive?.intOrNull
-        val value = obj["value"]?.jsonPrimitive?.doubleOrNull
-        val cost = obj["cost"]?.jsonPrimitive?.doubleOrNull
+        val taken = mutableSetOf("ts", "uid", "dev", "kind")
+        // A value the column cannot hold stays in payloadJson: thrown away, the event looked like another
+        // one at the next download and was stored twice. An object or list here stopped every download.
+        fun <T> field(key: String, read: (JsonPrimitive) -> T?): T? {
+            val p = obj[key] as? JsonPrimitive
+            val v = p?.let(read)
+            if (v != null || p is JsonNull) taken += key
+            return v
+        }
+        val ts = field("ts") { p -> p.longOrNull ?: p.doubleOrNull?.toLong() } ?: 0L
+        val uid = field("uid") { it.contentOrNull }
+        val dev = field("dev") { it.contentOrNull }
+        val kind = field("kind") { it.contentOrNull } ?: "info"
+        val taskType = field("taskType") { it.contentOrNull }
+        val taskId = field("taskId") { it.contentOrNull }
+        val taskTitle = field("taskTitle") { it.contentOrNull }
+        val streak = field("streak") { it.intOrNull }
+        val damage = field("dmg") { it.doubleOrNull }
+        val direction = field("dir") { it.intOrNull }
+        val reps = field("reps") { it.intOrNull }
+        val value = field("value") { it.doubleOrNull }
+        val cost = field("cost") { it.doubleOrNull }
 
         val imported = (obj["imported"] as? JsonPrimitive)?.booleanOrNull
         val republish = (obj["republish"] as? JsonPrimitive)?.booleanOrNull
-        val knownKeys = mutableSetOf(
-            "ts", "uid", "dev", "kind", "taskType", "taskId", "taskTitle",
-            "streak", "dmg", "dir", "reps", "value", "cost"
-        ).apply {
-            // A non-boolean flag stays an opaque extra, so it is re-emitted unchanged.
-            if (imported != null) add("imported")
-            if (republish != null) add("republish")
-        }
-        val extraFields = obj.filterKeys { it !in knownKeys }
+        // A non-boolean flag stays an opaque extra, so it is re-emitted unchanged.
+        if (imported != null) taken += "imported"
+        if (republish != null) taken += "republish"
+        val extraFields = obj.filterKeys { it !in taken }
         val payloadJson = if (extraFields.isNotEmpty()) {
             CanonicalJson.canonicalJsonString(JsonObject(extraFields))
         } else {

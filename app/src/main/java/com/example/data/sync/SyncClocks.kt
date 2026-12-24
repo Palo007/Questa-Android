@@ -20,9 +20,6 @@ internal object SyncClocks {
     /** `wrap()`'s `savedAt: Date.now()` (sync.js:2326) and `lastSyncAt: Date.now()`. */
     val wrapperSavedAt: () -> Long = { PhysicalClock.nowMs() } // clock-ok:wrapper-savedAt
 
-    /** The legacy LOCAL_DELETIONS stamp (pre-v7 deletion record). */
-    val tombstone: () -> Long = { PhysicalClock.nowMs() } // clock-ok:tombstone-gc
-
     /** The physical now of a tap drain (D23: a tap is judged on the wall-clock day). */
     val tap: () -> Long = { PhysicalClock.nowMs() } // clock-ok:tap-physical
 

@@ -87,7 +87,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } ?: return@launch
+                val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened")
                 vm.beginImport(text)
             } catch (e: Exception) {
                 Toast.makeText(context, "Import Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
@@ -101,8 +101,20 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         scope.launch {
             try {
                 val text = vm.exportText(sections)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                writeFile(context, uri, text)
                 Toast.makeText(context, "Backup Saved/Downloaded Successfully!", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                writeFile(context, uri, vm.safetyCopyText())
+                Toast.makeText(context, "Safety copy saved", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             }
@@ -115,7 +127,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         scope.launch {
             try {
                 val text = vm.diagnosticsExportText() ?: return@launch
-                context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                writeFile(context, uri, text)
                 Toast.makeText(context, "Downloaded!", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
@@ -125,6 +137,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
 
     LaunchedEffect(vm) {
         launch { vm.diagExportRequests.collect { diagSaveLauncher.launch(it) } }
+        launch { vm.safetyRequests.collect { safetySaveLauncher.launch(it) } }
         launch { vm.toasts.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
         launch { vm.closeRequests.collect { onClose() } }
         launch {
@@ -224,4 +237,10 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             }
         }
     }
+}
+
+/** "wt" shortens the file: over a longer one some storage apps left its old end, and the backup was unreadable. */
+private fun writeFile(context: android.content.Context, uri: Uri, text: String) {
+    val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("The file could not be opened")
+    out.use { it.write(text.toByteArray()) }
 }

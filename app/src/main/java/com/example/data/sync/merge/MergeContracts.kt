@@ -112,6 +112,7 @@ data class ConflictEvent(
         const val CONFLICT_RESOLVED = "conflictResolved"
         const val MISS_REVERTED = "missReverted"
         const val REASON_RECENCY = "updatedAt recency"
+        const val REASON_DAILY_DAY = "daily event day"
         const val REASON_DEVICE_ID = "deviceId tiebreak"
         const val REASON_UNRESOLVED = "unresolved tie, local kept"
     }

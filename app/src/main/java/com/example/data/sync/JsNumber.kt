@@ -65,7 +65,8 @@ object JsNumber {
 
     private fun shortestRoundTrip(absD: Double): BigDecimal {
         val exact = BigDecimal(absD)
-        for (p in 1..17) {
+        // Up to 15 digits always survive, so a shorter text shows as zeros at the end ([format] drops them).
+        for (p in (if (absD >= java.lang.Double.MIN_NORMAL) 15 else 1)..17) {
             val nearest = exact.round(MathContext(p, RoundingMode.HALF_EVEN))
             if (roundTrips(nearest, absD)) return nearest
             val cmp = nearest.compareTo(exact)

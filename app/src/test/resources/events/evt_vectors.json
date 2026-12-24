@@ -1,5 +1,5 @@
 {
- "opti": "7d5d4f3",
+ "opti": "e687574",
  "now": 1790251200000,
  "myDev": "dev-me",
  "ageLimitMs": 46656000000,
@@ -1194,7 +1194,7 @@
     ],
     "calls": {
      "list": 0,
-     "download": 0,
+     "download": 1,
      "upload": 0,
      "del": 0
     }
@@ -1488,7 +1488,7 @@
     "diag": [],
     "calls": {
      "list": 0,
-     "download": 0,
+     "download": 1,
      "upload": 1,
      "del": 0
     }
@@ -1560,7 +1560,7 @@
     "diag": [],
     "calls": {
      "list": 0,
-     "download": 0,
+     "download": 1,
      "upload": 1,
      "del": 0
     }
@@ -1677,7 +1677,7 @@
     ],
     "calls": {
      "list": 0,
-     "download": 0,
+     "download": 1,
      "upload": 1,
      "del": 0
     }
@@ -4315,13 +4315,13 @@
    }
   },
   {
-   "name": "pull_full_scan_after_24h",
+   "name": "pull_full_scan_after_7_days",
    "op": "pull",
    "cfg": {
     "evtFileRevs": {
      "dev-other-202609.json": "r1"
     },
-    "evtFullScanAt": 1790164740000
+    "evtFullScanAt": 1789646340000
    },
    "entries": [
     {
@@ -4386,6 +4386,70 @@
     "calls": {
      "list": 1,
      "download": 1,
+     "upload": 0,
+     "del": 0
+    }
+   }
+  },
+  {
+   "name": "pull_no_full_scan_after_24h",
+   "op": "pull",
+   "cfg": {
+    "evtFileRevs": {
+     "dev-other-202609.json": "r1"
+    },
+    "evtFullScanAt": 1790164740000
+   },
+   "entries": [
+    {
+     "name": "dev-other-202609.json",
+     "rev": "r1"
+    }
+   ],
+   "downloads": {
+    "dev-other-202609.json": {
+     "text": "[{\"ts\":1790251195000,\"uid\":\"o-1\",\"dev\":\"dev-other\",\"kind\":\"habitTap\",\"taskId\":\"t1\",\"dir\":1},{\"ts\":1790251196000,\"uid\":\"o-2\",\"dev\":\"dev-other\",\"kind\":\"complete\",\"taskId\":\"t2\"}]",
+     "rev": "r1"
+    }
+   },
+   "records": [
+    {
+     "ts": 1790251195000,
+     "uid": "o-1",
+     "dev": "dev-other",
+     "kind": "habitTap",
+     "taskId": "t1",
+     "dir": 1
+    }
+   ],
+   "expect": {
+    "threw": null,
+    "cfg": {
+     "evtLastUploadTs": 0,
+     "evtFullPushAt": 0,
+     "evtFileCounts": {},
+     "evtPushBlocked": {},
+     "evtFileRevs": {
+      "dev-other-202609.json": "r1"
+     },
+     "evtBadRevs": {},
+     "evtLastPullAt": 1790251200000,
+     "evtFullScanAt": 1790164740000
+    },
+    "uploads": [],
+    "deletes": [],
+    "inserted": [],
+    "diag": [
+     {
+      "t": 1790251200000,
+      "kind": "evtPullSkip",
+      "name": "dev-other-202609.json",
+      "reason": "revUnchanged"
+     }
+    ],
+    "calls": {
+     "list": 1,
+     "download": 0,
      "upload": 0,
      "del": 0
     }
@@ -4929,7 +4993,7 @@
    "name": "pull_bad_rev_full_scan_ignores_backoff",
    "op": "pull",
    "cfg": {
-    "evtFullScanAt": 1790164799999,
+    "evtFullScanAt": 1789646399999,
     "evtBadRevs": {
      "dev-other-202609.json": {
       "rev": "r1",
@@ -7074,7 +7138,7 @@
     "/events/dev-old-202609.json"
    ],
    "expect": {
-    "threw": null,
+    "threw": "delete failed",
     "cfg": {
      "evtLastUploadTs": 0,
      "evtFullPushAt": 0,

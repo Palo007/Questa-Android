@@ -26,8 +26,11 @@ object DropboxService {
     /** D7 gate. Refuses everything until [SyncManager] binds an AccountInterlock. */
     @Volatile internal var interlock: DropboxInterlock = UnboundInterlock
 
-    /** Forces a token refresh and returns the new access token, or null (then the 401 stands). */
-    @Volatile internal var tokenRefresher: (suspend () -> String?)? = null
+    /**
+     * Forces a token refresh and returns the new access token, or null (then the 401 stands). Gets
+     * the token the caller passed in, so it can tell a login that was replaced meanwhile.
+     */
+    @Volatile internal var tokenRefresher: (suspend (String) -> String?)? = null
 
     // Test seam (Stage 4 / T4.5): JVM tests swap in FakeDropboxServer's client and MUST restore it.
     internal var client: OkHttpClient = OkHttpClient()
@@ -72,7 +75,7 @@ object DropboxService {
     @Volatile private var superseded: Pair<String, String>? = null
 
     /** Binds the D7 gate and the 401 refresher (SyncManager init); forgets any old token mapping. */
-    internal fun bindAuth(gate: DropboxInterlock, refresher: (suspend () -> String?)?) {
+    internal fun bindAuth(gate: DropboxInterlock, refresher: (suspend (String) -> String?)?) {
         interlock = gate
         tokenRefresher = refresher
         superseded = null
@@ -84,7 +87,7 @@ object DropboxService {
         val token = superseded?.takeIf { it.first == accessToken }?.second ?: accessToken
         val first = execute(build(token), binary)
         if (first.status != 401) return first
-        val fresh = tokenRefresher?.invoke() ?: return first
+        val fresh = tokenRefresher?.invoke(accessToken) ?: return first
         superseded = accessToken to fresh
         return execute(build(fresh), binary)
     }

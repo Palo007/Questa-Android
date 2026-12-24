@@ -997,6 +997,7 @@ class AnalyticsViewModel(
     /** Writes run one at a time, in call order (a materialize must not race a second edit). */
     private val writeLock = Mutex()
     @Volatile internal var lastWrite: Job? = null
+    @Volatile private var afterWrite: () -> Unit = {} // only inside [write], under [writeLock]
 
     private val _prefs = MutableStateFlow(prefsStore.load())
     val prefs: StateFlow<AnPrefs> = _prefs.asStateFlow()
@@ -1035,7 +1036,7 @@ class AnalyticsViewModel(
         val views = if (rows.isEmpty() && !p.viewsTouched) seedViews else rows.map(::toView)
         val metrics = if (mj == null && loaded) seedMetrics else AnalyticsCalc.parseMetrics(mj)
         AnData(inp.tasks, inp.rewards, inp.tags, inp.logs, views, metrics, AnalyticsCalc.allEvents(inp.tasks), loaded = true)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AnData())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AnData()) // reads the whole event log at every tap
 
     init {
         // Metrics have no Flow; reload whenever synced data may have changed.
@@ -1046,8 +1047,8 @@ class AnalyticsViewModel(
         }.launchIn(viewModelScope)
     }
 
-    fun reloadMetrics() {
-        write { metricsJson.value = repository.getMetricsExtrasJson(); metricsLoaded.value = true }
+    fun reloadMetrics() { // only a read, after every change of a task: no transaction
+        queued { metricsJson.value = repository.getMetricsExtrasJson(); metricsLoaded.value = true }
     }
 
     private fun toView(r: CustomViewEntity) = AnView(r.id, r.name ?: r.title, r.source ?: "", r.group ?: "", r.chart ?: "", r.tags, r.types, r.metricId)
@@ -1055,7 +1056,18 @@ class AnalyticsViewModel(
     /** Atomic (CAS) so a background flag update never overwrites a concurrent order change. */
     private fun updatePrefs(f: (AnPrefs) -> AnPrefs) { prefsStore.save(_prefs.updateAndGet(f)) }
 
-    private fun write(block: suspend () -> Unit): Job =
+    /**
+     * ONE Room transaction: the metrics are one list in one row, and what a sync round writes
+     * between our read and our write would be gone. The block runs on a database thread, so a
+     * callback into the screen goes into [afterWrite], which runs after the commit.
+     */
+    private fun write(block: suspend () -> Unit): Job = queued {
+        afterWrite = {}
+        repository.inTransaction { block() }
+        afterWrite()
+    }
+
+    private fun queued(block: suspend () -> Unit): Job =
         viewModelScope.launch { writeLock.withLock { block() } }.also { lastWrite = it }
 
     /** Test hook: waits for the queued writes. */
@@ -1172,7 +1184,7 @@ class AnalyticsViewModel(
                 repository.insertCustomView(entityOf(v, obj, created))
                 updatePrefs { it.copy(viewOrder = currentOrder(rows) + id, viewsTouched = true) }
             }
-            onDone()
+            afterWrite = onDone
         }
         return true
     }
@@ -1258,7 +1270,7 @@ class AnalyticsViewModel(
                 repository.insertCustomView(entityOf(v, obj, created))
             }
             updatePrefs { it.copy(viewOrder = currentOrder(rows) + toAdd.map { it.id }, viewsTouched = true) }
-            onDone(n, capped)
+            afterWrite = { onDone(n, capped) }
         }
         return n to capped
     }
@@ -1302,7 +1314,7 @@ class AnalyticsViewModel(
             repository.saveMetricsExtrasJson(enc)
             metricsJson.value = enc; metricsLoaded.value = true
             if (makeActive && i < 0) updatePrefs { it.copy(activeMetric = id) }
-            onSaved(id)
+            afterWrite = { onSaved(id) }
         }
         return true
     }
@@ -1317,7 +1329,7 @@ class AnalyticsViewModel(
             metricsJson.value = enc; metricsLoaded.value = true
             val first = (list.firstOrNull()?.get("id") as? JsonPrimitive)?.contentOrNull
             if (prefs.value.activeMetric == mid || prefs.value.activeMetric == null) updatePrefs { it.copy(activeMetric = first) }
-            onDone(first)
+            afterWrite = { onDone(first) }
         }
     }
 

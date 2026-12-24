@@ -1,6 +1,5 @@
 package com.example.data.activity
 
-import com.example.data.RpgEngine
 import com.example.data.attachments.AttachmentActivity
 import com.example.data.attachments.AttachmentDelta
 import com.example.data.local.Converters
@@ -19,8 +18,9 @@ import kotlinx.serialization.json.buildJsonObject
  * [changes] item order: title, notes, difficulty (each `{field,from,to}`), checklist
  * `{field,items}` by index, schedule (`JSON.stringify(repeat||[])` differs), reminders (JSON
  * differs), attachments `{field,added,removed}` (CR-PWA-003), counter. The stored event is
- * `{kind:'edit', taskType, taskId, taskTitle}` + [payload] (`changes`, then `counter` when the
- * habit counter changed). No event when [changes] is empty.
+ * `{kind:'edit', taskType, taskId, taskTitle}` + [payload] (`changes`). Older versions also
+ * wrote a `counter` object with amounts; a corrected counter gives and takes nothing now.
+ * No event when [changes] is empty.
  */
 object TaskEditEvent {
     private val converters by lazy { Converters() }
@@ -58,19 +58,11 @@ object TaskEditEvent {
         return ch
     }
 
-    /** `{"changes":[...]}` plus `"counter":{xp,gold,mp,hp}` when given; null when [changes] is empty. */
-    fun payload(changes: List<JsonObject>, counter: RpgEngine.CounterAdjustResult?): String? {
+    /** `{"changes":[...]}`; null when [changes] is empty. */
+    fun payload(changes: List<JsonObject>): String? {
         if (changes.isEmpty()) return null
         return CanonicalJson.stringify(buildJsonObject {
             put("changes", JsonArray(changes))
-            counter?.let { c ->
-                put("counter", buildJsonObject {
-                    put("xp", JsonPrimitive(c.xp))
-                    put("gold", CanonicalJson.jsonNumber(c.gold + 0.0))
-                    put("mp", JsonPrimitive(c.mp))
-                    put("hp", CanonicalJson.jsonNumber(c.hp + 0.0))
-                })
-            }
         })
     }
 

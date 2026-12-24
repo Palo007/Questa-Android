@@ -2,6 +2,9 @@ package com.example.startup
 
 import androidx.datastore.preferences.core.edit
 import com.example.data.sync.SyncDataStore
+import com.example.data.sync.saveAuthState
+import com.example.data.sync.saveEvtLastUploadTs
+import com.example.data.sync.saveTokens
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.auth.AuthTestSupport
@@ -162,6 +165,10 @@ class LegacyUpgradeTest : StartupTestBase() {
         assertNull(p[SyncDataStore.EVT_LAST_UPLOAD_TS])
         assertNull(p[SyncDataStore.EVT_LAST_PULL_AT])
         assertNull(p[SyncKeys.EVT_BAD_REVS])
+        assertNull(p[SyncKeys.EVT_FULL_SCAN_AT])
+        assertNull(p[SyncKeys.EVT_FULL_PUSH_AT])
+        assertNull(p[SyncKeys.EVT_PUSH_BLOCKED])
+        assertNull(p[SyncKeys.INBOX_REMINDERS_HASH])
         assertEquals(before, taskCount())
         // the legacy grant is out of the backed-up file and out of the token store
         assertNull(h.tokens.read())
@@ -393,6 +400,7 @@ class RestoreResetTest : StartupTestBase() {
             it[SyncKeys.EVT_PUSH_BLOCKED] = true
             it[SyncKeys.PENDING_PURGE_DEV] = "dev-oldphone"
             it[SyncDataStore.EVT_LAST_UPLOAD_TS] = 9L
+            it[SyncKeys.INBOX_HABITS_HASH] = "h"
             it[SyncDataStore.HLC_LAST_ISSUED] = 42L
         }
         h.baseStore.writeAtomic(DropboxConfigRule.TEST_APP_KEY, "dbid:a", "rev-9", "{}")
@@ -411,6 +419,7 @@ class RestoreResetTest : StartupTestBase() {
         assertNull(p[SyncKeys.EVT_PUSH_BLOCKED])
         assertNull(p[SyncKeys.PENDING_PURGE_DEV])
         assertNull(p[SyncDataStore.EVT_LAST_UPLOAD_TS])
+        assertNull(p[SyncKeys.INBOX_HABITS_HASH])
         // Kept, not cleared. Since WP-8.6 a local save (insertTasks) stamps the process HLC, which
         // may persist a later value when it is bound to this DataStore (test-order dependent).
         assertTrue((p[SyncDataStore.HLC_LAST_ISSUED] ?: 0L) >= 42L)

@@ -22,7 +22,6 @@ object NotificationChannels {
     const val REMINDERS = "reminders"
 
     fun ensure(ctx: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(REMINDERS) != null) return
         nm.createNotificationChannel(

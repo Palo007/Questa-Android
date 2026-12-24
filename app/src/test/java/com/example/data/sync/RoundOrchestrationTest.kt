@@ -249,7 +249,7 @@ class BaseKillProcessTest : RoundTestBase() {
         val spy = SpyBaseStore(RoomBaseStore(first.db.syncBaseDao()))
         run {
             // the same device (its Room + DataStore) with a base store that can "die" mid-write
-            val manager = SyncManager(context, first.repository, first.syncDataStore, null, first.tokens,
+            val manager = SyncManager(context, first.repository, first.syncDataStore, first.tokens,
                 merger = FakeStableMerger(), baseStore = spy, hlcClock = first.hlc, roundSteps = emptyList(), sleeper = {})
             first.repository.insertTask(TaskEntity(id = "t1", type = "habit", title = "Walk", updatedAt = 10L, createdAt = com.example.data.clock.PhysicalClock.nowMs()))
             spy.failNextWrite = true
@@ -310,9 +310,13 @@ class SingleFlightTest : RoundTestBase() {
         val entered = CompletableDeferred<Unit>()
         val holder = async { SyncLock.singleFlight(SyncTrigger.MANUAL) { entered.complete(Unit); release.await(); SyncResult.Ok } }
         entered.await()
+        val settled = mutableListOf<SyncResult?>()
+        SyncLock.onSettled = { settled += it }
         assertNull("lock-skip", SyncLock.singleFlight(SyncTrigger.WORKER) { SyncResult.Ok })
+        assertEquals("the new day still waits for the running round", emptyList<SyncResult?>(), settled)
         release.complete(Unit)
         assertEquals(SyncResult.Ok, holder.await())
+        assertEquals(listOf<SyncResult?>(SyncResult.Ok), settled)
     }
 
     @Test fun manualWaitsForTheLock_neverOverlaps() = runBlocking {
@@ -348,7 +352,7 @@ class StartupBarrierGateTest : RoundTestBase() {
         val probe = device()
         probe.link()
         val spy = SpyBaseStore(RoomBaseStore(probe.db.syncBaseDao()))
-        val manager = SyncManager(context, probe.repository, probe.syncDataStore, null, probe.tokens,
+        val manager = SyncManager(context, probe.repository, probe.syncDataStore, probe.tokens,
             merger = FakeStableMerger(), baseStore = spy, hlcClock = probe.hlc, roundSteps = emptyList(), sleeper = {})
         val round = async { manager.sync(SyncTrigger.FOREGROUND) }
         delay(300)
@@ -412,10 +416,9 @@ class RoundRetryTest : RoundTestBase() {
     }
 
     @Test fun conflictExhausted_isTheConflictError_afterFourTries() = runBlocking {
-        var exhausted = false
         val d = device()
         d.link()
-        val manager = SyncManager(context, d.repository, d.syncDataStore, { exhausted = true }, d.tokens,
+        val manager = SyncManager(context, d.repository, d.syncDataStore, d.tokens,
             merger = FakeStableMerger(), hlcClock = d.hlc, roundSteps = emptyList(), sleeper = {})
         val rev = seedRemote(state())
         d.seedBase(rev, CanonicalJson.canonicalJsonString(state()))
@@ -423,7 +426,6 @@ class RoundRetryTest : RoundTestBase() {
         fake.forceStateConflicts = 10
         assertEquals(SyncResult.Error(ErrorKind.CONFLICT, SyncManager.CONFLICT_MESSAGE), manager.sync())
         assertEquals(4, fake.stateUploadAttempts)
-        assertTrue(exhausted)
         assertEquals(SyncManager.CONFLICT_MESSAGE, d.syncDataStore.lastSyncError.first())
     }
 

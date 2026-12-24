@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.AppBootQuiesce
-import com.example.data.RpgEngine
 import com.example.data.RpgRepository
 import com.example.data.attachments.AttachmentDelta
 import com.example.data.local.AppDatabase
@@ -87,45 +86,36 @@ class CrKt016EditEventTest {
     private val stubChar = CharacterEntity(xp = 0, gold = 0.0, mp = 0, hp = 50.0, maxHp = 50.0, lvl = 1, updatedAt = 1L)
 
     /** Kotlin's event for one fixture case, with the fixture's ts/uid/dev; null = no event. */
-    private fun kotlinEvent(c: JsonObject): Pair<EventLogEntity?, TaskEntity> {
+    private fun kotlinEvent(c: JsonObject): EventLogEntity? {
         val orig = taskOf(c.getValue("orig").jsonObject)
         val edit = taskOf(c.getValue("edit").jsonObject)
         val att = c.getValue("attachments").jsonObject.let { AttachmentDelta(it.getValue("added").jsonPrimitive.int, it.getValue("removed").jsonPrimitive.int) }
         val up = c.getValue("upDelta").jsonPrimitive.int
         val down = c.getValue("downDelta").jsonPrimitive.int
-        var after = edit
-        val counter = if (up != 0 || down != 0) {
-            val (_, t, r) = RpgEngine.adjustHabitCounters(stubChar, edit, edit.cUp, edit.cDown, 2L, upDelta = up, downDelta = down)
-            after = t; r
-        } else null
-        val payload = TaskEditEvent.payload(TaskEditEvent.changes(orig, edit, att, counterChanged = counter != null), counter)
-            ?: return null to after
+        val payload = TaskEditEvent.payload(TaskEditEvent.changes(orig, edit, att, counterChanged = up != 0 || down != 0))
+            ?: return null
         val fe = c["event"]!!.jsonObject
         return EventLogEntity(
             timestamp = fe.getValue("ts").jsonPrimitive.long, uid = fe.str("uid"), dev = fe.str("dev"),
             kind = "edit", taskType = edit.type, taskId = edit.id, taskTitle = edit.title, payloadJson = payload,
-        ) to after
+        )
     }
+
+    /** The fixture's event without the amounts: they were from when a corrected counter still paid. */
+    private fun JsonObject.eventJson() = str("event_json")?.replace(Regex(",\"counter\":\\{[^}]*\\}"), "")
 
     @Test fun `every fixture edit case - same bytes as the PWA`() {
         cases.forEach { c ->
-            val (e, _) = kotlinEvent(c)
-            val want = c.str("event_json")
+            val e = kotlinEvent(c)
+            val want = c.eventJson()
             if (want == null) assertNull(c.str("name"), e)
             else assertEquals(c.str("name"), want, CanonicalJson.stringify(EventSyncEngine.buildEventPushJson(e!!)))
         }
     }
 
-    @Test fun `counter cases - habit value after the loops matches the PWA`() {
-        listOf("counter_up_and_down", "counter_reverse", "all_fields_order").forEach { n ->
-            val c = case(n)
-            assertEquals(n, c.getValue("valueAfter").jsonPrimitive.double, kotlinEvent(c).second.value, 1e-12)
-        }
-    }
-
     @Test fun `every fixture edit case - feed lines match the PWA renderer`() {
         cases.filter { it.str("event_json") != null }.forEach { c ->
-            val e = kotlinEvent(c).first!!
+            val e = kotlinEvent(c)!!
             val lines = listOf("Edited ${e.taskTitle}" + EditChangeSummary.text(e.payloadJson).let { if (it.isEmpty()) "" else " · $it" }) +
                 EditChangeSummary.details(e.payloadJson).map { it.plain }
             assertEquals(c.str("name"), c.getValue("feed_lines").jsonArray.map { it.jsonPrimitive.content }, lines)
@@ -135,7 +125,7 @@ class CrKt016EditEventTest {
     @Test fun `no change gives no payload`() {
         val c = case("no_change_no_event")
         assertTrue(TaskEditEvent.changes(taskOf(c.getValue("orig").jsonObject), taskOf(c.getValue("edit").jsonObject)).isEmpty())
-        assertNull(TaskEditEvent.payload(emptyList(), null))
+        assertNull(TaskEditEvent.payload(emptyList()))
     }
 
     // ---- ViewModel + Room paths ----
@@ -194,21 +184,37 @@ class CrKt016EditEventTest {
         viewModel.saveEditedTask(edit, AttachmentDelta(1, 0), base = orig, editedCUp = edit.cUp, editedCDown = edit.cDown)
         awaitAssert {
             val e = logs().single { it.kind == "edit" }
-            assertEquals(c.str("event_json"), wireWith(e, c["event"]!!.jsonObject))
+            assertEquals(c.eventJson(), wireWith(e, c["event"]!!.jsonObject))
         }
         assertEquals(1, logs().count { it.kind == "edit" })
         val stored = runBlocking { db.taskDao().getTaskByIdSync(orig.id) }!!
         assertEquals(1, stored.cUp)
-        assertEquals(c.getValue("valueAfter").jsonPrimitive.double, stored.value, 1e-12)
+        assertEquals(orig.value, stored.value, 0.0)
     }
 
-    @Test fun `editor save of a habit counter only writes one edit event with the counter object`() {
+    @Test fun `editor save of a habit counter only writes one edit event without amounts`() {
         val c = case("counter_up_and_down")
         val orig = taskOf(c.getValue("orig").jsonObject)
         val edit = taskOf(c.getValue("edit").jsonObject)
         runBlocking { db.taskDao().insertTask(orig); repository.insertCharacter(stubChar) }
         viewModel.saveEditedTask(edit, base = orig, editedCUp = edit.cUp, editedCDown = edit.cDown)
-        awaitAssert { assertEquals(c.str("event_json"), wireWith(logs().single { it.kind == "edit" }, c["event"]!!.jsonObject)) }
+        awaitAssert { assertEquals(c.eventJson(), wireWith(logs().single { it.kind == "edit" }, c["event"]!!.jsonObject)) }
+    }
+
+    // F34: taps that arrived while the editor was open stay. F2/F33: only the number changes.
+    @Test fun `editor counter is added to the live one and gives or takes nothing`() = runBlocking {
+        val base = TaskEntity(id = "h", type = "habit", title = "H", cUp = 4, cDown = 1, createdAt = 1L, updatedAt = 1L)
+        val hero = stubChar.copy(lvl = 3, xp = 5, gold = 300.0, hp = 40.0, mp = 7)
+        db.taskDao().insertTask(base.copy(cUp = 9, cDown = 3))
+        repository.insertCharacter(hero)
+        repository.saveTaskEdit(base, base, editedCUp = 5, editedCDown = 0)
+        val h = db.taskDao().getTaskByIdSync("h")!!
+        assertEquals(listOf(10, 2), listOf(h.cUp, h.cDown))
+        assertEquals(0.0, h.value, 0.0)
+        repository.saveTaskEdit(h, h.copy(notes = "x"), editedCUp = 0, editedCDown = 2)
+        assertEquals(listOf(0, 2), db.taskDao().getTaskByIdSync("h")!!.let { listOf(it.cUp, it.cDown) })
+        val c = repository.getCharacterSync()
+        assertEquals(listOf<Any>(3, 5, 300.0, 40.0, 7), listOf<Any>(c.lvl, c.xp, c.gold, c.hp, c.mp))
     }
 
     @Test fun `editor save with no change writes no event`() {
@@ -226,7 +232,7 @@ class CrKt016EditEventTest {
         val orig = taskOf(c.getValue("orig").jsonObject)
         runBlocking { db.taskDao().insertTask(orig) }
         viewModel.saveEditedTask(taskOf(c.getValue("edit").jsonObject))
-        awaitAssert { assertEquals(c.str("event_json"), wireWith(logs().single { it.kind == "edit" }, c["event"]!!.jsonObject)) }
+        awaitAssert { assertEquals(c.eventJson(), wireWith(logs().single { it.kind == "edit" }, c["event"]!!.jsonObject)) }
     }
 
     @Test fun `new task writes the create event`() {

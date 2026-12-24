@@ -7,9 +7,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 
 /**
  * WP-8.2 (Wave 1, "Schema v7, clock and persistence foundation") -- §4.3 "Persistence home per
- * key": the single canonical registry of every DataStore key named in that table, both the 19
- * pre-existing [SyncDataStore] keys (kept there, re-listed here so §4.3 has one authoritative
- * source) and every *new* key later waves need (declared here first so those waves' DI wiring has
+ * key": the single canonical registry of every DataStore key named in that table, both the
+ * pre-existing [SyncDataStore] keys that are read through this object (the others are only there)
+ * and every *new* key later waves need (declared here first so those waves' DI wiring has
  * something to depend on without redefining the same string constant twice).
  *
  * WP-8.2 owns declaration only -- the Flow/save accessor methods for keys already backed by
@@ -20,25 +20,14 @@ object SyncKeys {
     // --- Existing keys (SyncDataStore.kt, re-declared here for the single-registry contract;
     // the canonical DataStore.Preferences.Key<*> instances stay on SyncDataStore's companion so
     // existing call sites, which are outside this WP's W1 file list, keep compiling unchanged) ---
-    val DROPBOX_ACCESS_TOKEN = SyncDataStore.DROPBOX_ACCESS_TOKEN
-    val DROPBOX_REFRESH_TOKEN = SyncDataStore.DROPBOX_REFRESH_TOKEN
-    val DROPBOX_EXPIRES_AT = SyncDataStore.DROPBOX_EXPIRES_AT
-    val DROPBOX_ENABLED = SyncDataStore.DROPBOX_ENABLED
     val DROPBOX_LAST_REV = SyncDataStore.DROPBOX_LAST_REV
-    val DROPBOX_BASE_SNAPSHOT = SyncDataStore.DROPBOX_BASE_SNAPSHOT
-    val LOCAL_DELETIONS = SyncDataStore.LOCAL_DELETIONS
-    val OAUTH_VERIFIER = SyncDataStore.OAUTH_VERIFIER
     val DEVICE_ID = SyncDataStore.DEVICE_ID
-    val LOCAL_SAVED_AT = SyncDataStore.LOCAL_SAVED_AT
-    val HLC_LAST_ISSUED = SyncDataStore.HLC_LAST_ISSUED
     val SAVE_BUTTON_TOP = SyncDataStore.SAVE_BUTTON_TOP
     val HAPTICS_ENABLED = SyncDataStore.HAPTICS_ENABLED
     val EVT_FILE_REVS = SyncDataStore.EVT_FILE_REVS
     val EVT_LAST_UPLOAD_TS = SyncDataStore.EVT_LAST_UPLOAD_TS
-    val EVT_LAST_PULL_AT = SyncDataStore.EVT_LAST_PULL_AT
     val EXPORT_INTERVAL_DAYS = SyncDataStore.EXPORT_INTERVAL_DAYS
     val LAST_EXPORT_TS = SyncDataStore.LAST_EXPORT_TS
-    val MONTHLY_BACKUPS = SyncDataStore.MONTHLY_BACKUPS
 
     // --- New keys (§4.3), declared here for later waves to consume ---
 
@@ -55,8 +44,14 @@ object SyncKeys {
     val ACCOUNT_ID = stringPreferencesKey("account_id")
     val AUTH_STATE = stringPreferencesKey("auth_state")
 
+    /** App key and account whose folder the pictures were last queued for. Survives a disconnect. */
+    val PICTURES_LINK = stringPreferencesKey("pictures_link")
+
     // WP-8.6: LocalTapQueue (JSON list of TapRecord).
     val PENDING_TAPS = stringPreferencesKey("pending_taps")
+
+    /** A PENDING_TAPS text that could not be read, kept as it was (the last one). */
+    val PENDING_TAPS_UNREADABLE = stringPreferencesKey("pending_taps_unreadable")
 
     // WP-8.7 (8.9 sets purge): Opti syncCfg equivalents.
     val EVT_FILE_COUNTS = stringPreferencesKey("evt_file_counts")

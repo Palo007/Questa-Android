@@ -3,12 +3,14 @@ package com.example.data.sync
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.example.data.RpgRepository
 import com.example.data.clock.DefaultHlcClock
 import com.example.data.clock.HlcClock
 import com.example.data.clock.StartupBarrier
 import com.example.data.local.AppDatabase
 import com.example.data.sync.auth.DropboxConfigRule
+import com.example.data.sync.auth.DropboxOAuth
 import com.example.data.sync.auth.InMemorySecureTokenStore
 import com.example.data.sync.merge.SnapshotMerger
 import com.example.data.sync.merge.FakeStableMerger
@@ -28,10 +30,16 @@ class RoundDevice(
     sleeper: suspend (Long) -> Unit = {},
     mergeClock: () -> Long = SyncClocks.mergeNow,
     baseStoreOverride: BaseStore? = null,
+    /** Like on a phone: a file and WAL, so a read does not wait for an open transaction. */
+    dbFile: File? = null,
+    oauth: DropboxOAuth = DropboxOAuth(),
 ) {
     val tempFile: File = File.createTempFile("ds_$deviceId", ".preferences_pb").also { it.delete() }
     val syncDataStore = SyncDataStore(context, PreferenceDataStoreFactory.create(produceFile = { tempFile }))
-    val db: AppDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+    val db: AppDatabase = (
+        if (dbFile == null) Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+        else Room.databaseBuilder(context, AppDatabase::class.java, dbFile.path).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        ).allowMainThreadQueries().build()
     val hlc: HlcClock = DefaultHlcClock(hlcSeed) { }
     val repository = RpgRepository(
         db.characterDao(), db.taskDao(), db.rewardDao(), db.eventLogDao(),
@@ -41,7 +49,7 @@ class RoundDevice(
     )
     val tokens = InMemorySecureTokenStore()
     val manager: SyncManager = SyncManager(
-        context, repository, syncDataStore, null, tokens,
+        context, repository, syncDataStore, tokens, oauth,
         merger = merger, baseStore = baseStoreOverride, hlcClock = hlc, roundSteps = roundSteps, sleeper = sleeper, mergeClock = mergeClock,
     )
 

@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import kotlinx.serialization.json.Json
+import com.example.data.sync.auth.resetToBuildConfig
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -115,6 +116,9 @@ class FakeDropboxServer {
     /** Runs once, just before the next state upload is handled: another device is faster. */
     var beforeStateUpload: (() -> Unit)? = null
 
+    /** Runs once, after the next `/state.json` download was read, before its answer arrives. */
+    var duringStateDownload: (() -> Unit)? = null
+
     /** The next state upload is stored, but its answer gets lost. */
     var loseNextUploadAnswer: Boolean = false
 
@@ -191,6 +195,7 @@ class FakeDropboxServer {
             downloadFileCallCounts[path] = (downloadFileCallCounts[path] ?: 0) + 1
             eventFiles[path.removePrefix("/events/")]
         }
+        if (path == "/state.json") duringStateDownload?.let { duringStateDownload = null; it() }
         if (stored == null) return notFoundResponse(request)
 
         val apiResult = buildJsonObject { put("rev", JsonPrimitive(stored.rev)) }.toString()

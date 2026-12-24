@@ -16,7 +16,7 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const TARGET_OPTI_GIT = '7d5d4f3';
+const TARGET_OPTI_GIT = 'e687574';
 // $OPTI_ROOT, else a sibling checkout named `Opti`. Was a hardcoded absolute path under one
 // maintainer's home directory, so it resolved for exactly one person on one machine.
 const OPTI_ROOT = process.argv[2] || process.env.OPTI_ROOT || join(dirname(__dirname), 'Opti');
@@ -76,8 +76,14 @@ function makeCtx(opts){
       transaction(){
         const tx = {};
         const batch = [];
-        tx.objectStore = function(){ return { add(r){ batch.push(clone(r)); } }; };
+        const asked = [];
+        const stored = u => records.concat(inserted, batch).find(r => r.uid === u);
+        tx.objectStore = function(){ return {
+          add(r){ batch.push(clone(r)); },
+          index(){ return { getKey(u){ const q = {}; asked.push(() => { q.result = stored(u) ? u : undefined; q.onsuccess(); }); return q; } }; }
+        }; };
         Promise.resolve().then(function(){
+          asked.forEach(f => f());
           if(opts.idb === 'abort'){ if(tx.onabort) tx.onabort(); }
           else { batch.forEach(r => inserted.push(r)); if(tx.oncomplete) tx.oncomplete(); }
         });
@@ -208,7 +214,8 @@ L('pull_basic', { entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: {
 L('pull_throttled', { cfg: { evtLastPullAt: NOW - 1000 }, entries: [{ name: oName, rev: 'r1' }] });
 L('pull_throttle_boundary_60s', { cfg: { evtLastPullAt: NOW - 60000 }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
 L('pull_rev_unchanged', { cfg: { evtFileRevs: { [oName]: 'r1' }, evtFullScanAt: NOW - 3600000 }, entries: [{ name: oName, rev: 'r1' }] });
-L('pull_full_scan_after_24h', { cfg: { evtFileRevs: { [oName]: 'r1' }, evtFullScanAt: NOW - DAY - 60000 }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } }, records: [oRecs[0]] });
+L('pull_full_scan_after_7_days', { cfg: { evtFileRevs: { [oName]: 'r1' }, evtFullScanAt: NOW - 7 * DAY - 60000 }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } }, records: [oRecs[0]] });
+L('pull_no_full_scan_after_24h', { cfg: { evtFileRevs: { [oName]: 'r1' }, evtFullScanAt: NOW - DAY - 60000 }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } }, records: [oRecs[0]] });
 L('pull_bootstrap_full_scan_clock', { cfg: { evtFileRevs: { [oName]: 'r1' } }, entries: [{ name: oName, rev: 'r1' }] });
 L('pull_force', { cfg: { evtFileRevs: { [oName]: 'r1' }, evtLastPullAt: NOW - 1000, evtFullScanAt: NOW }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } }, opts: { force: true } });
 L('pull_corrupt_and_neighbour', { entries: [{ name: oName, rev: 'rbad' }, { name: fn('dev-o2', CUR), rev: 'rgood' }], downloads: { [oName]: { text: 'not json {', rev: 'rbad' }, [fn('dev-o2', CUR)]: { text: JSON.stringify([other('dev-o2', 'g-1', NOW - 100)]), rev: 'rgood' } } });
@@ -218,7 +225,7 @@ L('pull_names', { entries: [{ name: 'mrl770yaq56gl-' + CUR + ' (1).json', rev: '
 L('pull_too_old', { cfg: { evtFileRevs: { [fn('dev-other', OLD)]: 'r0' }, evtBadRevs: { [fn('dev-other', OLD)]: { rev: 'r0', at: NOW - 1000 } } }, entries: [{ name: fn('dev-other', OLD), rev: 'r0' }] });
 L('pull_bad_rev_backoff', { cfg: { evtBadRevs: { [oName]: { rev: 'r1', at: NOW - 900000 + 1 } } }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
 L('pull_bad_rev_retry_at_15min', { cfg: { evtBadRevs: { [oName]: { rev: 'r1', at: NOW - 900000 } } }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
-L('pull_bad_rev_full_scan_ignores_backoff', { cfg: { evtFullScanAt: NOW - DAY - 1, evtBadRevs: { [oName]: { rev: 'r1', at: NOW - 1000 } } }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
+L('pull_bad_rev_full_scan_ignores_backoff', { cfg: { evtFullScanAt: NOW - 7 * DAY - 1, evtBadRevs: { [oName]: { rev: 'r1', at: NOW - 1000 } } }, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
 L('pull_strict_read_fails', { strictFails: true, entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
 L('pull_insert_aborts', { idb: 'abort', entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: JSON.stringify(oRecs), rev: 'r1' } } });
 L('pull_rev_from_entry_when_dl_rev_null', { entries: [{ name: oName, rev: 'r1' }], downloads: { [oName]: { text: '[]', rev: null } } });

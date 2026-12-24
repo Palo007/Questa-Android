@@ -81,7 +81,7 @@ class FakeSettingsBackend : SettingsBackend {
     override suspend fun firstConnectPending() = connected.value && pending
     override suspend fun takeMigratedToast(): Boolean { val v = migratedToast; migratedToast = false; return v }
 
-    override suspend fun saveCharacter(c: CharacterEntity) { calls += "saveCharacter:${c.name}|${c.face}"; character.value = c }
+    override suspend fun editCharacter(change: (CharacterEntity) -> CharacterEntity) { val c = change(character.value ?: return); calls += "saveCharacter:${c.name}|${c.face}"; character.value = c }
     override suspend fun authorizationUri(forForcePush: Boolean): String { calls += "auth:$forForcePush"; return "https://dropbox/auth" }
     override suspend fun sync(): SyncResult? { calls += "sync"; return syncResult }
     override suspend fun setDeviceName(name: String) { calls += "deviceName:$name" }

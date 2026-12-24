@@ -93,13 +93,16 @@ internal class LocalState(private val repo: RpgRepository, private val ds: SyncD
             changed = applyChar(local, merged) or changed
             changed = applyList(local, merged, "tasks",
                 upsert = { i, o -> repo.insertTask(SerializationEngine.parseTaskEntity(o).copy(orderIndex = i.toLong())) },
-                remove = { repo.deleteTaskRowOnly(it) }) or changed
+                remove = { repo.deleteTaskRowOnly(it) },
+                place = repo::setTaskOrderIndex) or changed
             changed = applyList(local, merged, "rewards",
                 upsert = { i, o -> repo.insertReward(SerializationEngine.parseRewardEntity(o).copy(orderIndex = i.toLong())) },
-                remove = { repo.deleteRewardRowOnly(it) }) or changed
+                remove = { repo.deleteRewardRowOnly(it) },
+                place = repo::setRewardOrderIndex) or changed
             changed = applyList(local, merged, "tags",
                 upsert = { i, o -> repo.insertTag(SerializationEngine.parseTagEntity(o).copy(orderIndex = i.toLong())) },
-                remove = { repo.deleteTagRowOnly(it) }) or changed
+                remove = { repo.deleteTagRowOnly(it) },
+                place = repo::setTagOrderIndex) or changed
             // Opti `S.devices = cleanDevices(subset.devices)`: whole-array replace, so a device the
             // merge dropped is removed too (review 26 C1).
             changed = applyList(local, merged, "devices",
@@ -162,6 +165,7 @@ internal class LocalState(private val repo: RpgRepository, private val ds: SyncD
         keyOf: (JsonElement?) -> String? = ::idOf,
         upsert: suspend (Int, JsonObject) -> Unit,
         remove: suspend (String) -> Unit,
+        place: (suspend (String, Long) -> Unit)? = null,
     ): Boolean {
         val m = merged[key] as? JsonArray ?: return false // an absent key keeps local (sync.js:855-862)
         val l = local[key] as? JsonArray ?: JsonArray(emptyList())
@@ -181,6 +185,8 @@ internal class LocalState(private val repo: RpgRepository, private val ds: SyncD
             }
         }
         for (id in localAt.keys) if (id !in keep) { remove(id); changed = true }
+        // Stored numbers have gaps and negative values; next to them the new ones would mean another place.
+        if (changed && place != null) m.forEachIndexed { i, e -> keyOf(e)?.let { place(it, i.toLong()) } }
         return changed
     }
 

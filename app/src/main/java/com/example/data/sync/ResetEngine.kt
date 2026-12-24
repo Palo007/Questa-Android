@@ -35,7 +35,7 @@ interface ResetSteps {
     suspend fun wipeData()
 }
 
-/** WP-8.9 -- runs [ResetSteps] in Opti order. Errors of step 1a are ignored (`.catch(function(){})`). */
+/** WP-8.9 -- runs [ResetSteps] in Opti order. If step 1a fails, the next connection does it (1b). */
 class ResetEngine(private val steps: ResetSteps) {
     /**
      * The whole reset runs under [SyncLock] (WP-8.9 guess): a round that started before the
@@ -49,7 +49,7 @@ class ResetEngine(private val steps: ResetSteps) {
         val dev = steps.deviceId()
         if (dev.isNotEmpty()) {
             if (steps.isLinked()) {
-                try { steps.purgeOwnEventFiles(dev) } catch (e: CancellationException) { throw e } catch (e: Exception) { /* ignored, as Opti */ }
+                try { steps.purgeOwnEventFiles(dev) } catch (e: CancellationException) { throw e } catch (e: Exception) { steps.setPendingPurgeDev(dev) }
             } else {
                 steps.setPendingPurgeDev(dev)
             }
@@ -98,6 +98,10 @@ class DefaultResetSteps(
         prefs.edit {
             it[SyncKeys.EVT_LAST_UPLOAD_TS] = 0L
             it[SyncKeys.EVT_FILE_REVS] = "{}"
+            // F27: with the old counts the upload guard took the fresh log for a lost one and blocked it.
+            it.remove(SyncKeys.EVT_FILE_COUNTS)
+            it.remove(SyncKeys.EVT_PUSH_BLOCKED)
+            it.remove(com.example.data.sync.events.DataStoreEvtCfgStore.EVT_PUSH_BLOCKED_FILES)
         }
     }
 
