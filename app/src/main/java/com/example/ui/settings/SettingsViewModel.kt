@@ -316,6 +316,13 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         }
     }
 
+    /** Only the two reminder rows and the clock, for the open Notifications option. */
+    suspend fun refreshReminders() {
+        val armed = safe(0) { backend.remindersScheduled() }
+        val checked = safe(0L) { backend.remindersLastChecked() }
+        _state.update { it.copy(remindersScheduled = armed, remindersLastChecked = checked, nowMs = backend.nowMs()) }
+    }
+
     // ---- Character (Opti setCharName / setCharFace) ----
 
     override fun setCharName(v: String) = launchSafe {

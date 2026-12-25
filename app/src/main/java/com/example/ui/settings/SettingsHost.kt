@@ -40,7 +40,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.data.sync.Section
@@ -50,9 +53,13 @@ import com.example.ui.theme.OptiRootTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** How often the open Notifications option reads "N scheduled" and "Last checked" again. */
+private const val REMINDER_ROWS_MS = 10_000L
 
 /**
  * WP-8.14: hosts [SettingsScreen] for the Dashboard: the route from [route] (null = closed), the
@@ -178,6 +185,17 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         LifecycleResumeEffect(route) {
             vm.refresh()
             onPauseOrDispose { }
+        }
+        // The Notifications rows are read once per refresh: keep them true while they are in view.
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val remindersInView = state.option == "notifications"
+        LaunchedEffect(lifecycle, remindersInView) {
+            if (remindersInView) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    vm.refreshReminders()
+                    delay(REMINDER_ROWS_MS)
+                }
+            }
         }
         // Read in the ACTIVITY composition: inside the Dialog window the insets came back 0 on the
         // phone (Android 16), so safeDrawingPadding alone left the version under the nav bar.

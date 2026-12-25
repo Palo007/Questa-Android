@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -142,6 +143,44 @@ class SettingsHostResumeTest {
         rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
         rule.waitForIdle()
         assertEquals(true, vm.state.value.exactAlarmsAllowed)
+        vm.viewModelScope.cancel()
+    }
+
+    /** A check runs, and minutes pass, while the Notifications window is open: its rows follow. */
+    @Test fun openNotifications_followNewChecksAndThePassingTime() {
+        val backend = FakeSettingsBackend().apply { remLastChecked = now - 5 * 60_000L; armed = 1 }
+        val vm = SettingsViewModel(backend)
+        val owner = Owner().apply { registry.currentState = Lifecycle.State.RESUMED }
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) { SettingsHost(vm, SettingsRoute.Root, onClose = {}) }
+        }
+        rule.runOnIdle { vm.openOption("notifications") }
+        rule.onNodeWithText("Last checked: 5 minutes ago").assertExists()
+
+        backend.now += 2 * 60_000L // nothing new, only time
+        rule.mainClock.advanceTimeBy(11_000)
+        rule.onNodeWithText("Last checked: 7 minutes ago").assertExists()
+
+        backend.remLastChecked = backend.now // a check with one more reminder
+        backend.armed = 2
+        rule.mainClock.advanceTimeBy(11_000)
+        rule.onNodeWithText("Last checked: 0 minutes ago").assertExists()
+        rule.onNodeWithText("Reminders: 2 scheduled").assertExists()
+
+        // Nothing is read while the app is in the background or the window is closed.
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        val seen = vm.state.value.nowMs
+        backend.now += 60_000L
+        rule.mainClock.advanceTimeBy(30_000)
+        rule.waitForIdle()
+        assertEquals(seen, vm.state.value.nowMs)
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED; vm.openOption(null) }
+        rule.waitForIdle()
+        val closed = vm.state.value.nowMs
+        backend.now += 60_000L
+        rule.mainClock.advanceTimeBy(30_000)
+        rule.waitForIdle()
+        assertEquals(closed, vm.state.value.nowMs)
         vm.viewModelScope.cancel()
     }
 }
