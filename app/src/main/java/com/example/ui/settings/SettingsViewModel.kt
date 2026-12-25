@@ -92,6 +92,7 @@ interface SettingsBackend {
     fun hlcSkewMs(): Long
     fun notificationPermission(): String
     fun exactAlarmsAllowed(): Boolean?
+    fun batterySaverOn(): Boolean = false
 
     suspend fun deviceId(): String
     suspend fun paused(): Boolean
@@ -308,6 +309,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                     clockAhead = safe(0L) { backend.hlcSkewMs() } > com.example.data.clock.HlcClock.HLC_RATCHET_TOLERANCE_MS,
                     notificationPermission = backend.notificationPermission(),
                     exactAlarmsAllowed = backend.exactAlarmsAllowed(),
+                    batterySaverOn = backend.batterySaverOn(),
                     appVersion = backend.appVersion(),
                     nowMs = backend.nowMs(),
                     appKey = backend.appKey(),
@@ -648,6 +650,14 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     override fun requestExactAlarms() {
         _exactAlarmRequests.tryEmit(Unit)
+    }
+
+    /** Asks the host for the phone's page about this app, where the battery setting is. */
+    private val _appInfoRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val appInfoRequests: SharedFlow<Unit> = _appInfoRequests.asSharedFlow()
+
+    override fun openAppInfo() {
+        _appInfoRequests.tryEmit(Unit)
     }
 
     /** Opti `importFile.click()`: the host opens the document picker, then calls [importFile]. */

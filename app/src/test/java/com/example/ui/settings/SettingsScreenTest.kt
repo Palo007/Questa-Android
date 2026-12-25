@@ -48,6 +48,7 @@ private class RecordingActions : SettingsActions {
     override fun openExportPicker() { calls += "export" }
     override fun openImportPicker() { calls += "import" }
     override fun close() { calls += "close" }
+    override fun openAppInfo() { calls += "appInfo" }
     override fun openAppKeyDialog() { calls += "appKeyDialog" }
     override fun saveAppKey(key: String) { calls += "saveAppKey:$key" }
 }
@@ -204,6 +205,22 @@ class SettingsScreenTest {
         rule.setContent { SettingsScreen(SettingsUiState(option = "notifications", exactAlarmsAllowed = null), RecordingActions()) }
         rule.onNodeWithText("Reminders: 0 scheduled").assertIsDisplayed()
         rule.onNodeWithText("Last checked: never").assertIsDisplayed()
+    }
+
+    @Test
+    fun `notifications option - battery hint only when the battery saver can hold reminders back`() {
+        val on = SettingsUiState(option = "notifications", notificationsEnabled = true, notificationPermission = "granted", batterySaverOn = true)
+        val st = mutableStateOf(on)
+        val a = RecordingActions()
+        rule.setContent { SettingsScreen(st.value, a) }
+        rule.onNodeWithTag("battery_hint").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("battery_open").performScrollTo().performClick()
+        assertEquals(listOf("appInfo"), a.calls)
+        listOf(on.copy(batterySaverOn = false), on.copy(notificationsEnabled = false), on.copy(notificationPermission = "denied")).forEach {
+            st.value = it
+            rule.onNodeWithTag("battery_hint").assertDoesNotExist()
+            rule.onNodeWithTag("battery_open").assertDoesNotExist()
+        }
     }
 
     @Test

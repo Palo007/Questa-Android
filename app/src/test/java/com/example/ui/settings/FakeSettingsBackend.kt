@@ -40,6 +40,7 @@ class FakeSettingsBackend : SettingsBackend {
     var skew = 0L
     var permission = "default"
     var exact: Boolean? = true
+    var batterySaver = false
     var devId = "abcdef123456"
     var pausedValue = false
     var tiers = AutoBackupEnabled()
@@ -65,6 +66,7 @@ class FakeSettingsBackend : SettingsBackend {
     override fun hlcSkewMs() = skew
     override fun notificationPermission() = permission
     override fun exactAlarmsAllowed() = exact
+    override fun batterySaverOn() = batterySaver
 
     // WP-8.22-B: the Bubblewrap quick-log rows.
     var waiting = 0

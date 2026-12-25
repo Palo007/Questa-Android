@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Build
+import android.os.PowerManager
 import androidx.datastore.preferences.core.edit
 import com.example.BuildConfig
 import com.example.QuestaApplication
@@ -102,6 +103,12 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         if (Build.VERSION.SDK_INT < 31) return null
         val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return null
         return am.canScheduleExactAlarms()
+    }
+
+    /** "No restrictions" on Xiaomi phones puts the app on this list too (seen on the phone, 2026-12-25). */
+    override fun batterySaverOn(): Boolean {
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return !pm.isIgnoringBatteryOptimizations(app.packageName)
     }
 
     override suspend fun deviceId(): String = store.getOrCreateDeviceId()

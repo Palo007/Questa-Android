@@ -192,6 +192,18 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                 }
             }
         }
+        launch {
+            vm.appInfoRequests.collect {
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         launch { vm.importRequests.collect { importLauncher.launch("*/*") } }
         launch { vm.avatarRequests.collect { avatarLauncher.launch(AvatarStore.PICKER_TYPES) } }
         launch { vm.exportRequests.collect { exportSections = it } }

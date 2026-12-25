@@ -229,6 +229,30 @@ class SettingsHostResumeTest {
         vm.viewModelScope.cancel()
     }
 
+    /** The battery hint: its button opens the phone's page about this app, and back from there the answer is read again. */
+    @Test fun batteryHint_opensAppInfo_andIsReadAgainAfterComingBack() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val backend = FakeSettingsBackend().apply { batterySaver = true }
+        val vm = SettingsViewModel(backend)
+        val owner = Owner().apply { registry.currentState = Lifecycle.State.RESUMED }
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) { SettingsHost(vm, SettingsRoute.Root, onClose = {}) }
+        }
+        rule.waitForIdle()
+        assertEquals(true, vm.state.value.batterySaverOn)
+        rule.runOnIdle { vm.openAppInfo() }
+        rule.waitForIdle()
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened.action)
+        assertEquals("package:" + app.packageName, opened.dataString)
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        backend.batterySaver = false
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+        assertEquals(false, vm.state.value.batterySaverOn)
+        vm.viewModelScope.cancel()
+    }
+
     /** A check runs, and minutes pass, while the Notifications window is open: its rows follow. */
     @Test fun openNotifications_followNewChecksAndThePassingTime() {
         val backend = FakeSettingsBackend().apply { remLastChecked = now - 5 * 60_000L; armed = 1 }

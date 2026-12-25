@@ -96,6 +96,8 @@ data class SettingsUiState(
     val notificationPermission: String = "default",
     /** null below API 31 (no exact-alarm permission there). */
     val exactAlarmsAllowed: Boolean? = null,
+    /** The phone's battery saver watches this app: some phones then hold its alarms until it is opened. */
+    val batterySaverOn: Boolean = false,
     val paused: Boolean = false,
     val lastExportTs: Long = 0L,
     /** Newest first. */

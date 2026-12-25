@@ -107,6 +107,7 @@ interface SettingsActions {
     fun setNotificationsEnabled(on: Boolean) {}
     fun requestNotificationPermission() {}
     fun requestExactAlarms() {}
+    fun openAppInfo() {}
     fun testNotification() {}
     fun openCategory(key: String?) {}
     fun openOption(key: String?) {}
@@ -501,6 +502,10 @@ private fun OptionMenu(key: String, state: SettingsUiState, actions: SettingsAct
                     state.exactAlarmsAllowed?.let { ok ->
                         Hint("Exact alarms: " + (if (ok) "allowed" else "not allowed"), Modifier.testTag("exact_alarm_status"))
                         if (!ok) OptiButton("Allow exact alarms", Kind.GHOST, Modifier.fillMaxWidth().testTag("exact_alarm_request")) { actions.requestExactAlarms() }
+                    }
+                    if (state.batterySaverOn && state.notificationsEnabled && state.notificationPermission == "granted") {
+                        Hint("Reminders late? Some phones hold them back until you open Questa. Open App info, tap Power or Battery, then choose “No restrictions” or “Unrestricted”.", Modifier.testTag("battery_hint"))
+                        OptiButton("Open App info", Kind.GHOST, Modifier.fillMaxWidth().testTag("battery_open")) { actions.openAppInfo() }
                     }
                 }
                 "autoBackup" -> {
