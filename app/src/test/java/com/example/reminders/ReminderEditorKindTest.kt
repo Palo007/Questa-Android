@@ -65,7 +65,7 @@ class ReminderEditorKindTest {
     @Test
     fun `draft defaults when there is no enabled first reminder`() {
         val d = ReminderEditorRules.draftFrom(listOf(ReminderSpec(enabled = false, time = "06:00")), now, UTC)
-        assertEquals(ReminderEditorRules.Draft(false, "09:00", "2026-09-24", all7), d)
+        assertEquals(ReminderEditorRules.Draft(false, "09:00", "2026-09-25", all7), d) // it is 12:00, so tomorrow
         val e = ReminderEditorRules.draftFrom(listOf(ReminderSpec(enabled = true, time = "06:00", days = mwf)), now, UTC)
         assertEquals(ReminderEditorRules.Draft(true, "06:00", "2026-09-24", mwf), e)
     }

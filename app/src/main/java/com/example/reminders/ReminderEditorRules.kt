@@ -1,6 +1,7 @@
 package com.example.reminders
 
 import com.example.data.local.entities.ReminderSpec
+import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
 
@@ -42,8 +43,16 @@ object ReminderEditorRules {
                 days = first.days ?: ReminderEngine.allDays()
             )
         } else {
-            Draft(enabled = false, time = "09:00", date = today, days = ReminderEngine.allDays())
+            Draft(enabled = false, time = "09:00", date = nextNineDate(nowMs, tz), days = ReminderEngine.allDays())
         }
+    }
+
+    /** The day of the next 09:00: today, or tomorrow once it has come (same rule: app.js `openEdit`). */
+    private fun nextNineDate(nowMs: Long, tz: TimeZone): String {
+        val c = Calendar.getInstance(tz)
+        c.timeInMillis = nowMs
+        if (c.get(Calendar.HOUR_OF_DAY) >= 9) c.add(Calendar.DAY_OF_MONTH, 1)
+        return LocalNow.of(c.timeInMillis, tz).dateDash
     }
 
     /**

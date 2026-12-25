@@ -219,14 +219,14 @@ class ReminderPassthroughParityTest : ReminderDbTestBase() {
 
     /**
      * Editor open, app.js:5863: `hasRem = reminders[0] && reminders[0].enabled`; for "junk" that
-     * is undefined -> the sheet opens with the defaults (:5869-5872): off, 09:00, today, all days.
+     * is undefined -> the sheet opens with the defaults (:5869-5872): off, 09:00, tomorrow (it is 12:00), all days.
      * FAILS before the fix: `reminders[0]` is V (enabled), so the sheet opens enabled.
      */
     @Test
     fun editorOpen_badFirstElement_opensDisabled_likeOpti() {
         val list = c.toReminderSpecList("""["junk",${Kt38.v("10:00")}]""")
         assertEquals(
-            ReminderEditorRules.Draft(false, "09:00", "2026-09-24", List(7) { true }),
+            ReminderEditorRules.Draft(false, "09:00", "2026-09-25", List(7) { true }),
             ReminderEditorRules.draftFrom(list, FIXED_NOW_MS, UTC)
         )
     }
