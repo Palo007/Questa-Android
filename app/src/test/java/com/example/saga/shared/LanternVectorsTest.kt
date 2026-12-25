@@ -160,6 +160,6 @@ class LanternVectorsTest {
         val result = LanternLegacy.toGame(
             input.str("save"), input.str("zone"), input.long("now"), input.str("dev"), input.str("gameId"),
         )!!
-        assertEquals(canon(game(out).copy(saved = 0)), canon(result.copy(saved = 0)))
+        assertEquals(canon(game(out)), canon(result))
     }
 }

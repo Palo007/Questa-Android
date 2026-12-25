@@ -23,10 +23,13 @@ class AppSyncWiringTest : Wp89TestBase() {
     @Test fun steps_replaceBothBuiltIns_withThePublicW4Steps_inSlotOrder() {
         val d = device89()
         val steps = AppSyncWiring(context, d.db, d.repository, d.syncDataStore).steps
-        assertEquals(2, steps.size)
+        assertEquals(3, steps.size)
         assertTrue(steps[0] is EventsStep)
-        assertTrue(steps[1] is AutoBackupStep)
-        assertEquals(listOf(StepSlot.EVENTS, StepSlot.BACKUPS), steps.map { it.slot })
+        assertTrue(steps[1] is LanternStep)
+        assertTrue(steps[2] is AutoBackupStep)
+        assertEquals(listOf(StepSlot.EVENTS, StepSlot.EVENTS, StepSlot.BACKUPS), steps.map { it.slot })
+        // The game counts from the events, so it comes after them.
+        assertTrue(steps[0].order < steps[1].order)
         // No SyncManager built-in (private inner EventsStep / BackupsStep) is in the list.
         assertFalse(steps.any { it.javaClass.name.startsWith(SyncManager::class.java.name + "$") })
         // Exactly one BACKUPS step at order 0: a second auto backup would upload every due tier twice.

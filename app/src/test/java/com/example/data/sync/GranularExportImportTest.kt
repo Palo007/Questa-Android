@@ -70,7 +70,7 @@ class GranularExportImportTest {
     }
 
     @Test fun g4_detect() {
-        assertEquals(Section.entries.filter { it != Section.EVENTS }, ExportSections.detect(local))
+        assertEquals(Section.entries.filter { it != Section.EVENTS && !it.optional }, ExportSections.detect(local))
         assertEquals(listOf("future"), ExportSections.unknown(obj("_backup" to obj("sections" to listOf("todos", "future")))))
         assertEquals(emptyList<String>(), ExportSections.unknown(local))
         assertEquals("a tasks array with zero habits still offers habits",

@@ -47,7 +47,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -56,7 +59,8 @@ import com.example.data.sync.Section
 import java.io.File
 import com.example.data.sync.CanonicalJson
 import com.example.data.clock.PhysicalClock
-import com.example.saga.data.LanternDatabase
+import com.example.saga.SagaRepository
+import com.example.saga.SharedSaga
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -90,6 +94,20 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         private set
     /** Games of The Lantern Road that another one replaced (inside the folder of [safetyCopies], so in no cloud backup). Not on the main thread. */
     val gameCopies: SafetyCopies by lazy { SafetyCopies(File(filesDir, "safety/game"), { PhysicalClock.nowMs() }) } // clock-ok:backup-local-stamp
+    /** The own game, before something replaces it: a save file, or the raw text when it is damaged. */
+    suspend fun keepGameCopy(text: String, damaged: Boolean) = withContext(Dispatchers.IO) {
+        if (damaged) gameCopies.saveDamaged(text) else gameCopies.save(ofDropbox = false, text)
+    }
+    private val gameActions = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** After an action in the game: a sync with the usual delay. */
+    fun gamePlayed() {
+        gameActions.tryEmit(Unit)
+    }
+    /** The one repository of The Lantern Road, for its screens, the sync and backups. */
+    val saga: SharedSaga by lazy {
+        SharedSaga { SagaRepository.open(this, repository, syncDataStore.getOrCreateDeviceId(), { BootGate.configuredProvider() }) }
+    }
     lateinit var forceOps: ForceOpsEngine
         private set
     lateinit var firstConnect: FirstConnect
@@ -163,7 +181,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             context = applicationContext,
             syncManager = syncManager,
             scope = applicationScope,
-            localWrites = repository.localWrites
+            localWrites = merge(repository.localWrites, gameActions),
         )
         BootGate.requestRound = { syncScheduler.requestSync(SyncTrigger.FOREGROUND) }
 
@@ -204,7 +222,8 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         com.example.data.attachments.AttachmentRepositoryImpl.bindTokenProvider(token)
         val copies = SafetyCopies(File(filesDir, "safety"), { PhysicalClock.nowMs() }) // clock-ok:backup-local-stamp
         safetyCopies = copies
-        val copyImporter = SectionImporter(repository, syncDataStore, wiring.backupPrefs, wiring.uiPrefs)
+        val copyImporter = SectionImporter(repository, syncDataStore, wiring.backupPrefs, wiring.uiPrefs, wiring.lanternBackup)
+        val gameSync = wiring.lanternSync
         forceOps = ForceOpsEngine(
             internals = syncManager,
             syncDataStore = syncDataStore,
@@ -223,10 +242,13 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 )
             },
             keepDamaged = { copies.saveDamaged(it) },
+            gameForcePush = { token()?.let { gameSync?.forcePush(it) } },
+            gameForcePull = { token()?.let { gameSync?.forcePull(it) } },
         )
         firstConnect = FirstConnect(
             syncManager, forceOps, { syncManager.buildLocalSnapshot() },
             LocalContent(repository)::isEffectivelyEmpty, // REQUIRED (8.9 review fix 1)
+            gameStep = { token()?.let { gameSync?.step(it) } },
         )
         resetEngine = ResetEngine(
             DefaultResetSteps(
@@ -234,12 +256,12 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 linked = { try { isConfiguredNow() } catch (e: Exception) { false } },
                 disconnectFn = { syncManager.disconnect() },
                 purge = wiring.purgeOwnEvents(token),
-                wipeGame = { withContext(Dispatchers.IO) { com.example.saga.SagaWrites.wipe(LanternDatabase.getDatabase(this@QuestaApplication)) } },
+                wipeGame = { wiring.lanternBackup.wipe() },
                 clearAnalyticsPrefs = { com.example.ui.analytics.SharedPrefsAnPrefsStore.clear(this@QuestaApplication) },
             )
         )
         // WP-8.I (W7, 8.15 patch 2, REQUIRED): an import restores the 9 local UI prefs too.
-        sectionImporter = SectionImporter(repository, syncDataStore, wiring.backupPrefs, wiring.uiPrefs)
+        sectionImporter = SectionImporter(repository, syncDataStore, wiring.backupPrefs, wiring.uiPrefs, wiring.lanternBackup)
         tieredBackup = wiring.tieredBackup
         val configured = readConfigured()
         // Step 2 (B9).

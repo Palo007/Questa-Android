@@ -117,7 +117,8 @@ class FakeSettingsBackend : SettingsBackend {
         return importResult ?: ImportResult(Section.entries.filter { it in sections }, Section.entries.all { it in sections }, mode, true, 0, 0)
     }
     override suspend fun startDay() { calls += "startDay" }
-    override suspend fun exportCounts(): Map<Section, Int?> = Section.entries.associateWith { if (it == Section.EVENTS) null else 2 }
+    var lanternCount = 2
+    override suspend fun exportCounts(): Map<Section, Int?> = Section.entries.associateWith { if (it == Section.EVENTS) null else if (it == Section.LANTERN) lanternCount else 2 }
     override suspend fun exportText(sections: Set<Section>): String { exported = sections; return "{}" }
     override suspend fun saveLastExportTs(ts: Long) { calls += "lastExportTs:$ts"; lastExportTs.value = ts }
     override suspend fun logExport(notes: String) { calls += "logExport:$notes" }

@@ -7,6 +7,7 @@ import com.example.data.sync.FirstConnect
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.ImportMode
 import com.example.data.sync.Section
+import com.example.data.sync.ImportResult
 import com.example.data.sync.SyncManager
 import com.example.data.sync.SyncResult
 import com.example.data.sync.UnknownFieldCodeException
@@ -737,13 +738,56 @@ class SettingsViewModelTest {
         val p = s.picker!!
         assertFalse(p.import)
         assertEquals(Section.entries, p.rows.map { it.section })
-        assertNull(p.rows.last().count) // the event count may be pending ("…")
+        assertNull(p.rows.single { it.section == Section.EVENTS }.count) // the event count may be pending ("…")
         assertEquals("Full backup · questa-backup-….json", p.note)
         vm.togglePickerSection(Section.EVENTS, false)
         assertEquals("Partial export · questa-partial-….json · restores only the ticked boxes.", s.picker!!.note)
         vm.pickerGo()
         assertEquals(listOf(Section.entries.toSet() - Section.EVENTS), got)
         assertNull(s.picker)
+        j.cancel()
+    }
+
+    @Test
+    fun `import - the own game is further, its box starts unticked and the dialog shows both`() {
+        backend.importPreview = ImportPreview(
+            listOf(Section.CHAR, Section.LANTERN), mapOf(Section.CHAR to 1, Section.LANTERN to 1), partial = true,
+            gameLine = "Here: stage 2, 7 scenes. In the file: stage 1, 1 scene.", ownGameFurther = true,
+        )
+        vm.beginImport("{}")
+        val p = s.picker!!
+        assertEquals(setOf(Section.CHAR), p.selected)
+        assertEquals("Here: stage 2, 7 scenes. In the file: stage 1, 1 scene.", p.gameLine)
+        assertFalse(Section.LANTERN in p.missing)
+    }
+
+    @Test
+    fun `import - a file with only a damaged game says so`() {
+        backend.importPreview = ImportPreview(emptyList(), emptyMap(), partial = false, gameProblem = "The Lantern Road in this file is damaged and was skipped.")
+        vm.beginImport("{}")
+        assertNull(s.picker)
+        assertEquals("The Lantern Road in this file is damaged and was skipped.", s.alert!!.text)
+    }
+
+    @Test
+    fun `import - one dialog, the game's message after the rest`() {
+        backend.importResult = ImportResult(listOf(Section.CHAR), false, ImportMode.REPLACE, true, 0, 0, gameNote = "Game trouble.")
+        vm.beginImport("{}")
+        vm.pickerGo()
+        vm.confirm(ConfirmOp.IMPORT)
+        assertTrue(s.alert!!.text, s.alert!!.text.startsWith("Restored: ") && s.alert!!.text.endsWith("\n\nGame trouble."))
+    }
+
+    @Test
+    fun `export picker - without a game its row is not shown, the export still looks for one`() {
+        val got = mutableListOf<Set<Section>>()
+        val j = CoroutineScope(dispatcher).launch { vm.exportRequests.toList(got) }
+        backend.lanternCount = 0
+        vm.openExportPicker()
+        assertEquals(Section.entries - Section.LANTERN, s.picker!!.rows.map { it.section })
+        assertEquals("Full backup · questa-backup-….json", s.picker!!.note)
+        vm.pickerGo()
+        assertEquals(listOf(Section.entries.toSet()), got)
         j.cancel()
     }
 

@@ -17,6 +17,7 @@ import com.example.data.local.entities.DeviceEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.attachments.AttachmentRepositoryImpl
 import com.example.data.sync.SafetyCopies
+import com.example.data.sync.preview
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.ExportSections
 import com.example.data.sync.FirstConnectChoice
@@ -35,6 +36,10 @@ import com.example.data.sync.backup.BackupPrefs
 import com.example.data.sync.backup.BkTier
 import com.example.data.sync.backup.UiPrefsOverlay
 import com.example.data.sync.SectionImporter
+import com.example.data.sync.GameRead
+import com.example.data.sync.LanternBackup
+import com.example.data.sync.StoredLanternBackup
+import com.example.data.sync.gameTrouble
 import com.example.data.sync.events.DataStoreEvtCfgStore
 import com.example.data.sync.syncDataStore
 import com.example.reminders.AndroidReminderNotifier
@@ -62,9 +67,10 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     private val repo = app.repository
     private val backupPrefs = BackupPrefs(prefs)
     private val uiPrefs = UiPrefsOverlay(prefs)
+    private val lantern: LanternBackup = StoredLanternBackup.forApp(app)
     // WP-8.15: the backup prefs overlay carries the local UI prefs (export and import).
-    private val live = LiveBackupSource(repo, store, backupPrefs, uiPrefs)
-    private val importer = SectionImporter(repo, store, backupPrefs, uiPrefs)
+    private val live = LiveBackupSource(repo, store, backupPrefs, uiPrefs, lantern)
+    private val importer = SectionImporter(repo, store, backupPrefs, uiPrefs, lantern)
     private val avatar = AvatarStore.forApp(app)
 
     override val character: Flow<CharacterEntity?> = repo.character
@@ -191,10 +197,19 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     }
 
     override suspend fun previewImport(text: String): ImportPreview = withContext(Dispatchers.Default) {
-        val data = importer.decode(parseBackupJson(text))
+        val read = importer.read(parseBackupJson(text))
+        val data = read.data
         val detected = ExportSections.detect(data)
         val partial = (data["_backup"] as? JsonObject)?.get("partial")?.let { SyncSubset.jsTruthy(it) } == true
-        ImportPreview(detected, detected.associateWith { ExportSections.count(it, data) }, partial, ExportSections.unknown(data))
+        val counts = detected.associateWith { ExportSections.count(it, data) }
+        val unknown = ExportSections.unknown(data)
+        val game = read.game.game
+        if (game == null) return@withContext ImportPreview(detected, counts, partial, unknown, gameProblem = read.game.problem)
+        val (line, untick) = lantern.preview(game)
+        ImportPreview(
+            detected + Section.LANTERN, counts + (Section.LANTERN to 1), partial || detected.isEmpty(), unknown,
+            gameLine = line, ownGameFurther = untick,
+        )
     }
 
     override suspend fun importBackup(text: String, sections: Set<Section>, mode: ImportMode): ImportResult =
@@ -210,11 +225,23 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     override suspend fun exportCounts(): Map<Section, Int?> = withContext(Dispatchers.Default) {
         val s = live.fullLocalState().toSnapshot()
         val events = try { repo.eventCount() } catch (e: Exception) { null }
-        Section.entries.associateWith { if (it == Section.EVENTS) events else ExportSections.count(it, s) }
+        Section.entries.associateWith {
+            when (it) {
+                Section.EVENTS -> events
+                // An unreadable game keeps its row: the export says what is wrong.
+                Section.LANTERN -> if (lantern.read() == GameRead.None) 0 else 1
+                else -> ExportSections.count(it, s)
+            }
+        }
     }
 
     override suspend fun exportText(sections: Set<Section>): String = withContext(Dispatchers.Default) {
-        CanonicalJson.stringifyPretty(live.exporter().export(sections.takeUnless { ExportSections.isFull(it) }))
+        CanonicalJson.stringifyPretty(live.exporter().export(sections))
+    }
+
+    override suspend fun exportTrouble(sections: Set<Section>): String? {
+        if (Section.LANTERN !in sections) return null
+        return (lantern.read() as? GameRead.Unreadable)?.let { gameTrouble(it) + " The file was made without it." }
     }
 
     override suspend fun saveLastExportTs(ts: Long) = store.saveLastExportTs(ts)

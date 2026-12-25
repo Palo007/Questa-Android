@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import com.example.saga.shared.toJson
 import com.example.data.local.entities.EventLogEntity
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -14,7 +15,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** Opti's `IO_SECTIONS` (app.js:7269-7350), in that order. [key] is the wire name. */
-enum class Section(val key: String) {
+enum class Section(val key: String, val optional: Boolean = false) {
     CHAR("char"),
     HABITS("habits"),
     DAILIES("dailies"),
@@ -24,7 +25,9 @@ enum class Section(val key: String) {
     PREFS("prefs"),
     HISTORY("history"),
     DEVICES("devices"),
-    EVENTS("events");
+    EVENTS("events"),
+    /** The story game. [optional]: it does not count for "every section", so older files stay full backups. */
+    LANTERN("lantern", optional = true);
 
     companion object {
         fun fromKey(key: String): Section? = entries.firstOrNull { it.key == key }
@@ -85,7 +88,7 @@ data class FullLocalState(
             put("prefs", prefsOut)
         }
         // A schema-1 file's root is S plus `events` / `_backup`; those are envelope keys, not S keys.
-        val extras = snapshotExtras?.let { JsonObject(it.filterKeys { k -> k != "events" && k != "_backup" }) }
+        val extras = snapshotExtras?.let { JsonObject(it.filterKeys { k -> k != "events" && k != "_backup" && k != "lantern" }) }
         return SerializationEngine.overlayJson(extras, fresh)
     }
 }
@@ -104,10 +107,20 @@ class DefaultBackupExporter(
     private val loadEvents: suspend () -> List<EventLogEntity>,
     private val deviceId: suspend () -> String,
     private val nowPhysical: () -> Long,
-    private val appVersion: String = DEFAULT_APP_VERSION
+    private val appVersion: String = DEFAULT_APP_VERSION,
+    private val loadGame: suspend () -> GameRead = { GameRead.None },
 ) : BackupExporter {
-    override suspend fun export(sections: Set<Section>?): JsonObject =
-        buildBackupFile(loadState(), loadEvents(), sections, partial = false, nowPhysical(), deviceId(), appVersion)
+    override suspend fun export(sections: Set<Section>?): JsonObject {
+        val state = loadState()
+        val events = loadEvents()
+        val read = if (sections.isNullOrEmpty() || Section.LANTERN in sections) loadGame() else GameRead.None
+        val game = (read as? GameRead.Ok)?.game
+        // Only the game was picked and there is none to write.
+        if (game == null && sections != null && sections.singleOrNull() == Section.LANTERN) {
+            throw IllegalStateException((read as? GameRead.Unreadable)?.let(::gameTrouble) ?: "There is no Lantern Road game to export.")
+        }
+        return buildBackupFile(state, events, sections, partial = false, nowPhysical(), deviceId(), appVersion, game?.let(::toJson))
+    }
 }
 
 const val DEFAULT_APP_VERSION = "v1.0-android"
@@ -118,7 +131,9 @@ const val BACKUP_HASH_ALGO = "sha256"
  * schema-2 envelope `{_backup, K, SRC, TID, TT, FM, S, E}`; the file text is
  * `CanonicalJson.stringifyPretty(result)` (`JSON.stringify(env, null, 2)`).
  *
- *  - [sections] null or empty = every section. The file is full when every section is selected
+ *  - [lantern] is the started game, written directly before `events`; without it there is no key and no
+ *    "lantern" section, and the file is the same as before the game existed.
+ *  - [sections] null or empty = every section. The file is full when every section that is not optional is selected
  *    and [partial] is false; otherwise it is partial: `_backup.partial = true` and
  *    `_backup.sections` lists the keys in `IO_SECTIONS` order.
  *  - The pre-image is `CanonicalJson.stringify({...S-or-slice, events, _backup})` with
@@ -134,13 +149,16 @@ fun buildBackupFile(
     partial: Boolean,
     nowPhysical: Long,
     deviceId: String,
-    appVersion: String = DEFAULT_APP_VERSION
+    appVersion: String = DEFAULT_APP_VERSION,
+    lantern: JsonObject? = null,
 ): JsonObject {
-    val keys = if (sections.isNullOrEmpty()) Section.entries.toList() else Section.entries.filter { it in sections }
-    val isFull = !partial && keys.size == Section.entries.size
+    val picked = if (sections.isNullOrEmpty()) Section.entries.toList() else Section.entries.filter { it in sections }
+    val keys = if (lantern == null) picked - Section.LANTERN else picked
+    val isFull = !partial && ExportSections.isFull(keys)
     val evts: List<JsonObject> = if (Section.EVENTS in keys) events.map { stripBackupOnlyEventFields(SerializationEngine.buildEventJson(it)) } else emptyList()
     val s = state.toSnapshot()
-    val src = if (isFull) s else sliceStateForExport(s, keys)
+    val sliced = if (isFull) s else sliceStateForExport(s, keys)
+    val src = if (lantern != null && Section.LANTERN in keys) JsonObject(sliced + ("lantern" to lantern)) else sliced
 
     val lastMs = maxOf(lastMs(src["tasks"]), lastMs(src["rewards"]))
     val views = ((src["prefs"] as? JsonObject)?.get("an") as? JsonObject)?.get("views") as? JsonArray
@@ -226,7 +244,7 @@ fun sliceStateForExport(s: JsonObject, keys: List<Section>): JsonObject {
             }
             Section.HISTORY -> for (k in listOf("history", "charHistory", "monthlyBackups")) (s[k] as? JsonArray)?.let { part[k] = it }
             Section.DEVICES -> for (k in listOf("devices", "deletions")) (s[k] as? JsonArray)?.let { part[k] = it }
-            Section.EVENTS -> {}
+            Section.EVENTS, Section.LANTERN -> {} // added by buildBackupFile
         }
         for ((k, v) in part) {
             val prev = out[k]

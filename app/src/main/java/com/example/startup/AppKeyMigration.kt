@@ -8,6 +8,7 @@ import com.example.data.sync.CanonicalJson
 import com.example.data.sync.SyncDataStore
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.clearConnectionMarks
+import com.example.data.sync.markGameUnlink
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.auth.DropboxConfig
 import com.example.data.sync.auth.SecureTokenStore
@@ -79,6 +80,7 @@ class AppKeyMigration(
 
         prefs.edit { p ->
             clearConnectionMarks(p)
+            markGameUnlink(p)
             p[SyncDataStore.DROPBOX_ENABLED] = false
             p[SyncKeys.AUTH_STATE] = AuthState.NOT_LINKED.name
             p[SyncDataStore.MONTHLY_BACKUPS] = "[]"

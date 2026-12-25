@@ -627,6 +627,7 @@ object RpgEngine {
             taskId = task.id,
             taskTitle = task.title,
             streak = streak,
+            value = updated.value,
             // app.js:2686-2688: {kind, taskType, taskId, taskTitle, streak, reward, repeat, late, checklist}
             payloadJson = buildJsonObject {
                 put("reward", rewardJson(gr))

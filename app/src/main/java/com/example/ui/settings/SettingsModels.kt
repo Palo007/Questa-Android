@@ -3,6 +3,7 @@ package com.example.ui.settings
 import com.example.data.sync.SafetyCopies
 import com.example.data.sync.FirstConnectPreview
 import com.example.data.sync.ImportMode
+import com.example.data.sync.ExportSections
 import com.example.data.sync.Section
 import com.example.data.sync.auth.AuthState
 import com.example.data.sync.backup.AutoBackupEnabled
@@ -53,6 +54,8 @@ data class SectionPickerState(
     val partialFile: Boolean = false,
     /** Import only: sections not in the file (Opti `missing`). */
     val missing: List<Section> = emptyList(),
+    /** Import only: how far both games are. */
+    val gameLine: String? = null,
 ) {
     val picked: List<Section> get() = rows.map { it.section }.filter { it in selected }
 
@@ -67,7 +70,7 @@ data class SectionPickerState(
         }
         return when {
             p.isEmpty() -> "Tick at least one box."
-            Section.entries.all { it in p } -> "Full backup · questa-backup-….json"
+            ExportSections.isFull(p) -> "Full backup · questa-backup-….json"
             else -> "Partial export · questa-partial-….json · restores only the ticked boxes."
         }
     }
@@ -256,6 +259,7 @@ object SettingsTexts {
         Section.HISTORY -> "History"
         Section.DEVICES -> "Devices"
         Section.EVENTS -> "Event log"
+        Section.LANTERN -> "The Lantern Road"
     }
 
     fun sectionHint(s: Section): String = when (s) {
@@ -269,6 +273,7 @@ object SettingsTexts {
         Section.HISTORY -> "Daily/character history and monthly backup records."
         Section.DEVICES -> "Known devices and deletion tombstones."
         Section.EVENTS -> "Every tap, completion and subtask change."
+        Section.LANTERN -> "The story game."
     }
 }
 

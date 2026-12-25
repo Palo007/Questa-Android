@@ -97,6 +97,16 @@ fun SagaHost(viewModel: SagaViewModel) {
     }
 }
 
+/** Why the game is not played, and what helps; null when it is. */
+private fun trouble(view: SagaView): String? = when {
+    view.newer -> "This game was saved by a newer Questa. Update the app to go on. " +
+        "Until then nothing here is counted or played. Your tasks are not affected."
+    view.broken -> "The saved game on this phone is damaged. Bring in a backup in Settings: a saved game file with " +
+        "\"Load game from a file\" under The Lantern Road, or a Questa backup with \"Import\" under Backup & transfer. " +
+        "The damaged game is kept as a safety copy first. Your tasks are not affected."
+    else -> null
+}
+
 internal enum class SagaPage { ROAD, STORY, HERO, CHRONICLE }
 
 /** Stateless apart from which page is shown. Back goes to the road first, then calls [onClose]. */
@@ -162,9 +172,10 @@ fun SagaScreen(
                         SagaButton("Chronicle", { page = SagaPage.CHRONICLE }, Modifier.testTag("saga_chronicle"), primary = false)
                     }
 
+                    trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
                     if (!view.ready) {
                         SagaNote("The lantern is being lit...")
-                    } else {
+                    } else if (!view.broken) {
                         when (shown) {
                             SagaPage.ROAD -> RoadPage(view, book, actions) { page = SagaPage.STORY }
                             SagaPage.STORY -> {

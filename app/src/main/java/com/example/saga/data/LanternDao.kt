@@ -1,106 +1,89 @@
 package com.example.saga.data
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import kotlinx.coroutines.flow.Flow
 
+/** Rows only; [LanternStore] makes a game of them. */
 @Dao
 interface LanternDao {
-    @Query("SELECT * FROM saga_state WHERE id = 1")
-    fun observeState(): Flow<SagaStateEntity?>
-
-    @Query("SELECT * FROM saga_state WHERE id = 1")
-    suspend fun state(): SagaStateEntity?
+    @Query("SELECT * FROM game_head WHERE id = 1")
+    suspend fun head(): GameHeadEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putState(state: SagaStateEntity)
+    suspend fun putHead(row: GameHeadEntity)
 
-    @Query("SELECT * FROM ember_credit ORDER BY localDay, taskId")
-    fun observeCredits(): Flow<List<EmberCreditEntity>>
+    @Query("DELETE FROM game_head")
+    suspend fun clearHead()
 
-    @Query("SELECT * FROM ember_credit ORDER BY localDay, taskId")
-    suspend fun credits(): List<EmberCreditEntity>
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addCredits(credits: List<EmberCreditEntity>)
-
-    @Query("SELECT * FROM saga_choice ORDER BY seq")
-    fun observeChoices(): Flow<List<SagaChoiceEntity>>
-
-    @Query("SELECT * FROM saga_choice ORDER BY seq")
-    suspend fun choices(): List<SagaChoiceEntity>
-
-    @Insert
-    suspend fun addChoice(choice: SagaChoiceEntity): Long
-
-    @Query("SELECT * FROM saga_memory ORDER BY seq")
-    fun observeMemories(): Flow<List<SagaMemoryEntity>>
-
-    @Query("SELECT * FROM saga_memory ORDER BY seq")
-    suspend fun memories(): List<SagaMemoryEntity>
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addMemory(memory: SagaMemoryEntity)
-
-    @Query("SELECT * FROM saga_item ORDER BY seq")
-    fun observeItems(): Flow<List<SagaItemEntity>>
-
-    @Query("SELECT * FROM saga_item ORDER BY seq")
-    suspend fun items(): List<SagaItemEntity>
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addItem(item: SagaItemEntity)
-
-    @Query("DELETE FROM saga_state")
-    suspend fun clearState()
-
-    @Query("DELETE FROM ember_credit")
-    suspend fun clearCredits()
-
-    @Query("DELETE FROM saga_choice")
-    suspend fun clearChoices()
-
-    @Query("DELETE FROM saga_memory")
-    suspend fun clearMemories()
-
-    @Query("DELETE FROM saga_item")
-    suspend fun clearItems()
-
-    @Query("SELECT * FROM strike ORDER BY at, eventKey")
-    fun observeStrikes(): Flow<List<StrikeEntity>>
-
-    @Query("SELECT * FROM strike ORDER BY at, eventKey")
-    suspend fun strikes(): List<StrikeEntity>
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addStrikes(strikes: List<StrikeEntity>)
-
-    @Query("SELECT * FROM shade ORDER BY stage")
-    fun observeShades(): Flow<List<ShadeEntity>>
-
-    @Query("SELECT * FROM shade ORDER BY stage")
-    suspend fun shades(): List<ShadeEntity>
+    @Query("SELECT * FROM game_day ORDER BY day")
+    suspend fun days(): List<GameDayEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putShade(shade: ShadeEntity)
+    suspend fun putDays(rows: List<GameDayEntity>)
 
-    @Query("SELECT * FROM road_find ORDER BY localDay")
-    fun observeFinds(): Flow<List<FindEntity>>
+    @Delete
+    suspend fun deleteDays(rows: List<GameDayEntity>)
 
-    @Query("SELECT * FROM road_find ORDER BY localDay")
-    suspend fun finds(): List<FindEntity>
+    @Query("DELETE FROM game_day")
+    suspend fun clearDays()
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addFinds(finds: List<FindEntity>)
+    @Query("SELECT * FROM game_day_task ORDER BY day, task")
+    suspend fun dayTasks(): List<GameDayTaskEntity>
 
-    @Query("DELETE FROM strike")
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putDayTasks(rows: List<GameDayTaskEntity>)
+
+    @Delete
+    suspend fun deleteDayTasks(rows: List<GameDayTaskEntity>)
+
+    @Query("DELETE FROM game_day_task")
+    suspend fun clearDayTasks()
+
+    @Query("SELECT * FROM game_strike ORDER BY day, task, stage")
+    suspend fun strikes(): List<GameStrikeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putStrikes(rows: List<GameStrikeEntity>)
+
+    @Delete
+    suspend fun deleteStrikes(rows: List<GameStrikeEntity>)
+
+    @Query("DELETE FROM game_strike")
     suspend fun clearStrikes()
 
-    @Query("DELETE FROM shade")
-    suspend fun clearShades()
+    @Query("SELECT * FROM game_find ORDER BY day")
+    suspend fun finds(): List<GameFindEntity>
 
-    @Query("DELETE FROM road_find")
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putFinds(rows: List<GameFindEntity>)
+
+    @Delete
+    suspend fun deleteFinds(rows: List<GameFindEntity>)
+
+    @Query("DELETE FROM game_find")
     suspend fun clearFinds()
+
+    @Query("SELECT * FROM game_local WHERE id = 1")
+    suspend fun local(): GameLocalEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putLocal(row: GameLocalEntity)
+
+    @Query("DELETE FROM game_local")
+    suspend fun clearLocal()
+
+    @Query("SELECT * FROM strike_note ORDER BY day, task")
+    suspend fun notes(): List<StrikeNoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putNotes(rows: List<StrikeNoteEntity>)
+
+    @Delete
+    suspend fun deleteNotes(rows: List<StrikeNoteEntity>)
+
+    @Query("DELETE FROM strike_note")
+    suspend fun clearNotes()
 }

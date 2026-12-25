@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,10 +32,12 @@ import com.example.ui.settings.SettingsModalDialogs
 import com.example.ui.settings.SettingsUiState
 import com.example.ui.settings.ToggleSetting
 import com.example.ui.settings.localDateTime
+import com.example.ui.settings.saveFile
 import com.example.ui.theme.OptiRootTokens
+import kotlinx.coroutines.launch
 
-/** The two file pickers of the game's save file. */
-class SagaFiles(val save: () -> Unit, val load: () -> Unit)
+/** The file pickers of the game. Saving the game itself is part of the Questa export. */
+class SagaFiles(val load: () -> Unit, val saveDamaged: (SafetyCopies.Copy) -> Unit)
 
 /**
  * Call where the composition always runs, not inside the Settings dialog: a result that comes back
@@ -44,19 +47,21 @@ class SagaFiles(val save: () -> Unit, val load: () -> Unit)
 fun rememberSagaFiles(viewModel: SagaViewModel): SagaFiles {
     val context = LocalContext.current.applicationContext
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) viewModel.exportTo(uri)
-    }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importFrom(uri) { say(if (it) "Game loaded" else "The game could not be loaded from that file") }
     }
+    val scope = rememberCoroutineScope()
+    // Plain text; as JSON the system could add .json to its name.
+    val damaged = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch { saveFile(context, uri, "Safety copy saved") { viewModel.damagedText() } }
+    }
     return SagaFiles(
-        save = { export.launch("lantern-road-save.json") },
         load = { load.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
+        saveDamaged = { damaged.launch("questa-damaged-${it.savedAt}.txt") },
     )
 }
 
-/** The game's part of the Settings sheet: the switch, the save file and the art credits. */
+/** The game's part of the Settings sheet: the switch, loading a save file, the safety copy and the art credits. */
 @Composable
 fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
@@ -70,9 +75,6 @@ fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
             ToggleSetting(AppearanceTexts.LANTERN_STRIP_LABEL, AppearanceTexts.LANTERN_STRIP_DESC, strip, "toggle_lantern_strip") {
                 viewModel.setStrip(it)
             }
-            OptiButton("Save game to a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_export")) {
-                files.save()
-            }
             SagaLoadButton(files.load)
             val copy by viewModel.lastCopy.collectAsStateWithLifecycle()
             copy?.let { c ->
@@ -83,6 +85,8 @@ fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
                     }
                 }
             }
+            val damaged by viewModel.damagedCopy.collectAsStateWithLifecycle()
+            damaged?.let { c -> SagaDamagedRow(c) { files.saveDamaged(c) } }
             Text(AppearanceTexts.LANTERN_CREDITS, fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_credits"))
         }
     }
@@ -105,6 +109,16 @@ internal fun SagaCopyRow(copy: SafetyCopies.Copy, onGoBack: () -> Unit) {
         asking = false
         onGoBack()
     }
+}
+
+/** The text of a game that could not be read: it can only be saved to a file. */
+@Composable
+internal fun SagaDamagedRow(copy: SafetyCopies.Copy, onSave: () -> Unit) {
+    Text(
+        "A game that could not be read was replaced on ${localDateTime(copy.savedAt)}. Its text is kept here. It cannot be loaded.",
+        fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_damaged_line"),
+    )
+    OptiButton("Save damaged game", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_damaged"), onClick = onSave)
 }
 
 /** "Load game from a file". Asks first: the file replaces the present game. */

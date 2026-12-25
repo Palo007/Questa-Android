@@ -218,6 +218,17 @@ class RpgRepository(
         userEdit { characterDao.insertCharacter(newerThanMark(change(getCharacterSync()).copy(updatedAt = hlcClock.now()))); true }
     }
 
+    /** The class, read and written in one transaction. Without [stamp] the character keeps its `updatedAt`. */
+    suspend fun changeClass(cls: String, stamp: Boolean) {
+        userEdit {
+            val had = characterDao.getCharacterSync()
+            if (had?.cls == cls) return@userEdit false
+            val next = (had ?: getCharacterSync()).copy(cls = cls)
+            characterDao.insertCharacter(if (stamp || had == null) newerThanMark(next.copy(updatedAt = hlcClock.now())) else next)
+            true
+        }
+    }
+
     // Stage 3 / T3.5 (D12, opus-review finding #3): the ordinal a genuinely NEW, locally-created
     // task must receive so it sorts BEFORE every existing one -- mirroring PWA's
     // `S.tasks.unshift(EDIT)` (app.js:4545). Callers that construct a fresh `TaskEntity` for a

@@ -30,10 +30,15 @@ internal fun clearConnectionMarks(prefs: MutablePreferences, keepFileCounts: Boo
     }
 }
 
+/** For every write that changes or clears the login. See [LinkMarks]. */
+internal fun markGameUnlink(prefs: MutablePreferences) {
+    prefs[SyncDataStore.GAME_UNLINK] = java.util.UUID.randomUUID().toString()
+}
+
 class SyncDataStore(
     private val context: Context,
     private val internalDataStore: DataStore<Preferences>? = null
-) : com.example.data.RepsReplayStore {
+) : com.example.data.RepsReplayStore, LinkMarks {
     internal val dataStore: DataStore<Preferences>
         get() = internalDataStore ?: context.syncDataStore
 
@@ -47,6 +52,7 @@ class SyncDataStore(
         val LOCAL_DELETIONS = stringPreferencesKey("local_deletions")
         val OAUTH_VERIFIER = stringPreferencesKey("oauth_verifier")
         val DEVICE_ID = stringPreferencesKey("sync_device_id")
+        val GAME_UNLINK = stringPreferencesKey("game_unlink")
         val LOCAL_SAVED_AT = longPreferencesKey("local_saved_at")
         val HLC_LAST_ISSUED = longPreferencesKey("hlc_last_issued")
 
@@ -396,6 +402,12 @@ class SyncDataStore(
         dataStore.edit { it[MONTHLY_BACKUPS] = json }
     }
 
+    override suspend fun unlinkMark(): String? = dataStore.data.first()[GAME_UNLINK]
+
+    override suspend fun clearUnlinkMark(mark: String) {
+        dataStore.edit { if (it[GAME_UNLINK] == mark) it.remove(GAME_UNLINK) }
+    }
+
     // ---- WP-8.1: linked account (D7 interlock) and AuthState (§4.3 new ACCOUNT_ID, AUTH_STATE) ----
 
     val accountId: Flow<String?> = dataStore.data.map { it[SyncKeys.ACCOUNT_ID] }
@@ -421,7 +433,10 @@ class SyncDataStore(
      */
     suspend fun markLinked(accountId: String) {
         dataStore.edit { prefs ->
-            if (prefs[SyncKeys.ACCOUNT_ID] != accountId) clearConnectionMarks(prefs, keepFileCounts = true)
+            if (prefs[SyncKeys.ACCOUNT_ID] != accountId) {
+                clearConnectionMarks(prefs, keepFileCounts = true)
+                markGameUnlink(prefs)
+            }
             prefs[SyncKeys.ACCOUNT_ID] = accountId
             prefs[SyncKeys.AUTH_STATE] = com.example.data.sync.auth.AuthState.LINKED.name
             prefs[DROPBOX_ENABLED] = true
@@ -463,6 +478,7 @@ class SyncDataStore(
             // REWORK R-3: Opti resets lastError to its default (sync.js:757-770); lastSyncAt is kept.
             prefs.remove(SyncKeys.SYNC_LAST_ERROR)
             clearConnectionMarks(prefs, keepFileCounts = true)
+            markGameUnlink(prefs)
         }
     }
 

@@ -1,5 +1,12 @@
 package com.example.saga
 
+import com.example.data.local.dao.CharacterDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +22,9 @@ import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TombstoneEntity
 import com.example.data.sync.SyncDataStore
 import com.example.saga.data.LanternDatabase
+import com.example.saga.data.LanternLocal
+import com.example.saga.data.LanternStore
+import com.example.saga.data.Stored
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -125,6 +135,10 @@ class SagaRepositoryTest {
             core.insertImportedLog(EventLogEntity(timestamp = at, kind = kind, taskId = taskId, uid = uid, dev = dev))
         }
 
+    private fun story(file: String) =
+        (kotlinx.serialization.json.Json.parseToJsonElement(file) as kotlinx.serialization.json.JsonObject)
+            .let { (it["game"] as kotlinx.serialization.json.JsonObject)["story"] }
+
     private fun view() = runBlocking { saga.view.first() }
 
     private fun embers() = runBlocking { saga.emberCount.first() }
@@ -138,6 +152,9 @@ class SagaRepositoryTest {
         saga.finishScene()
         saga.chooseClass(classId)
     }
+
+    private val OLD_SAVE =
+        """{"format":"lantern-road-save","version":2,"state":{"startDay":20261016},"credits":[]}"""
 
     @Test
     fun `book is playable`() = assertEquals(emptyList<String>(), SagaContent.validate(book))
@@ -234,7 +251,7 @@ class SagaRepositoryTest {
         saga.openNext()
         saga.choose("leap", false, emptyMap())
         val file = saga.exportSave()
-        val bad = file.replace("\"choiceId\":\"leap\"", "\"choiceId\":\"gone\"")
+        val bad = file.replace("\"choice\":\"leap\"", "\"choice\":\"gone\"")
         assertFalse(bad == file)
         assertFalse(saga.importSave(bad))
         assertTrue(saga.importSave(file))
@@ -359,8 +376,9 @@ class SagaRepositoryTest {
         saga.finishScene()
         saga.linkTag("tag1", null)
         assertTrue(saga.importSave(file))
-        assertEquals(saved, view())
-        assertEquals(file, saga.exportSave())
+        // A link is taken by its time, so the later unlink stays.
+        assertEquals(saved.copy(tagLinks = emptyMap()), view())
+        assertEquals(story(file), story(saga.exportSave()))
     }
 
     @Test
@@ -371,10 +389,10 @@ class SagaRepositoryTest {
         val bad = listOf(
             "", "hello", "[]", "{}", """{"format":"lantern-road-save","version":1}""",
             file.replace("lantern-road-save", "something-else"),
-            file.replace("\"version\":2", "\"version\":3"),
-            file.replace("\"embersSpent\":0", "\"embersSpent\":-1"),
+            file.replace("\"version\":3", "\"version\":4"),
+            file.replace("\"spent\":0", "\"spent\":-1"),
             file.replace("\"classId\":\"Warrior\"", "\"classId\":\"Wizard\""),
-            file.replace("\"wordsJson\":\"{", "\"wordsJson\":\"x{"),
+            file.replace("\"words\":[", "\"words\":x["),
             file.dropLast(5),
         )
         bad.forEach { assertFalse(it, saga.importSave(it)) }
@@ -410,6 +428,237 @@ class SagaRepositoryTest {
         assertTrue(saga.importSave(older) { kept += it })
         assertEquals(listOf(present), kept)
         assertEquals("typed lines of the old game are void", replaced + 1, SagaWrites.replaced.value)
+    }
+
+    private fun breakHead(text: String) =
+        sagaDb.openHelper.writableDatabase.execSQL("UPDATE game_head SET text = ?", arrayOf(text))
+
+    private fun markNewer() = runBlocking {
+        val store = LanternStore(sagaDb)
+        val held = store.read()
+        store.write(held, held.copy(local = held.local.copy(newer = true)))
+    }
+
+    @Test
+    fun `a damaged or newer stored game is replaced by a file, its text kept first`() = runBlocking {
+        throughPrologue()
+        val file = saga.exportSave()
+        for (bad in listOf("broken", """{"v":2}""")) {
+            breakHead(bad)
+            assertTrue(view().broken)
+            assertEquals(bad, bad != "broken", view().newer)
+            val kept = mutableListOf<String>()
+            assertTrue(bad, saga.importSave(file, keep = { error("not a save file") }, keepDamaged = { kept += it }))
+            assertFalse(view().broken)
+            assertEquals(bad, kept.single().lineSequence().first())
+            assertEquals(story(file), story(saga.exportSave()))
+        }
+    }
+
+    @Test
+    fun `the safety copy of a damaged game holds days, strikes and finds`() = runBlocking {
+        throughPrologue()
+        sagaDb.openHelper.writableDatabase.apply {
+            execSQL("INSERT INTO game_day VALUES (20261001, 1)")
+            execSQL("INSERT INTO game_day_task VALUES (20261001, 'day-task', 'wit')")
+            execSQL("INSERT INTO game_strike VALUES (20261001, 'struck-task', 1, 7, 1)")
+            execSQL("INSERT INTO game_find VALUES (20261001, 'a-find')")
+        }
+        breakHead("broken")
+        var copy = ""
+        assertTrue(saga.importSave(OLD_SAVE) { copy = it })
+        for (part in listOf("broken", "20261001", "day-task", "struck-task", "a-find")) assertTrue(part, part in copy)
+    }
+
+    @Test
+    fun `unlinking what has no link writes nothing`() = runBlocking {
+        throughPrologue()
+        val before = saga.exportSave()
+        nowMs += 1000
+        saga.linkTag("tag1", null)
+        saga.linkTask("t1", null)
+        assertEquals(before, saga.exportSave())
+    }
+
+    @Test
+    fun `an old save with unknown words and links to missing tasks loads without the bad parts`() = runBlocking {
+        val old = OLD_SAVE
+            .replace("\"startDay\":20261016", "\"startDay\":20261016,\"wordsJson\":\"nonsense\"," +
+                "\"tagLinksJson\":\"{\\\"good\\\":\\\"wit\\\",\\\"bad\\\":\\\"luck\\\"}\"," +
+                "\"taskLinksJson\":\"{\\\"gone-task\\\":\\\"grit\\\"}\"")
+            .replace("\"credits\":[]", "\"credits\":[{\"localDay\":20261016,\"taskId\":\"gone\",\"embers\":1,\"virtue\":\"luck\"}]")
+        assertTrue(saga.importSave(old))
+        val game = LanternStore(sagaDb).read().game!!
+        assertEquals(listOf("good"), game.links.map { it.key })
+        assertEquals(listOf("gone-task"), game.taskLinks.map { it.key })
+        assertEquals(listOf("gone" to ""), game.days.single { it.day == 20261016 }.tasks)
+    }
+
+    @Test
+    fun `while a newer game waits nothing is played or written`() = runBlocking {
+        throughPrologue()
+        saga.openNext()
+        markNewer()
+        assertTrue(view().newer)
+        val before = LanternStore(sagaDb).read()
+        nowMs += 1000
+        log("late", "t9")
+        saga.collectEmbers()
+        saga.choose("leap", false, emptyMap())
+        saga.finishScene()
+        saga.openNext()
+        saga.linkTag("tag1", "wit")
+        saga.linkTask("t1", "wit")
+        saga.vow("t1")
+        saga.noteDeathFlag(true)
+        assertEquals(before, LanternStore(sagaDb).read())
+    }
+
+    @Test
+    fun `while a newer game waits no first game is made`() = runBlocking {
+        LanternStore(sagaDb).write(Stored(), Stored(local = LanternLocal(newer = true)))
+        saga.collectEmbers()
+        saga.openNext()
+        saga.linkTag("tag1", "wit")
+        saga.chooseClass("Warrior")
+        assertNull(LanternStore(sagaDb).read().game)
+    }
+
+    @Test
+    fun `a loaded class gets a new character stamp only while connected`() = runBlocking {
+        throughPrologue()
+        val file = saga.exportSave()
+        core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
+        assertTrue(saga.importSave(file))
+        assertEquals("Warrior", character().cls)
+        assertEquals("an old character must not beat the newer one of the others", 5L, character().updatedAt)
+
+        core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
+        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }
+        assertTrue(synced.importSave(file))
+        assertEquals("Warrior", character().cls)
+        assertTrue(character().updatedAt > 5L)
+    }
+
+    @Test
+    fun `merging a file unites both games, replacing takes its story`() = runBlocking {
+        val older = saga.exportSave()
+        throughPrologue()
+        saga.linkTag("tag1", "wit")
+        val present = saga.exportSave()
+        val kept = mutableListOf<String>()
+        assertTrue(saga.importSave(older, merge = true) { kept += it })
+        assertEquals("the further story stays", story(present), story(saga.exportSave()))
+        assertEquals("nothing is lost, so no copy", emptyList<String>(), kept)
+        assertTrue(saga.importSave(older) { kept += it })
+        assertEquals(story(older), story(saga.exportSave()))
+        assertEquals(1, kept.size)
+    }
+
+    @Test
+    fun `with no game yet a file is taken as it is, with a new id and no pending`() = runBlocking {
+        throughPrologue()
+        val file = saga.exportSave()
+        for (merge in listOf(true, false)) {
+            LanternStore(sagaDb).clear()
+            val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }
+            assertTrue(synced.importSave(file, merge = merge))
+            val held = LanternStore(sagaDb).read()
+            assertEquals("no pending after Merge", merge, held.local.pending == null)
+            assertEquals(story(file), story(synced.exportSave()))
+            assertFalse(held.game!!.gameId in file)
+        }
+    }
+
+    /** A character table where [onRead] runs once after the next read and [fail] breaks writes. */
+    private inner class Watched : CharacterDao by coreDb.characterDao() {
+        var onRead: (suspend () -> Unit)? = null
+        var fail = false
+
+        private suspend fun read() {
+            val run = onRead ?: return
+            onRead = null
+            run()
+        }
+
+        override fun getCharacter() = coreDb.characterDao().getCharacter().onEach { read() }
+        override suspend fun getCharacterSync() = coreDb.characterDao().getCharacterSync().also { read() }
+        override suspend fun insertCharacter(character: CharacterEntity) {
+            if (fail) throw java.io.IOException("no space")
+            coreDb.characterDao().insertCharacter(character)
+        }
+
+        val saga = SagaRepository(
+            sagaDb,
+            RpgRepository(
+                this, coreDb.taskDao(), coreDb.rewardDao(), coreDb.eventLogDao(),
+                coreDb.tagDao(), coreDb.deviceDao(), coreDb.charHistoryDao(), coreDb.tombstoneDao(),
+                coreDb.customViewDao(), coreDb.snapshotExtrasDao(), coreDb.metricsExtrasDao(),
+                SyncDataStore(ApplicationProvider.getApplicationContext()), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
+            ),
+            book, { ZoneId.of("UTC") }, { 42L },
+        )
+    }
+
+    @Test
+    fun `a task ticked while the class is written is not lost`() = runBlocking {
+        throughPrologue()
+        core.insertCharacter(character().copy(cls = "Mage", gold = 5.0, updatedAt = 7L))
+        val watched = Watched()
+        var tick: Job? = null
+        watched.onRead = {
+            tick = GlobalScope.launch(Dispatchers.IO) { core.editCharacter { it.copy(gold = it.gold + 10) } }
+            withTimeoutOrNull(500) { tick!!.join() }
+        }
+        watched.saga.giveClass("Warrior")
+        tick!!.join()
+        assertEquals("Warrior", character().cls)
+        assertEquals(15.0, character().gold, 0.0)
+    }
+
+    @Test
+    fun `a class that could not be written is repaired at the next count`() = runBlocking {
+        throughPrologue()
+        val file = saga.exportSave()
+        core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
+        val watched = Watched()
+        watched.fail = true
+        assertTrue("the game was replaced", watched.saga.importSave(file))
+        assertEquals("Mage", character().cls)
+        watched.fail = false
+        watched.saga.collectEmbers()
+        assertEquals("Warrior", character().cls)
+        assertEquals("no new stamp", 5L, character().updatedAt)
+    }
+
+    @Test
+    fun `a connected device leaves the class to the sync step`() = runBlocking {
+        throughPrologue()
+        core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
+        SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }.collectEmbers()
+        assertEquals("Mage", character().cls)
+    }
+
+    @Test
+    fun `a save with a raw control character in a string is damaged`() = runBlocking {
+        val file = saga.exportSave()
+        val bad = file.replaceFirst("\"gameId\":\"", "\"gameId\":\"" + 1.toChar())
+        assertTrue(bad != file)
+        assertFalse(saga.importSave(bad))
+        assertFalse("an unquoted word beside the game", saga.importSave(file.replaceFirst("{", "{\"x\":yes,")))
+    }
+
+    @Test
+    fun `only a replaced story voids what belonged to the old one`() = runBlocking {
+        val older = saga.exportSave()
+        throughPrologue()
+        val further = saga.exportSave()
+        val before = SagaWrites.replaced.value
+        assertTrue(saga.importSave(older, merge = true))
+        assertEquals("own story kept", before, SagaWrites.replaced.value)
+        assertTrue(saga.importSave(older))
+        assertTrue(saga.importSave(further, merge = true))
+        assertEquals("the file's story taken", before + 2, SagaWrites.replaced.value)
     }
 
     @Test

@@ -23,6 +23,18 @@ interface ForceOps {
     suspend fun connectForForcePush(): SyncResult
 }
 
+/** The story game's part, after the tasks' part went well. Its failure is not one of the tasks. */
+internal suspend fun SyncResult.alsoGame(part: suspend () -> Unit): SyncResult {
+    if (this != SyncResult.Ok) return this
+    try {
+        part()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+    }
+    return this
+}
+
 /**
  * WP-8.9 -- [ForceOps] and the first-connect resolution over 8.6's [SyncEngineInternals].
  *
@@ -55,6 +67,9 @@ class ForceOpsEngine(
     private val keepCopy: suspend (ofDropbox: JsonObject?) -> Unit = {},
     /** The same for a damaged Dropbox file, which has no state to copy: its raw text. */
     private val keepDamaged: suspend (raw: String) -> Unit = {},
+    /** The story game's part of each action, after the tasks' part went well. */
+    private val gameForcePush: suspend () -> Unit = {},
+    private val gameForcePull: suspend () -> Unit = {},
 ) : ForceOps {
 
     companion object {
@@ -87,9 +102,9 @@ class ForceOpsEngine(
         return SyncResult.Error(ErrorKind.INTERNAL, msg)
     }
 
-    override suspend fun forcePush(): SyncResult = locked { forcePushLocked() }
+    override suspend fun forcePush(): SyncResult = locked { forcePushLocked().alsoGame(gameForcePush) }
 
-    override suspend fun forcePull(): SyncResult = locked { forcePullLocked() }
+    override suspend fun forcePull(): SyncResult = locked { forcePullLocked().alsoGame(gameForcePull) }
 
     /** `_syncForcePushAttempt(attempt)` (sync.js:2587-2616). Caller holds the lock. */
     internal suspend fun forcePushLocked(): SyncResult {

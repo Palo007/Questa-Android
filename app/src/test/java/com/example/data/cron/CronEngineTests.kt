@@ -469,7 +469,9 @@ class CronEventShapeTest {
         val t = TaskEntity(id = "d1", type = "daily", title = "Read", difficulty = "medium", value = 1.0, streak = 2, repeat = rep, checklist = cl, createdAt = com.example.data.clock.PhysicalClock.nowMs(), updatedAt = com.example.data.clock.PhysicalClock.nowMs())
         val c = RpgEngine.creditYesterday(CharacterEntity(updatedAt = com.example.data.clock.PhysicalClock.nowMs()), t, false, at(2026, 9, 25, 9), HLC, BRATISLAVA)!!
         val w = wire(c.log)
-        assertEquals(listOf("kind", "taskType", "taskId", "taskTitle", "streak", "reward", "repeat", "late", "checklist"), w.keys.toList())
+        assertEquals(listOf("kind", "taskType", "taskId", "taskTitle", "streak", "value", "reward", "repeat", "late", "checklist"), w.keys.toList())
+        // the value after the change, as on a tick of today
+        assertEquals(c.task.value, c.log.value!!, 0.0)
         val gr = c.task.gr!!
         val reward = w["reward"] as kotlinx.serialization.json.JsonObject
         assertEquals(listOf("xp", "gold", "mp", "delta"), reward.keys.toList())

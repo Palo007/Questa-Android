@@ -1,6 +1,7 @@
 package com.example.data.sync
 
 import android.content.Context
+import com.example.QuestaApplication
 import com.example.data.RpgRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.entities.EventLogEntity
@@ -13,6 +14,9 @@ import com.example.data.sync.events.EventsRemote
 import com.example.data.sync.events.EventsStep
 import com.example.data.sync.events.PushOpts
 import com.example.data.sync.events.purgeOwnEventFiles
+import com.example.saga.SagaPrefs
+import com.example.saga.data.LanternDatabase
+import com.example.saga.data.LanternStore
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -44,7 +48,10 @@ class AppSyncWiring(
     val backupPrefs = BackupPrefs(prefs)
     // WP-8.I (W7, 8.15 patch 1, REQUIRED): the auto-backup carries all 9 local UI prefs (S.prefs).
     val uiPrefs = UiPrefsOverlay(prefs)
-    val liveBackup = LiveBackupSource(repository, syncDataStore, backupPrefs, uiPrefs)
+    /** Null in tests that run without the real application. */
+    private val app = context.applicationContext as? QuestaApplication
+    val lanternBackup: LanternBackup = app?.let { StoredLanternBackup.forApp(it) } ?: NoLanternBackup
+    val liveBackup = LiveBackupSource(repository, syncDataStore, backupPrefs, uiPrefs, lanternBackup)
     val eventsStep: EventsStep = EventsStep.forApp(syncDataStore, prefs, database, toast = eventToast)
     val tieredBackup = TieredBackupEngine(
         prefs = backupPrefs,
@@ -66,7 +73,18 @@ class AppSyncWiring(
         pause = BACKUP_PAUSE,
     )
 
-    val steps: List<SyncRoundStep> = listOf(eventsStep, AutoBackupStep(tieredBackup))
+    /** The Lantern Road's own sync, after the events. */
+    val lanternSync: LanternSync? = app?.let { app ->
+        LanternSync(
+            LanternStore(LanternDatabase.getDatabase(app)), syncDataStore, { DropboxLanternFiles(it) },
+            { syncDataStore.getOrCreateDeviceId() },
+            game = { if (SagaPrefs.forApp(app).enabled.value) app.saga.get() else null },
+            keepCopy = { text, damaged -> app.keepGameCopy(text, damaged) },
+        )
+    }
+
+    val steps: List<SyncRoundStep> =
+        listOfNotNull(eventsStep, lanternSync?.let { LanternStep(it) }, AutoBackupStep(tieredBackup))
 
     // ---- Token-bound event ops (8.9 ForceOps / ResetEngine bindings, 8.7 hand-off) ----
     // [token] is `SyncManager.activeAccessTokenChecked` (D7 first). No token = "not linked", thrown

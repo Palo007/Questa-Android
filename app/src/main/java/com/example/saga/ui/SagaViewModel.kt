@@ -13,12 +13,11 @@ import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
 import com.example.saga.Collected
 import com.example.saga.SagaBook
-import com.example.saga.SagaContent
 import com.example.saga.SagaPrefs
 import com.example.saga.SagaRepository
 import com.example.saga.SagaView
 import com.example.saga.SagaWrites
-import com.example.saga.data.LanternDatabase
+import com.example.saga.SharedSaga
 import com.example.ui.settings.saveFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +42,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -52,10 +49,15 @@ import kotlinx.coroutines.withContext
  * database is not created and nothing is written. A failure in the game is logged, never thrown.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
+class SagaViewModel(
+    private val app: QuestaApplication,
+    /** The repository the sync uses too. */
+    private val shared: SharedSaga = SharedSaga { SagaRepository.open(app, app.repository) },
+    /** Called after each action of the player, so a sync can be asked for. */
+    private val afterAction: () -> Unit = {},
+) : ViewModel() {
     private val prefs = SagaPrefs.forApp(app)
     private val loaded = MutableStateFlow<SagaRepository?>(null)
-    private val loading = Mutex()
     private val _isOpen = MutableStateFlow(false)
     private val _book = MutableStateFlow<SagaBook?>(null)
 
@@ -94,6 +96,16 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
         .catch { Log.w(TAG, "reading the safety copies failed", it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), null)
 
+    /** The raw text of the last game that could not be read and was replaced, or null. Only to save. */
+    val damagedCopy: StateFlow<SafetyCopies.Copy?> = flow { emitAll(app.gameCopies.damaged) }
+        .flowOn(Dispatchers.IO)
+        .catch { Log.w(TAG, "reading the safety copies failed", it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), null)
+
+    suspend fun damagedText(): String = withContext(Dispatchers.IO) {
+        app.gameCopies.damaged.value?.file?.readText() ?: throw java.io.IOException("There is no damaged game any more")
+    }
+
     init {
         // Lines typed for the old game must not turn up in the new one.
         viewModelScope.launch { SagaWrites.replaced.drop(1).collect { drafts.clear() } }
@@ -118,7 +130,7 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     fun open() {
         if (!enabled.value) return
         _isOpen.value = true
-        act("counting embers") {
+        act("counting embers", byPlayer = false) {
             it.collectEmbers()
             it.lookAgain()
         }
@@ -142,7 +154,7 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
 
     /** Call whenever the character changes, so a fall to 0 HP is noticed. */
     fun onCharacter(needsDeathAcknowledge: Boolean) =
-        act("noting the hero") { it.noteDeathFlag(needsDeathAcknowledge) }
+        act("noting the hero", byPlayer = false) { it.noteDeathFlag(needsDeathAcknowledge) }
 
     fun openNext() = act("opening a scene") { it.openNext() }
 
@@ -187,31 +199,23 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
             if (enabled.value) guard("loading a game") {
                 val text = withContext(Dispatchers.IO) { read() }
                 ok = withContext(Dispatchers.Default) {
-                    repository().importSave(text) { old -> app.gameCopies.save(ofDropbox = false, old) }
+                    repository().importSave(
+                        text,
+                        keep = { old -> app.gameCopies.save(ofDropbox = false, old) },
+                        keepDamaged = { old -> app.gameCopies.saveDamaged(old) },
+                    )
                 }
             }
             // On its own: the game is loaded, also when this fails.
             if (ok) guard("counting the finished tasks") { withContext(Dispatchers.Default) { repository().collectEmbers() } }
+            if (ok) guard("asking for a sync") { afterAction() }
             onDone(ok)
         }
     }
 
-    private suspend fun repository(): SagaRepository = loading.withLock {
-        loaded.value ?: withContext(Dispatchers.IO) {
-            val book = loadBook()
-            SagaRepository(LanternDatabase.getDatabase(app), app.repository, book)
-        }.also {
-            _book.value = it.book
-            loaded.value = it
-        }
-    }
-
-    private fun loadBook(): SagaBook {
-        val names = app.assets.list(SagaContent.DIR).orEmpty().filter { it.endsWith(".json") }.sorted()
-        check(names.isNotEmpty()) { "no story files in ${SagaContent.DIR}" }
-        return SagaContent.load(
-            names.map { name -> app.assets.open("${SagaContent.DIR}/$name").use { it.bufferedReader().readText() } },
-        )
+    private suspend fun repository(): SagaRepository = shared.get().also {
+        _book.value = it.book
+        loaded.value = it
     }
 
     private fun <T> whenEnabled(off: T, read: (SagaRepository) -> Flow<T>): StateFlow<T> =
@@ -220,9 +224,14 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
             .catch { Log.w(TAG, "reading the game failed", it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), off)
 
-    private fun act(what: String, block: suspend (SagaRepository) -> Unit) {
+    private fun act(what: String, byPlayer: Boolean = true, block: suspend (SagaRepository) -> Unit) {
         if (!enabled.value) return
-        viewModelScope.launch { guard(what) { withContext(Dispatchers.Default) { block(repository()) } } }
+        viewModelScope.launch {
+            guard(what) {
+                withContext(Dispatchers.Default) { block(repository()) }
+                if (byPlayer) afterAction()
+            }
+        }
     }
 
     private suspend fun guard(what: String, block: suspend () -> Unit) {
@@ -242,7 +251,10 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
         private const val STOP_MS = 5_000L
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer { SagaViewModel(this[APPLICATION_KEY] as QuestaApplication) }
+            initializer {
+                val app = this[APPLICATION_KEY] as QuestaApplication
+                SagaViewModel(app, app.saga) { app.gamePlayed() }
+            }
         }
     }
 }

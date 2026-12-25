@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.data.sync.ExportSections
 import com.example.data.sync.Section
 import com.example.ui.gestures.DeviceBuzz
 import com.example.ui.gestures.systemHapticFeedbackEnabled
@@ -259,7 +260,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                 OptiButton("Download / Save File", Kind.GHOST, Modifier.fillMaxWidth().testTag("export_save")) {
                     exportSections = null
                     pendingSave = ArrayList(sections.map { it.key })
-                    val name = if (Section.entries.all { it in sections }) "questa-backup" else "questa-partial"
+                    val name = if (ExportSections.isFull(sections)) "questa-backup" else "questa-partial"
                     saveLauncher.launch("$name-${state.nowMs}.json")
                 }
                 OptiButton("Share via App", Kind.GHOST, Modifier.fillMaxWidth().testTag("export_share")) {

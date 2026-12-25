@@ -48,6 +48,8 @@ class FirstConnect(
      * `LocalContent(repository)::isEffectivelyEmpty` (an untouched seeded state is empty).
      */
     private val isLocalEmpty: suspend () -> Boolean,
+    /** The story game's normal sync step: both games are merged, whatever was chosen for the tasks. */
+    private val gameStep: suspend () -> Unit = {},
 ) {
     companion object {
         /** The refusal text of the empty-local guard (the card's `Refused(EMPTY_LOCAL)`). */
@@ -152,7 +154,7 @@ class FirstConnect(
                 when (c) {
                     FirstConnectChoice.PullFromDropbox -> forceOps.forcePullLocked()
                     FirstConnectChoice.PushThisDevice -> pushGuarded()
-                }
+                }.alsoGame(gameStep)
             } catch (e: InterlockRefused) {
                 SyncResult.InterlockRefused
             }

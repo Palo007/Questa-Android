@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * The game object that phone and web share. Pure Kotlin. Lists stay in the order of the
@@ -104,8 +106,13 @@ sealed interface LanternParse {
     data object Damaged : LanternParse
 }
 
-/** The zone of this name, or [device] when the system does not know it. */
-fun lanternZone(name: String, device: ZoneId): ZoneId = runCatching { ZoneId.of(name) }.getOrDefault(device)
+private val ZONE_NAME = Regex("[A-Z][A-Za-z_]+(/[A-Z][A-Za-z0-9_+-]*)+")
+
+/** "UTC" or an Area/Place name the system knows; every other name = [device]. */
+fun lanternZone(name: String, device: ZoneId): ZoneId {
+    if (name != "UTC" && !ZONE_NAME.matches(name)) return device
+    return runCatching { ZoneId.of(name) }.getOrDefault(device)
+}
 
 fun startOfDay(day: Int, zone: ZoneId): Long = SagaEngine.date(day).atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -281,6 +288,7 @@ private fun isLoneSurrogate(s: String, i: Int): Boolean {
 // ------------------------------------------------------------ parse
 
 private const val MAX_NUMBER = 9007199254740991L
+private const val MAX_TIME = 8640000000000000L
 private val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 private val SEED = Regex("0|-?[1-9][0-9]*")
 
@@ -288,14 +296,45 @@ private class Broken : Exception()
 
 private fun broken(): Nothing = throw Broken()
 
-/** The value of a whole number within 2^53, or null. */
+/** The value of a whole number within 2^53, read as its nearest double like JavaScript does, or null. */
 private fun wholeNumber(e: JsonElement): Long? {
     if (e !is JsonPrimitive || e.isString || !NUMBER.matches(e.content)) return null
-    val n = runCatching { e.content.toBigDecimal().longValueExact() }.getOrNull() ?: return null
-    return n.takeIf { it >= -MAX_NUMBER && it <= MAX_NUMBER }
+    val n = e.content.toDouble()
+    if (n != floor(n) || abs(n) > MAX_NUMBER) return null
+    return n.toLong()
+}
+
+/**
+ * Null where the web's JSON.parse fails. The parser here also takes raw control characters in
+ * strings, unquoted words and numbers like 01.
+ */
+fun strictJson(text: String): JsonElement? {
+    if (hasRawControl(text)) return null
+    return runCatching { Json.parseToJsonElement(text) }.getOrNull()?.takeIf { strict(it) }
+}
+
+private fun strict(e: JsonElement): Boolean = when (e) {
+    JsonNull -> true
+    is JsonObject -> e.values.all { strict(it) }
+    is JsonArray -> e.all { strict(it) }
+    is JsonPrimitive -> e.isString || e.content == "true" || e.content == "false" || NUMBER.matches(e.content)
+}
+
+/** JSON allows no raw control character inside a string, but the parser here takes it. */
+internal fun hasRawControl(text: String): Boolean {
+    var inString = false
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (inString && c < ' ') return true
+        if (inString && c == '\\') i++ else if (c == '"') inString = !inString
+        i++
+    }
+    return false
 }
 
 fun parseLantern(text: String): LanternParse {
+    if (hasRawControl(text)) return LanternParse.Damaged
     val value = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return LanternParse.Damaged
     return parseLantern(value)
 }
@@ -320,13 +359,13 @@ private fun readGame(o: JsonObject): LanternGame {
         content = o.count("content"),
         gameId = o.text("gameId"),
         epoch = o.count("epoch"),
-        saved = o.count("saved"),
+        saved = o.value("saved").time(),
         zone = o.text("zone"),
         startDay = o.value("startDay").day(),
-        comeback = comeback[0].count() to comeback[1].count(),
+        comeback = comeback[0].time() to comeback[1].time(),
         story = readStory(o.value("story").obj()),
         days = o.each("days") { readDay(it) }.unique { it.day },
-        strikeFrom = o.count("strikeFrom"),
+        strikeFrom = o.value("strikeFrom").time(),
         strikes = o.each("strikes") {
             val r = it.tuple(5)
             LanternRow(r[0].day(), r[1].text(), r[2].count(), r[3].count(), r[4].count())
@@ -350,10 +389,10 @@ private fun readDay(e: JsonElement): LanternDay {
 
 private fun readPair(e: JsonElement): Pair<String, String> = e.tuple(2).let { it[0].text() to it[1].text() }
 
-private fun readLink(e: JsonElement): LanternLink = e.tuple(3).let { LanternLink(it[0].text(), it[1].text(), it[2].count()) }
+private fun readLink(e: JsonElement): LanternLink = e.tuple(3).let { LanternLink(it[0].text(), it[1].text(), it[2].time()) }
 
 private fun readStory(o: JsonObject) = LanternStory(
-    at = o.count("at"),
+    at = o.value("at").time(),
     dev = o.text("dev"),
     classId = o.textOrNull("classId"),
     prologueWalked = o.count("prologueWalked"),
@@ -391,7 +430,7 @@ private fun readChoice(o: JsonObject): LanternChoice {
         target = o.count("target"),
         skill = o.flag("skill"),
         ally = o.textOrNull("ally"),
-        at = o.count("at"),
+        at = o.value("at").time(),
         extra = o.without("scene", "choice", "tier", "dice", "bonus", "target", "skill", "ally", "at"),
     )
 }
@@ -442,6 +481,8 @@ private fun checkJson(e: JsonElement) {
 
 /** A whole number, 0 or more. */
 private fun JsonElement.count(): Long = wholeNumber(this)?.takeIf { it >= 0 } ?: broken()
+
+private fun JsonElement.time(): Long = count().takeIf { it <= MAX_TIME } ?: broken()
 
 private fun JsonElement.text(): String = (this as? JsonPrimitive)?.takeIf { it.isString }?.content ?: broken()
 

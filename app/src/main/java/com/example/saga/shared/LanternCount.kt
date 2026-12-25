@@ -224,7 +224,11 @@ private fun fellingTitle(
 
 // ------------------------------------------------------------ strikes
 
-private fun titleOf(e: EmberEvent): String = e.title?.ifBlank { null } ?: NO_TITLE
+/** The same characters count as blank in the web app. */
+private fun isBlankChar(c: Char): Boolean = c in '\t'..'\r' || c == ' ' || c.code == 0xFEFF ||
+    c.code == 0x2028 || c.code == 0x2029 || c.category == CharCategory.SPACE_SEPARATOR
+
+private fun titleOf(e: EmberEvent): String = e.title?.takeUnless { it.all(::isBlankChar) } ?: NO_TITLE
 
 /** [added] = one entry per counted tap, in the order of day and task. */
 private class Struck(val rows: List<LanternRow>, val added: List<Strike>, val newestAt: Long)
@@ -242,7 +246,15 @@ private fun newStrikes(
         val day = if (late) SagaEngine.dayStamp(SagaEngine.date(booked).minusDays(1)) else booked
         day to e.taskId.orEmpty()
     }
-    var all = rows
+    // Maps, not a search through all rows for each task and day.
+    val all = LinkedHashMap<Triple<Int, String, Long>, LanternRow>()
+    val taps = HashMap<Pair<Int, String>, Long>()
+    val tasks = HashSet<String>()
+    for (r in rows) {
+        all[Triple(r.day, r.task, r.stage)] = r
+        taps[r.day to r.task] = maxOf(taps[r.day to r.task] ?: 0L, r.taps)
+        tasks.add(r.task)
+    }
     val added = mutableListOf<Strike>()
     var newestAt = 0L
     for (key in groups.keys.sortedWith(compareBy<Pair<Int, String>> { it.first }.thenBy { it.second })) {
@@ -250,9 +262,9 @@ private fun newStrikes(
         val group = groups.getValue(key)
         val habit = group.first().kind != "complete"
         val want = minOf(group.size, if (habit) SagaEngine.HABIT_TAPS_A_DAY else 1)
-        val covered = all.filter { it.day == day && it.task == task }.maxOfOrNull { it.taps } ?: 0L
+        val covered = taps[key] ?: 0L
         val todo = !habit && group.first().taskType == "todo"
-        if (covered >= want || (todo && all.any { it.task == task })) continue
+        if (covered >= want || (todo && task in tasks)) continue
         var sum = 0L
         for (i in covered.toInt() until want) {
             val e = group[i]
@@ -261,9 +273,12 @@ private fun newStrikes(
             added.add(Strike(e.key, day, task, titleOf(e), n, e.timestamp))
             newestAt = maxOf(newestAt, e.timestamp)
         }
-        all = addRow(all, day, task, stage, sum, want.toLong())
+        val row = Triple(day, task, stage)
+        all[row] = LanternRow(day, task, stage, (all[row]?.strikes ?: 0L) + sum, want.toLong())
+        taps[key] = want.toLong()
+        tasks.add(task)
     }
-    return Struck(all, added, newestAt)
+    return Struck(all.values.toList(), added, newestAt)
 }
 
 private fun strikesOf(e: EmberEvent, habit: Boolean, todo: Boolean, first: Boolean): Int {

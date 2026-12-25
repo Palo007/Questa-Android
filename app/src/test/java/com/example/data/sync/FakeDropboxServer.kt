@@ -104,6 +104,9 @@ class FakeDropboxServer {
     /** `/events/<name>.json` files, keyed by bare filename (no `/events/` prefix). */
     val eventFiles: MutableMap<String, StoredFile> = mutableMapOf()
 
+    /** `/lantern/` files of the story game, keyed by full path; their uploads are rev-checked. */
+    val lanternFiles: MutableMap<String, StoredFile> = mutableMapOf()
+
     /**
      * When `> 0`, the NEXT `/state.json` upload attempt (regardless of whether its supplied rev
      * actually matches [stateFile]'s current rev) is answered with a 409 conflict, and this
@@ -191,6 +194,8 @@ class FakeDropboxServer {
         val path = dropboxApiArg(request)["path"]?.jsonPrimitive?.content ?: ""
         val stored: StoredFile? = if (path == "/state.json") {
             stateFile
+        } else if (path.startsWith("/lantern/")) {
+            lanternFiles[path]
         } else {
             downloadFileCallCounts[path] = (downloadFileCallCounts[path] ?: 0) + 1
             eventFiles[path.removePrefix("/events/")]
@@ -236,6 +241,8 @@ class FakeDropboxServer {
             return plainResponse(request, 200, "OK", buildJsonObject { put("rev", JsonPrimitive(newRev)) }.toString())
         }
 
+        if (path.startsWith("/lantern/")) return uploadLantern(request, arg, path, content)
+
         // /events/<name>.json (or a WP-5.2 backup blob path), always `overwrite` mode -- no rev
         // handshake (rule 23 / DropboxService.uploadOverwrite's doc).
         if (forceGenericUploadFailure) {
@@ -244,6 +251,19 @@ class FakeDropboxServer {
         val name = path.removePrefix("/events/")
         eventFiles[name] = StoredFile(content, nextRev())
         return plainResponse(request, 200, "OK", "{}")
+    }
+
+    private fun uploadLantern(request: Request, arg: JsonObject, path: String, content: String): Response {
+        val mode = arg["mode"]!!.jsonObject
+        val fits = when (mode[".tag"]!!.jsonPrimitive.content) {
+            "add" -> path !in lanternFiles
+            "update" -> lanternFiles[path]?.rev == mode["update"]!!.jsonPrimitive.content
+            else -> true
+        }
+        if (!fits) return conflictResponse(request)
+        val rev = nextRev()
+        lanternFiles[path] = StoredFile(content, rev)
+        return plainResponse(request, 200, "OK", buildJsonObject { put("rev", JsonPrimitive(rev)) }.toString())
     }
 
     private fun handleListFolder(request: Request): Response {

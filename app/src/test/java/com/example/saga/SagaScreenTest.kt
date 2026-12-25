@@ -79,6 +79,12 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_next").performScrollTo().performClick()
     }
 
+    @Test fun `a damaged game names both ways to bring in a backup`() {
+        rule.setContent { SagaScreen(SagaView(ready = true, broken = true), book, SagaActions(), onClose = {}) }
+        rule.onNodeWithText("Backup & transfer", substring = true).assertExists()
+        rule.onNodeWithText("Load game from a file", substring = true).assertExists()
+    }
+
     @Test fun `odds are written out and a locked choice is shown but disabled`() {
         show(view())
         rule.onNodeWithText("Triumph 28%, at a cost 42%, setback 30%").performScrollTo().assertIsDisplayed()

@@ -13,6 +13,9 @@ import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.sync.SyncDataStore
 import com.example.saga.data.LanternDatabase
+import com.example.saga.data.LanternStore
+import com.example.saga.data.Stored
+import com.example.saga.shared.LanternOpen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -285,22 +288,14 @@ class SagaShadeTest {
         complete("d")
         saga.collectEmbers()
         assertTrue(saga.importSave(file))
-        assertEquals(saved, view())
+        // Days are united, so the fourth task stays counted; the story and the strikes are the file's.
+        assertEquals(saved.shade, view().shade)
+        assertEquals(saved.chronicle, view().chronicle)
+        assertEquals(saved.walked, view().walked)
 
-        val old = kotlinx.serialization.json.Json.parseToJsonElement(file).let { root ->
-            val o = root as kotlinx.serialization.json.JsonObject
-            val state = (o["state"] as kotlinx.serialization.json.JsonObject) - setOf("strikeDay", "allyUsedStage", "taskLinksJson")
-            val choices = (o["choices"] as kotlinx.serialization.json.JsonArray).map {
-                kotlinx.serialization.json.JsonObject((it as kotlinx.serialization.json.JsonObject) - "allyTitle")
-            }
-            kotlinx.serialization.json.JsonObject(
-                o - setOf("strikes", "shades", "finds") + mapOf(
-                    "version" to kotlinx.serialization.json.JsonPrimitive(1),
-                    "state" to kotlinx.serialization.json.JsonObject(state),
-                    "choices" to kotlinx.serialization.json.JsonArray(choices),
-                ),
-            ).toString()
-        }
+        val old = """{"format":"lantern-road-save","version":1,""" +
+            """"state":{"startDay":${SagaEngine.dayOf(nowMs, ZoneId.of("UTC"))},"classId":"Warrior","prologueWalked":1},""" +
+            """"credits":[],"choices":[],"memories":[],"items":[]}"""
         assertTrue(saga.importSave(old))
         assertEquals("Warrior", view().classId)
         saga.collectEmbers()
@@ -322,6 +317,8 @@ class SagaShadeTest {
         val morning = saga.collectEmbers()
         assertEquals(2, morning.strikes)
         assertFalse(morning.fullLantern)
+        // The same kind of event of one task in the same millisecond is one event.
+        nowMs += 1_000
         complete("d1", "daily")
         val c = saga.collectEmbers()
         assertEquals("today's own strike and the lantern", 2 + 3, c.strikes)
@@ -348,8 +345,10 @@ class SagaShadeTest {
         play("leap")
         complete("a")
         saga.collectEmbers()
-        sagaDb.dao().clearShades()
-        sagaDb.dao().putState(sagaDb.dao().state()!!.copy(openSceneId = "r2", openKind = "road", openSeed = 1))
+        val store = LanternStore(sagaDb)
+        val old = store.read()
+        val story = old.game!!.story.copy(shades = emptyList(), open = LanternOpen("r2", "road", "1", false))
+        store.write(old, old.copy(game = old.game!!.copy(story = story)))
         saga.collectEmbers()
         assertNull(view().shade)
         saga.choose("on", false, emptyMap())
@@ -362,7 +361,13 @@ class SagaShadeTest {
         toTheRoad()
         ("abc").forEach { complete(it.toString()) }
         saga.collectEmbers()
-        val file = saga.exportSave()
+        val before = saga.exportSave()
+        val today = SagaEngine.dayOf(nowMs, ZoneId.of("UTC"))
+        fun strike(key: String) =
+            """{"eventKey":"$key","localDay":$today,"taskId":"$key","strikes":3,"at":$nowMs,"stage":1}"""
+        val file = """{"format":"lantern-road-save","version":2,"state":{"startDay":$today},""" +
+            """"strikes":[${strike("u0")},${strike("u1")}],""" +
+            """"shades":[{"stage":1,"health":15,"carried":0}],"finds":[{"localDay":$today,"findId":"f"}]}"""
         fun change(from: String, to: String): String = file.replace(from, to).also { assertTrue(from, it != file) }
         listOf(
             change("\"strikes\":3", "\"strikes\":999"),
@@ -371,7 +376,8 @@ class SagaShadeTest {
             change("\"eventKey\":\"u1\"", "\"eventKey\":\"u0\""),
             file.replace(Regex("\"localDay\":\\d+,\"findId\""), "\"localDay\":7,\"findId\"").also { assertTrue(it != file) },
         ).forEach { assertFalse(it, saga.importSave(it)) }
-        assertEquals(file, saga.exportSave())
+        assertEquals(before, saga.exportSave())
+        assertTrue("the file itself is good", saga.importSave(file))
     }
 
     @Test
@@ -468,7 +474,6 @@ class SagaShadeTest {
         }
         count.join()
         wipe.join()
-        assertNull(sagaDb.dao().state())
-        assertEquals(0, sagaDb.dao().credits().size + sagaDb.dao().strikes().size + sagaDb.dao().shades().size + sagaDb.dao().finds().size)
+        assertEquals(Stored(), LanternStore(sagaDb).read())
     }
 }

@@ -1,6 +1,7 @@
 package com.example.saga.shared
 
 import com.example.saga.SagaEngine
+import com.example.saga.Virtue
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.ZoneId
@@ -96,7 +97,7 @@ object LanternLegacy {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Null when [text] is no save file of version 1 or 2. */
-    fun parse(text: String): Rows? = runCatching {
+    fun parse(text: String): Rows? = if (hasRawControl(text)) null else runCatching {
         val head = json.decodeFromString(Head.serializer(), text)
         if (head.format != "lantern-road-save" || head.version < 1 || head.version > 2) null
         else json.decodeFromString(Rows.serializer(), text)
@@ -121,7 +122,7 @@ object LanternLegacy {
             saved = now,
             comeback = (if (s.comebackPending) now else 0L) to 0L,
             days = days(rows.credits),
-            strikes = strikeRows(rows.strikes),
+            strikes = strikeRows(rows.strikes, rows.shades, id),
             finds = rows.finds.map { it.localDay to it.findId }.distinctBy { it.first },
             links = links(s.tagLinksJson),
             taskLinks = links(s.taskLinksJson),
@@ -169,19 +170,28 @@ object LanternLegacy {
             bonus = c.bonus.toLong(),
             target = c.target.toLong(),
             skill = c.skillUsed,
-            ally = c.allyTitle,
+            ally = c.allyTitle?.ifEmpty { null },
         )
     }
 
     private fun days(credits: List<Credit>): List<LanternDay> = credits.groupBy { it.localDay }.map { (day, rows) ->
-        LanternDay(day, rows.any { it.embers >= 2 }, rows.distinctBy { it.taskId }.map { it.taskId to it.virtue.orEmpty() })
+        LanternDay(day, rows.any { it.embers >= 2 }, rows.distinctBy { it.taskId }.map { it.taskId to Virtue.of(it.virtue)?.id.orEmpty() })
+    }
+
+    /** Old rows booked a late habit tap (base 1) a day early: it goes to the day of its time. */
+    private fun movedLate(s: StrikeRecord, vows: Map<Int, String?>, zone: ZoneId): StrikeRecord {
+        val habit = s.strikes == if (vows[s.stage] == s.taskId) 2 else 1
+        if (!habit) return s
+        val next = SagaEngine.dayStamp(SagaEngine.date(s.localDay).plusDays(1))
+        return if (SagaEngine.dayOf(s.at, zone) == next) s.copy(localDay = next) else s
     }
 
     /** One row per day, task and stage. Taps = the running number of that day and task. */
-    private fun strikeRows(strikes: List<StrikeRecord>): List<LanternRow> {
+    private fun strikeRows(strikes: List<StrikeRecord>, shades: List<Shade>, zone: ZoneId): List<LanternRow> {
+        val vows = shades.associate { it.stage to it.vowTaskId }
         val taps = HashMap<Pair<Int, String>, Long>()
         val rows = LinkedHashMap<Triple<Int, String, Int>, LanternRow>()
-        for (s in strikes.sortedBy { it.at }) {
+        for (s in strikes.map { movedLate(it, vows, zone) }.sortedBy { it.at }) {
             val n = (taps[s.localDay to s.taskId] ?: 0L) + 1
             taps[s.localDay to s.taskId] = n
             val key = Triple(s.localDay, s.taskId, s.stage)
@@ -191,8 +201,10 @@ object LanternLegacy {
         return rows.values.toList()
     }
 
-    private fun links(text: String): List<LanternLink> = map(text).map { (key, virtue) -> LanternLink(key, virtue, 0) }
+    /** Words for virtues this app does not know are left out. */
+    private fun links(text: String): List<LanternLink> =
+        map(text).filterValues { Virtue.of(it) != null }.map { (key, virtue) -> LanternLink(key, virtue, 0) }
 
-    private fun map(text: String): Map<String, String> =
+    private fun map(text: String): Map<String, String> = if (hasRawControl(text)) emptyMap() else
         runCatching { json.decodeFromString<Map<String, String>>(text) }.getOrDefault(emptyMap())
 }

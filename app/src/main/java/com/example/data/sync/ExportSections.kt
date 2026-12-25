@@ -40,7 +40,12 @@ data class ImportResult(
     val summary: ImportSummary = ImportSummary.EMPTY,
     /** New events that could not be written (Opti bulkAddEvents `failed`); > 0 = "Import incomplete". */
     val eventsFailed: Int = 0,
+    /** What went wrong with the game of the file; shown after the message about the rest. */
+    val gameNote: String? = null,
 )
+
+/** An import file as read: [data] never holds the game. */
+class ImportData(val data: JsonObject, val game: LanternPart)
 
 /**
  * WP-8.9 (PX-61) -- Opti's granular export/import registry (`IO_SECTIONS`, app.js:7198-7414),
@@ -63,13 +68,14 @@ object ExportSections {
         Section.HISTORY -> d["history"] is JsonArray || d["charHistory"] is JsonArray || d["monthlyBackups"] is JsonArray
         Section.DEVICES -> d["devices"] is JsonArray || d["deletions"] is JsonArray
         Section.EVENTS -> d["events"] is JsonArray
+        Section.LANTERN -> "lantern" in d
     }
 
-    /** `detectExportSections(data)` (app.js:7382-7392): the `_backup.sections` manifest wins. */
+    /** `detectExportSections(data)` (app.js:7382-7392): the `_backup.sections` manifest wins; the game is found by its key. */
     fun detect(data: JsonObject?): List<Section> {
         if (data == null) return emptyList()
         val man = manifest(data)
-        return Section.entries.filter { sec -> if (man != null) sec.key in man else has(sec, data) }
+        return Section.entries.filter { sec -> if (man != null && !sec.optional) sec.key in man else has(sec, data) }
     }
 
     /** `_ioUnknownSections(data)`: sections a newer version wrote and this one cannot read. */
@@ -90,10 +96,11 @@ object ExportSections {
         Section.HISTORY -> (arr(s, "history")?.size ?: 0) + (arr(s, "charHistory")?.size ?: 0) + (arr(s, "monthlyBackups")?.size ?: 0)
         Section.DEVICES -> (arr(s, "devices")?.size ?: 0) + (arr(s, "deletions")?.size ?: 0)
         Section.EVENTS -> arr(s, "events")?.size ?: 0
+        Section.LANTERN -> if (has(sec, s)) 1 else 0
     }
 
     /** `ioIsFullSelection(keys)`. */
-    fun isFull(keys: Collection<Section>): Boolean = Section.entries.all { it in keys }
+    fun isFull(keys: Collection<Section>): Boolean = Section.entries.all { it.optional || it in keys }
 
     /** `_tasksOfType(list, ty)`: `t && t.type === ty`. */
     fun tasksOfType(list: JsonArray?, ty: String): List<JsonElement> = (list ?: JsonArray(emptyList())).filter {
@@ -227,6 +234,7 @@ object ExportSections {
                     arr(data, "deletions")?.let { d -> s["deletions"] = mergeLog(arr(s, "deletions"), d) }
                 }
                 Section.EVENTS -> Unit // written by the importer's union-add path, never here
+                Section.LANTERN -> Unit // the game has its own store
             }
         }
         return JsonObject(s)
@@ -277,6 +285,7 @@ class LiveBackupSource(
     private val syncDataStore: SyncDataStore,
     private val backupPrefs: BackupPrefs,
     private val uiPrefs: UiPrefsOverlay? = null,
+    private val lantern: LanternBackup = NoLanternBackup,
 ) {
     suspend fun fullLocalState(): FullLocalState = repository.inTransaction {
         val character = repository.getCharacterSync()
@@ -314,10 +323,17 @@ class LiveBackupSource(
         loadEvents = { repository.allLogs.first() },
         deviceId = { syncDataStore.getOrCreateDeviceId() },
         nowPhysical = nowPhysical,
+        loadGame = { lantern.read() },
     )
 
-    /** The file text of a full backup (`JSON.stringify(env, null, 2)`). */
-    suspend fun backupText(exporter: BackupExporter = exporter()): String = CanonicalJson.stringifyPretty(exporter.export(null))
+    /**
+     * The file text of a full backup (`JSON.stringify(env, null, 2)`), for the automatic backups. With a game
+     * that can't be read it throws: a backup without the game must not push out good ones.
+     */
+    suspend fun backupText(exporter: BackupExporter = exporter()): String {
+        (lantern.read() as? GameRead.Unreadable)?.let { throw IllegalStateException(gameTrouble(it)) }
+        return CanonicalJson.stringifyPretty(exporter.export(null))
+    }
 }
 
 /**
@@ -338,6 +354,7 @@ class SectionImporter(
     private val backupPrefs: BackupPrefs,
     /** WP-8.15: restores the local UI prefs of an imported `S.prefs`. */
     private val uiPrefs: UiPrefsOverlay? = null,
+    private val lantern: LanternBackup = NoLanternBackup,
     /** The single event write of the import (a test seam for a failed write). */
     private val insertEvent: suspend (EventLogEntity) -> Unit = { repository.insertImportedLog(it) },
 ) {
@@ -352,6 +369,16 @@ class SectionImporter(
             d.meta?.let { out["_backup"] = it }
         }
         return JsonObject(out)
+    }
+
+    /** [decode], with the game taken out; an old save file of the game is read as a file that holds only it. */
+    suspend fun read(file: JsonObject): ImportData {
+        oldSavePart(
+            file, com.example.data.boot.BootGate.zoneProvider().id, com.example.data.boot.BootGate.clock(),
+            syncDataStore.getOrCreateDeviceId(), java.util.UUID.randomUUID().toString(),
+        )?.let { return ImportData(JsonObject(emptyMap()), it) }
+        val data = decode(file)
+        return ImportData(JsonObject(data.filterKeys { it != "lantern" }), lanternPart(data["lantern"]))
     }
 
     /** The live `S` built from the same subset the diff is taken against (so untouched keys compare equal). */
@@ -382,9 +409,11 @@ class SectionImporter(
     suspend fun asBackupText(state: JsonObject): String = CanonicalJson.stringifyPretty(liveS(state))
 
     suspend fun importBackup(file: JsonObject, sections: Set<Section>, mode: ImportMode): ImportResult {
-        val data = decode(file)
+        val read = read(file)
+        val data = read.data
         val detected = ExportSections.detect(data)
-        if (detected.isEmpty()) throw IllegalArgumentException("That file does not look like a valid Questa backup.")
+        val game = read.game.game
+        if (detected.isEmpty() && game == null) throw IllegalArgumentException(read.game.problem ?: "That file does not look like a valid Questa backup.")
         // Opti's picker offers only the sections the FILE contains (showImportSectionPicker), so a
         // partial file can never be a "full selection" that replaces absent sections (PX-61).
         val keys = Section.entries.filter { it in sections && it in detected }
@@ -393,6 +422,17 @@ class SectionImporter(
         var eventsAdded = 0
         var eventsSkipped = 0
         var eventsFailed = 0
+        val wantGame = game != null && Section.LANTERN in sections
+        if (keys.isEmpty() && game != null) { // only the game: tasks and character are not touched
+            var note = read.game.problem
+            var stored = false
+            if (wantGame) {
+                note = importGame(game, mode)
+                stored = note == null
+                if (stored) logImport("Imported The Lantern Road")
+            }
+            return ImportResult(if (stored) listOf(Section.LANTERN) else emptyList(), false, mode, stored, 0, 0, gameNote = note)
+        }
 
         val changed = repository.inTransaction {
             val local = localState.subset(null)
@@ -425,14 +465,30 @@ class SectionImporter(
             ImportSummary.importNote(eventsAdded, summary, eventsSkipped, full, keys.map { it.key }, replacing)
         } else if (full) "Imported from backup"
         else "Imported sections: " + keys.joinToString("+") { it.key } + " (" + (if (replacing) "replace" else "merge") + ")"
-        repository.insertLog(EventLogEntity(
-            timestamp = repository.physicalNow(),
-            kind = "import",
-            taskTitle = "Import Data",
-            payloadJson = CanonicalJson.canonicalJsonString(buildJsonObject { put("notes", JsonPrimitive(note)) }),
-        ))
-        return ImportResult(keys, full, mode, changed, eventsAdded, eventsSkipped, summary, eventsFailed)
+        logImport(note)
+        // After the rest: the imported events count, and the file's class wins over the file's character.
+        val gameNote = if (wantGame) importGame(game!!, mode) else read.game.problem
+        val done = if (wantGame && gameNote == null) keys + Section.LANTERN else keys
+        return ImportResult(done, full, mode, changed, eventsAdded, eventsSkipped, summary, eventsFailed, gameNote)
     }
+
+    /** Null = stored; else what to tell the user. The rest of the import stands either way. */
+    private suspend fun importGame(game: com.example.saga.shared.LanternGame, mode: ImportMode): String? = try {
+        // False: the file's game was refused. Storage trouble is thrown.
+        if (lantern.import(game, mode == ImportMode.MERGE)) null else skipped(newer = false)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("LanternRoad", "importing the game failed", e)
+        "The Lantern Road could not be saved on this device."
+    }
+
+    private suspend fun logImport(note: String) = repository.insertLog(EventLogEntity(
+        timestamp = repository.physicalNow(),
+        kind = "import",
+        taskTitle = "Import Data",
+        payloadJson = CanonicalJson.canonicalJsonString(buildJsonObject { put("notes", JsonPrimitive(note)) }),
+    ))
 
     /**
      * The non-wire prefs of the new `S` in the snapshot-extras overlay: all prefs, and on a full
@@ -443,6 +499,7 @@ class SectionImporter(
         val extras: JsonObject = if (wholeS != null) wholeS else {
             val cur = SerializationEngine.parseExtraJson(repository.getSnapshotExtrasJson())
             val m = LinkedHashMap<String, JsonElement>(cur ?: JsonObject(emptyMap()))
+            m.remove("lantern") // left there by an older version
             m["prefs"] = prefs
             tgt["lastCron"]?.let { if (cur?.containsKey("lastCron") == true) m["lastCron"] = it }
             JsonObject(m)

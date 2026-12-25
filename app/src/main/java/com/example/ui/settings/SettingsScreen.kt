@@ -571,8 +571,8 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
             Text(if (p.import) "What do you want to restore?" else "What do you want to export?", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             Hint(
                 if (p.import) (if (p.partialFile) "This is a partial export. " else "This is a full backup. ") +
-                    "Only the parts found in the file are listed. Everything is ticked; untick anything you want to keep as it is now."
-                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file. The Lantern Road has its own save file."
+                    "Only the parts found in the file are listed. Untick anything you want to keep as it is now."
+                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file."
             )
             p.rows.forEach { r ->
                 val on = r.section in p.selected
@@ -589,6 +589,7 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
                 }
             }
             if (p.import) {
+                p.gameLine?.let { Hint(it, Modifier.testTag("pick_game_line")) }
                 if (p.missing.isNotEmpty()) {
                     Hint("Not in this file, so it will not be touched: " + p.missing.joinToString(", ") { SettingsTexts.sectionLabel(it) } + ".")
                 }

@@ -1,19 +1,44 @@
 package com.example.saga
 
-import androidx.room.withTransaction
+import android.content.Context
 import com.example.data.RpgEngine
 import com.example.data.RpgRepository
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
-import com.example.saga.data.EmberCreditEntity
-import com.example.saga.data.FindEntity
 import com.example.saga.data.LanternDatabase
-import com.example.saga.data.SagaChoiceEntity
-import com.example.saga.data.SagaItemEntity
-import com.example.saga.data.SagaMemoryEntity
-import com.example.saga.data.SagaStateEntity
-import com.example.saga.data.ShadeEntity
-import com.example.saga.data.StrikeEntity
+import com.example.saga.data.LanternLocal
+import com.example.saga.data.LanternStore
+import com.example.saga.data.Stored
+import com.example.saga.shared.CountContext
+import com.example.saga.shared.CountResult
+import com.example.saga.shared.LANTERN_CONTENT
+import com.example.saga.shared.LanternChoice
+import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternLegacy
+import com.example.saga.shared.LanternLink
+import com.example.saga.shared.LanternOpen
+import com.example.saga.shared.LanternParse
+import com.example.saga.shared.LanternRow
+import com.example.saga.shared.LanternShade
+import com.example.saga.shared.LanternStage
+import com.example.saga.shared.LanternStory
+import com.example.saga.shared.MergeMode
+import com.example.saga.shared.merge as mergeGames
+import com.example.saga.shared.balance
+import com.example.saga.shared.canon
+import com.example.saga.shared.canonStory
+import com.example.saga.shared.strictJson
+import com.example.saga.shared.count
+import com.example.saga.shared.embersOf
+import com.example.saga.shared.lanternZone
+import com.example.saga.shared.newGame
+import com.example.saga.shared.parseLantern
+import com.example.saga.shared.replaceWith
+import com.example.saga.shared.sorted
+import com.example.saga.shared.startOfDay
+import com.example.saga.shared.virtueCounts
+import com.example.saga.shared.virtueFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,10 +52,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import com.example.saga.data.StrikeNote as TodayNote
 
 /** What every write to the game shares, whichever [SagaRepository] it comes from. */
 object SagaWrites {
@@ -49,6 +77,16 @@ object SagaWrites {
     }
 }
 
+/** One repository for the screens and the sync, made on first use. */
+class SharedSaga(private val make: suspend () -> SagaRepository) {
+    private val lock = Mutex()
+    private var made: SagaRepository? = null
+
+    suspend fun get(): SagaRepository = lock.withLock {
+        made ?: withContext(Dispatchers.IO) { make() }.also { made = it }
+    }
+}
+
 /**
  * The game's state: embers counted from the app's event log, the open scene, choices and the save
  * file. From the app's own database it only reads, except for the class of the character.
@@ -59,8 +97,12 @@ class SagaRepository(
     val book: SagaBook,
     private val zone: () -> java.time.ZoneId = { com.example.data.boot.BootGate.zoneProvider() },
     private val newSeed: () -> Long = { java.security.SecureRandom().nextLong() },
+    /** This device's id in the event log and the game. */
+    private val deviceId: String = "",
+    /** Whether the game is synced; then only this device's events are counted here. */
+    private val connected: () -> Boolean = { false },
 ) {
-    private val dao = db.dao()
+    private val store = LanternStore(db)
 
     /** Every write goes through this, so a double tap cannot pay or play twice. */
     private val mutex = SagaWrites.lock
@@ -68,99 +110,145 @@ class SagaRepository(
     /** Counted up to read the view again when only the day has changed. */
     private val refresh = MutableStateFlow(0)
 
-    /** Re-emits after every change of the saga tables, the tags or the tasks. */
-    val view: Flow<SagaView> = combine(
-        combine(
-            dao.observeState(),
-            dao.observeCredits(),
-            dao.observeChoices(),
-            dao.observeMemories(),
-            dao.observeItems(),
-        ) { _, _, _, _, _ -> },
-        combine(dao.observeStrikes(), dao.observeShades(), dao.observeFinds()) { _, _, _ -> },
-        core.allTags,
-        core.allTasks,
-        refresh,
-    ) { _, _, _, tasks, _ -> tasks }
-        // The flows only say that something changed; the tables are read together.
-        .map { tasks -> buildView(db.withTransaction { readAll() }, tasks) }
+    /** Re-emits after every change of the game, the tags or the tasks. */
+    val view: Flow<SagaView> = combine(store.watch(), core.allTags, core.allTasks, refresh) { stored, _, tasks, _ -> stored to tasks }
+        .map { (stored, tasks) -> buildView(stored, tasks) }
         .flowOn(Dispatchers.Default)
 
-    /** Only embers, road and Shade of [view]; the task screen always has it on, so the story is not read. */
-    val strip: Flow<SagaView> = combine(dao.observeState(), dao.observeCredits(), dao.observeStrikes(), dao.observeShades()) { _, _, _, _ -> }
-        .map { buildView(db.withTransaction { readStrip() }, emptyList()) }
+    /** Only embers, road and Shade of [view]; the task screen always has it on, so the story is not shown. */
+    val strip: Flow<SagaView> = store.watch()
+        .map { buildView(it.withoutStory(), emptyList()) }
         .flowOn(Dispatchers.Default)
 
     /** The balance, for the header badge. */
-    val emberCount: Flow<Int> = combine(dao.observeState(), dao.observeCredits()) { state, credits ->
-        balance(state, credits)
-    }.distinctUntilChanged()
+    val emberCount: Flow<Int> = store.watch()
+        .map { stored -> stored.game?.let { balance(it).toInt() } ?: 0 }
+        .distinctUntilChanged()
+
+    private fun Stored.withoutStory(): Stored {
+        val game = game ?: return this
+        val story = game.story.copy(open = null, choices = emptyList(), memories = emptyList(), items = emptyList())
+        return copy(game = game.copy(story = story, finds = emptyList()))
+    }
 
     // ------------------------------------------------------------ embers and strikes
 
-    /** Creates the state on the first run, then turns new log events into credits and strikes. Idempotent. */
+    private fun newId() = java.util.UUID.randomUUID().toString()
+
+    /** The stored game, made and written on the first use. Null when it can't be read. */
+    private suspend fun load(): Stored? {
+        val stored = store.read()
+        if (stored.broken) return null
+        if (stored.game != null) return stored
+        // Dropbox holds the game of a newer app: none is begun before the update.
+        if (stored.local.newer) return null
+        val made = stored.copy(game = newGame(core.physicalNow(), zone().id, deviceId, newId()))
+        store.write(stored, made)
+        return made
+    }
+
+    /** The game as far as it can be played: not while a newer app's game waits for the update. */
+    private suspend fun playable(): Stored? = load()?.takeUnless { it.local.newer }
+
+    /** Creates the game on the first run, then counts the log into it. Idempotent. */
     suspend fun collectEmbers(): Collected = mutex.withLock {
-        val z = zone()
+        val old = playable() ?: return@withLock Collected()
+        // Connected: what other devices did is counted in the sync step, after the merge.
+        val (new, result) = counted(old, ownOnly = connected(), fitShade = old.local.known == null)
+        store.write(old, new)
+        // A class that could not be written at the load. Connected, the sync step does it.
+        if (!connected()) new.game?.story?.classId?.let { tryClass(it) }
+        collected(old.game!!, result)
+    }
+
+    /** The count of the sync step: events of all devices. The caller holds the lock and writes the result. */
+    internal suspend fun countAll(stored: Stored, fitShade: Boolean): Stored = counted(stored, ownOnly = false, fitShade).first
+
+    private suspend fun counted(old: Stored, ownOnly: Boolean, fitShade: Boolean): Pair<Stored, CountResult> {
+        val game = old.game!!
         val pause = core.readSyncPrefs()
         val pausedNow = pause?.paused == true
-        val state = startStrikes(trackPause(ensureState(), pausedNow, pause?.pausedAt, z), z)
-        val from = SagaEngine.date(state.startDay).atStartOfDay(z).toInstant().toEpochMilli()
-        val tallies = tallyHabits()
-        val events = core.getCountableLogsSync(from, Long.MAX_VALUE).map { it.toEvent(tallies) }
-        val virtueByTask = virtueByTask(decodeMap(state.tagLinksJson)) + decodeMap(state.taskLinksJson)
-        val existing = dao.credits().map { it.toCredit() }
-        val result = SagaEngine.credit(
-            events = events,
-            existing = existing,
-            startDay = state.startDay,
-            pausedDays = pause?.pausedDays.orEmpty().toSet() + pausedSpan(state, z),
-            zone = z,
-            pausedNow = pausedNow,
-            virtueOf = { virtueByTask[it] },
-        )
-        val shade = ensureShade(state, z)
-        val known = dao.strikes().map { it.toStrike() }
-        val struck = SagaEngine.strikes(events, known, state.strikeDay, z, shade?.vowTaskId).toMutableList()
-        val lantern = fullLantern(events, known, z)
-        if (lantern != null) struck += lantern
-        val finds = newFinds(state, existing + result.added)
-        val newKeys = struck.mapTo(HashSet()) { it.eventKey } + result.added.map { it.eventKey }
-        if (newKeys.isEmpty() && finds.isEmpty()) return@withLock Collected()
+        val local = trackPause(old.local, pausedNow, pause?.pausedAt, game)
+        val from = startOfDay(game.startDay, lanternZone(game.zone, zone()))
+        val tasks = core.getAllTasksSync()
+        val tallies = tallies(tasks)
+        val events = core.getCountableLogsSync(from, Long.MAX_VALUE)
+            .filter { !ownOnly || it.dev.isNullOrEmpty() || it.dev == deviceId }
+            .map { it.toEvent(tallies) }
+        val pausedDays = pause?.pausedDays.orEmpty().toSet() + pausedSpan(local, game)
+        val result = count(game, context(game, fitShade, tasks, events, pausedDays, pausedNow, fullLantern(events, tasks)))
+        val notes = strikeNotes(old.notes, game, result.game, events)
+        return old.copy(game = result.game, local = local, notes = notes) to result
+    }
 
+    private fun collected(before: LanternGame, result: CountResult): Collected {
+        val report = result.report
+        val nothing = report.embers == 0 && report.strikes == 0L && !report.fell && !report.find && !report.fullLantern
+        if (nothing && report.newestAt == 0L) return Collected()
+        val shade = shadeOf(result.game)
+        val fellBefore = before.story.shades.any { it.stage == shade?.stage && it.fellBy != null }
         // With no Shade left to come, strikes after the last fall help nothing and are not announced.
-        val forNext = shade?.fellBy != null && moreShades(shade)
-        var hit = shade
-        db.withTransaction {
-            dao.addCredits(result.added.map { EmberCreditEntity(it.localDay, it.taskId, it.eventKey, it.embers, it.virtue) })
-            if (result.missedBefore >= SagaEngine.WELCOME_BACK_AFTER && classChosen(state)) {
-                dao.putState(state.copy(welcomePending = true))
-            }
-            dao.addStrikes(struck.map { it.toEntity(shade?.stage ?: 0) })
-            dao.addFinds(finds)
-            if (shade != null && shade.fellBy == null) {
-                val all = dao.strikes().filter { it.stage == shade.stage }.map { it.toStrike() }
-                SagaEngine.fellingStrike(shade.health, shade.carried, all)?.let {
-                    hit = shade.copy(fellBy = it.title).also { fallen -> dao.putShade(fallen) }
-                }
-            }
-        }
-        Collected(
-            embers = result.added.sumOf { it.embers },
-            strikes = if (shade == null || (shade.fellBy != null && !forNext)) 0 else struck.sumOf { it.strikes },
-            shadeName = shade?.let { book.shade(it.stage) }?.let { SagaContent.fill(it.name, words(state)) },
-            damage = shade?.let { damage(it, dao.strikes()) } ?: 0,
-            health = shade?.health ?: 0,
-            fell = shade != null && shade.fellBy == null && hit?.fellBy != null,
+        val forNext = fellBefore && shade != null && moreShades(shade)
+        return Collected(
+            embers = report.embers,
+            strikes = if (shade == null || (fellBefore && !forNext)) 0 else report.strikes.toInt(),
+            shadeName = shade?.let { book.shade(it.stage.toInt()) }?.let { SagaContent.fill(it.name, words(result.game.story)) },
+            damage = shade?.let { damage(it, result.game) } ?: 0,
+            health = shade?.health?.toInt() ?: 0,
+            fell = report.fell,
             forNext = forNext,
-            fullLantern = lantern != null,
-            find = finds.isNotEmpty(),
-            newestAt = events.filter { it.key in newKeys }.maxOfOrNull { it.timestamp } ?: 0,
+            fullLantern = report.fullLantern,
+            find = report.find,
+            newestAt = report.newestAt,
         )
     }
 
+    /** The game with the Shade of its stage in place, as before a step of the story. */
+    private suspend fun settled(stored: Stored): LanternGame {
+        val game = stored.game!!
+        val tasks = core.getAllTasksSync()
+        return count(game, context(game, stored.local.known == null, tasks, emptyList(), emptySet(), false, null)).game
+    }
+
+    private suspend fun context(
+        game: LanternGame,
+        fitShade: Boolean,
+        tasks: List<TaskEntity>,
+        events: List<EmberEvent>,
+        pausedDays: Set<Int>,
+        pausedNow: Boolean,
+        fullLantern: Long?,
+    ): CountContext {
+        // A task may still hold a tag NAME instead of its id (see RpgRepository.bulkUpdateTags).
+        val idByName = core.getAllTagsSync().associate { it.name to it.id }
+        val tags = core.allTasks.first().associate { task -> task.id to task.tags.map { idByName[it] ?: it } }
+        return CountContext(
+            events = events,
+            history = history(game, tallies(tasks)),
+            now = core.physicalNow(),
+            zone = zone(),
+            pausedDays = pausedDays,
+            pausedNow = pausedNow,
+            virtueOf = { virtueFor(game, it, tags[it].orEmpty()) },
+            stages = book.stages.map { LanternStage(it.number.toLong(), it.scenes, book.shade(it.number) != null) },
+            finds = book.finds.map { it.id },
+            random = newSeed,
+            fullLantern = fullLantern,
+            fitShade = fitShade,
+        )
+    }
+
+    /** Events of the days before today. */
+    private suspend fun history(game: LanternGame, tallies: Set<String>): List<EmberEvent> {
+        val z = lanternZone(game.zone, zone())
+        val today = SagaEngine.date(today(game))
+        fun millis(d: java.time.LocalDate) = d.atStartOfDay(z).toInstant().toEpochMilli()
+        val first = today.minusDays(SagaEngine.PACE_DAYS.toLong())
+        return core.getCountableLogsSync(millis(first), millis(today) - 1).map { it.toEvent(tallies) }
+    }
+
     /** Ids of tally-only habits. Their bulk reps carry no mark of their own in the log. */
-    private suspend fun tallyHabits(): Set<String> =
-        core.getAllTasksSync().filter { it.isTally() }.mapTo(HashSet()) { it.id }
+    private fun tallies(tasks: List<TaskEntity>): Set<String> = tasks.filter { it.isTally() }.mapTo(HashSet()) { it.id }
 
     private fun TaskEntity.isTally() = type == "habit" && difficulty.lowercase() == "log"
 
@@ -177,66 +265,22 @@ class SagaRepository(
         streak = streak,
         value = value,
         logOnly = taskId in tallies || payloadJson?.contains("\"log\":true") == true,
-        late = payloadJson?.contains("\"late\":true") == true,
+        late = kind == "complete" && payloadJson?.contains("\"late\":true") == true,
     )
 
     /** Whether a later stage has a Shade, which left over strikes can help against. */
-    private fun moreShades(shade: ShadeEntity) = book.stages.any { it.number > shade.stage && book.shade(it.number) != null }
+    private fun moreShades(shade: LanternShade) = book.stages.any { it.number > shade.stage && book.shade(it.number) != null }
 
-    /** Strikes count from the day the game first knows them, never for older history. */
-    private suspend fun startStrikes(state: SagaStateEntity, z: java.time.ZoneId): SagaStateEntity =
-        if (state.strikeDay != 0) state
-        else state.copy(strikeDay = SagaEngine.dayOf(core.physicalNow(), z)).also { dao.putState(it) }
-
-    /**
-     * The Shade of the stage the hero is in, made on first sight. Null when the road is walked, the
-     * stage has none, or the scene it would guard is already open (a game older than the Shades).
-     */
-    private suspend fun ensureShade(state: SagaStateEntity, z: java.time.ZoneId): ShadeEntity? {
-        val roadId = book.road.getOrNull(state.walked) ?: return null
-        val stage = book.stageOf(roadId) ?: return null
-        if (book.shade(stage.number) == null) return null
-        val shades = dao.shades()
-        val known = shades.firstOrNull { it.stage == stage.number }
-        if (known != null) {
-            // Until its first strike it still fits itself to the log, which a backup may have just brought.
-            val touched = known.fellBy != null || known.carried != 0 || dao.strikes().any { it.stage == known.stage }
-            val fitted = if (touched) known else known.copy(health = usualHealth(z))
-            if (fitted != known) dao.putShade(fitted)
-            return fitted
-        }
-        if (state.openKind == KIND_ROAD && state.openSceneId != null && roadId == stage.scenes.last()) return null
-
-        val health = usualHealth(z)
-        val before = shades.lastOrNull { it.stage < stage.number }
-        val excess = if (before == null) 0 else before.carried + dao.strikes().filter { it.stage == before.stage }.sumOf { it.strikes } - before.health
-        return ShadeEntity(stage = stage.number, health = health, carried = SagaEngine.carryOver(excess, health))
-            .also { dao.putShade(it) }
-    }
-
-    /** Health for a Shade that appears today, from the days before today. */
-    private suspend fun usualHealth(z: java.time.ZoneId): Int {
-        val today = java.time.Instant.ofEpochMilli(core.physicalNow()).atZone(z).toLocalDate()
-        val firstDay = today.minusDays(SagaEngine.PACE_DAYS.toLong())
-        fun millis(d: java.time.LocalDate) = d.atStartOfDay(z).toInstant().toEpochMilli()
-        val tallies = tallyHabits()
-        val history = core.getCountableLogsSync(millis(firstDay), millis(today) - 1).map { it.toEvent(tallies) }
-        return SagaEngine.shadeHealth(SagaEngine.strikes(history, emptyList(), SagaEngine.dayStamp(firstDay), z))
-    }
-
-    /** The bonus for today once every daily due today is done today, or null. */
-    private suspend fun fullLantern(events: List<EmberEvent>, known: List<Strike>, z: java.time.ZoneId): Strike? {
-        val now = core.physicalNow()
-        val today = SagaEngine.dayOf(now, z)
-        val key = FULL_LANTERN + today
-        if (known.any { it.eventKey == key }) return null
+    /** Time of the last tick once every daily due today is done today, or null. */
+    private fun fullLantern(events: List<EmberEvent>, tasks: List<TaskEntity>): Long? {
+        val z = zone()
+        val today = SagaEngine.dayOf(core.physicalNow(), z)
         // "done" alone may still be yesterday's tick, before the new day has started in the app.
         val ticked = events.filter { it.kind == "complete" && !it.late && SagaEngine.dayOf(it.timestamp, z) == today }
-            .mapTo(HashSet()) { it.taskId }
-        if (ticked.isEmpty()) return null
-        val due = dueToday(core.getAllTasksSync(), z)
+            .groupBy { it.taskId }.mapValues { (_, list) -> list.maxOf { it.timestamp } }
+        val due = dueToday(tasks, z)
         if (due.isEmpty() || due.any { !it.done || it.id !in ticked }) return null
-        return Strike(key, today, "", "Every daily of the day", SagaEngine.FULL_LANTERN_STRIKES, now)
+        return due.maxOf { ticked.getValue(it.id) }
     }
 
     private fun dueToday(tasks: List<TaskEntity>, z: java.time.ZoneId): List<TaskEntity> {
@@ -244,23 +288,59 @@ class SagaRepository(
         return tasks.filter { it.type == "daily" && RpgEngine.isDailyDueOn(it, dow) }
     }
 
-    /** One find for each day with enough different tasks; none comes twice before all were found. */
-    private suspend fun newFinds(state: SagaStateEntity, credits: List<Credit>): List<FindEntity> {
-        if (book.finds.isEmpty()) return emptyList()
-        val had = dao.finds()
-        val days = had.mapTo(HashSet()) { it.localDay }
-        val times = had.groupingBy { it.findId }.eachCount().toMutableMap()
-        return credits.groupingBy { it.localDay }.eachCount()
-            .filter { (day, tasks) -> day >= state.strikeDay && tasks >= SagaEngine.FIND_AT && day !in days }
-            .keys.sorted()
-            .map { day ->
-                val least = book.finds.minOf { times[it.id] ?: 0 }
-                val pool = book.finds.filter { (times[it.id] ?: 0) == least }
-                val pick = pool[Math.floorMod(newSeed(), pool.size.toLong()).toInt()]
-                times[pick.id] = least + 1
-                FindEntity(day, pick.id)
-            }
+    // ------------------------------------------------------------ strike notes
+
+    /** The older notes of today, plus what struck now. */
+    private fun strikeNotes(notes: List<TodayNote>, before: LanternGame, after: LanternGame, events: List<EmberEvent>): List<TodayNote> {
+        val today = today(after)
+        val out = LinkedHashMap<Pair<Int, String>, TodayNote>()
+        notes.filter { it.day >= today }.forEach { out[it.day to it.task] = it }
+        for (row in after.strikes.filter { it.day == today }) {
+            val old = before.strikes.firstOrNull { it.day == row.day && it.task == row.task && it.stage == row.stage }
+            if (old?.strikes == row.strikes) continue
+            val fresh = TodayNote(today, row.task, if (row.task.isEmpty()) FULL_LANTERN_TITLE else NO_TITLE, emptyList())
+            val note = out[today to row.task] ?: fresh
+            out[today to row.task] = if (row.task.isEmpty()) note else noted(note, row, before, after, events)
+        }
+        return out.values.toList()
     }
+
+    /** [note] with the title and bonuses of the events that struck in [row] now. */
+    private fun noted(note: TodayNote, row: LanternRow, before: LanternGame, after: LanternGame, events: List<EmberEvent>): TodayNote {
+        val from = before.strikes.filter { it.day == row.day && it.task == row.task }.maxOfOrNull { it.taps }?.toInt() ?: 0
+        val vow = after.story.shades.firstOrNull { it.stage == row.stage }?.vow?.first
+        var title = note.title
+        val names = LinkedHashSet(note.names)
+        struckBy(events, after, row.day, row.task).drop(from).take((row.taps.toInt() - from).coerceAtLeast(0))
+            .forEachIndexed { i, e ->
+                e.title?.takeIf { it.isNotBlank() }?.let { title = it }
+                names += bonusNames(e, from + i, vow)
+            }
+        return note.copy(title = title, names = names.toList())
+    }
+
+    /** The events that strike for a task on a day, chosen as the shared count does. */
+    private fun struckBy(events: List<EmberEvent>, game: LanternGame, day: Int, task: String): List<EmberEvent> {
+        val z = lanternZone(game.zone, zone())
+        fun strikeDay(e: EmberEvent): Int {
+            val date = SagaEngine.date(SagaEngine.dayOf(e.timestamp, z))
+            return SagaEngine.dayStamp(if (e.late) date.minusDays(1) else date)
+        }
+        return events
+            .filter {
+                it.taskId == task && !it.logOnly && it.timestamp >= game.strikeFrom &&
+                    (it.kind == "complete" || ((it.kind == "habitTap" || it.kind == "habitReps") && (it.direction ?: 0) > 0)) &&
+                    strikeDay(it) == day
+            }
+            .sortedWith(compareBy<EmberEvent> { it.timestamp }.thenBy { it.kind }.thenBy { it.key })
+            .distinctBy { listOf(it.timestamp, it.kind, Integer.signum(it.direction ?: 0)) }
+    }
+
+    private fun bonusNames(e: EmberEvent, index: Int, vow: String?): List<String> = listOfNotNull(
+        StrikeNote.STREAK.takeIf { e.kind == "complete" && e.taskType != "todo" && (e.streak ?: 0) >= SagaEngine.STREAK_DAYS },
+        StrikeNote.NEGLECTED.takeIf { index == 0 && (e.value ?: 0.0) < 0 },
+        StrikeNote.VOW.takeIf { e.taskId == vow },
+    ).map { it.id }
 
     /** Reads the view again, for a new day. */
     fun lookAgain() = refresh.update { it + 1 }
@@ -269,75 +349,72 @@ class SagaRepository(
      * Remembers the last pause from its first to its last day. The app itself lists a paused day
      * only when it was opened on it, so a pause spent away would look like missed days.
      */
-    private suspend fun trackPause(state: SagaStateEntity, paused: Boolean, changedAt: Long?, z: java.time.ZoneId): SagaStateEntity {
+    private fun trackPause(local: LanternLocal, paused: Boolean, changedAt: Long?, game: LanternGame): LanternLocal {
         val now = core.physicalNow()
-        val day = SagaEngine.dayOf((changedAt ?: now).coerceIn(0L, now), z)
-        val open = state.pausedFrom != 0 && state.pausedTo == 0
-        val tracked = when {
-            paused && !open -> state.copy(pausedFrom = day, pausedTo = 0)
-            !paused && open -> state.copy(pausedTo = maxOf(day, state.pausedFrom))
-            else -> return state
+        val day = SagaEngine.dayOf((changedAt ?: now).coerceIn(0L, now), lanternZone(game.zone, zone()))
+        val running = local.pausedFrom != 0 && local.pausedTo == 0
+        return when {
+            paused && !running -> local.copy(pausedFrom = day, pausedTo = 0)
+            !paused && running -> local.copy(pausedTo = maxOf(day, local.pausedFrom))
+            else -> local
         }
-        dao.putState(tracked)
-        return tracked
     }
 
-    private fun pausedSpan(state: SagaStateEntity, z: java.time.ZoneId): Set<Int> {
-        if (state.pausedFrom == 0) return emptySet()
-        val end = SagaEngine.date(if (state.pausedTo != 0) state.pausedTo else SagaEngine.dayOf(core.physicalNow(), z))
-        return generateSequence(SagaEngine.date(state.pausedFrom)) { it.plusDays(1) }
+    private fun pausedSpan(local: LanternLocal, game: LanternGame): Set<Int> {
+        if (local.pausedFrom == 0) return emptySet()
+        val end = SagaEngine.date(if (local.pausedTo != 0) local.pausedTo else today(game))
+        return generateSequence(SagaEngine.date(local.pausedFrom)) { it.plusDays(1) }
             .takeWhile { !it.isAfter(end) }
             .mapTo(HashSet()) { SagaEngine.dayStamp(it) }
     }
 
-    /** taskId -> the virtue of the first of its tags that has a link. */
-    private suspend fun virtueByTask(links: Map<String, String>): Map<String, String> {
-        if (links.isEmpty()) return emptyMap()
-        // A task may still hold a tag NAME instead of its id (see RpgRepository.bulkUpdateTags).
-        val idByName = core.getAllTagsSync().associate { it.name to it.id }
-        return core.allTasks.first().mapNotNull { task ->
-            task.tags.firstNotNullOfOrNull { links[idByName[it] ?: it] }?.let { task.id to it }
-        }.toMap()
-    }
-
     suspend fun noteDeathFlag(needsDeathAcknowledge: Boolean) = mutex.withLock {
-        val state = ensureState()
-        if (needsDeathAcknowledge == state.deathNoted) return@withLock
-        dao.putState(
-            state.copy(
-                deathNoted = needsDeathAcknowledge,
-                comebackPending = state.comebackPending || (needsDeathAcknowledge && state.classId != null),
-            )
-        )
+        val old = playable() ?: return@withLock
+        if (needsDeathAcknowledge == old.local.deathNoted) return@withLock
+        var game = old.game!!
+        if (needsDeathAcknowledge && game.story.classId != null) {
+            val now = core.physicalNow()
+            // Past the last played fall, so that a slow clock does not swallow it.
+            game = game.copy(comeback = maxOf(now, game.comeback.second + 1) to game.comeback.second, saved = now)
+        }
+        store.write(old, old.copy(game = game, local = old.local.copy(deathNoted = needsDeathAcknowledge)))
     }
 
     // ------------------------------------------------------------ play
 
+    /** A step of the story by the user; it wins over an idle device's story. */
+    private fun acted(game: LanternGame, story: LanternStory = game.story): LanternGame {
+        val now = core.physicalNow()
+        return game.copy(story = story.copy(at = maxOf(now, game.story.at + 1), dev = deviceId), saved = now)
+    }
+
+    private fun LanternLocal.played() = copy(playSeq = playSeq + 1)
+
     /** Opens what `view.next` says. A road scene costs 1 ember. */
     suspend fun openNext() = mutex.withLock {
-        val state = ensureState()
-        if (openScene(state) != null) return@withLock
-        ensureShade(state, zone())
-        val all = readAll()
-        val next = nextStep(state, all)
+        val old = playable() ?: return@withLock
+        if (openScene(old.game!!.story) != null) return@withLock
+        val new = old.copy(game = settled(old))
+        store.write(old, opened(new) ?: new)
+    }
+
+    private fun opened(stored: Stored): Stored? {
+        val game = stored.game!!
+        val next = nextStep(game)
         val (sceneId, kind) = when (next) {
             is NextStep.Prologue -> next.sceneId to KIND_PROLOGUE
-            is NextStep.Extra -> next.sceneId to if (state.comebackPending) KIND_COMEBACK else KIND_WELCOME
+            is NextStep.Extra -> next.sceneId to if (comebackWaits(game)) KIND_COMEBACK else KIND_WELCOME
             is NextStep.Road -> next.sceneId to KIND_ROAD
-            is NextStep.ChooseClass, NextStep.RoadGoesOn -> return@withLock
+            is NextStep.ChooseClass, NextStep.RoadGoesOn -> return null
         }
-        if (next is NextStep.Road && next.guarded) return@withLock
+        if (next is NextStep.Road && next.guarded) return null
         val cost = if (kind == KIND_ROAD) 1 else 0
-        if (balance(state, all.credits) < cost) return@withLock
-        dao.putState(
-            state.copy(
-                embersSpent = state.embersSpent + cost,
-                openSceneId = sceneId,
-                openKind = kind,
-                openSeed = newSeed(),
-                openResultId = null,
-            )
-        )
+        if (balance(game) < cost) return null
+        val seed = newSeed().toString()
+        val story = game.story.copy(spent = game.story.spent + cost, open = LanternOpen(sceneId, kind, seed, false))
+        var local = stored.local.played()
+        if (kind == KIND_COMEBACK) local = local.copy(comebackOpen = seed to game.comeback.first)
+        return stored.copy(game = acted(game, story).copy(content = maxOf(game.content, LANTERN_CONTENT)), local = local)
     }
 
     /** [shownAlly] = the ally in the odds the user saw. If another one stands there now, nothing is rolled. */
@@ -348,23 +425,27 @@ class SagaRepository(
         useAlly: Boolean = false,
         shownAlly: String? = null,
     ) = mutex.withLock {
-        val state = dao.state() ?: return@withLock
-        val scene = openScene(state) ?: return@withLock
-        if (state.openResultId != null) return@withLock
+        val old = store.read()
+        if (old.local.newer) return@withLock
+        val game = old.game ?: return@withLock
+        val story = game.story
+        val open = story.open ?: return@withLock
+        val scene = openScene(story) ?: return@withLock
+        if (open.answered) return@withLock
         val choice = scene.choices.firstOrNull { it.id == choiceId } ?: return@withLock
-        val hero = hero(state, readAll())
+        val hero = hero(game)
         if (!SagaEngine.meets(choice.requires, hero)) return@withLock
 
-        var record = SagaChoiceEntity(sceneId = scene.id, choiceId = choice.id, at = core.physicalNow())
+        var record = LanternChoice(scene = scene.id, choice = choice.id, at = core.physicalNow())
         var outcome = choice.result
         var skillStage = 0
         var allyStage = 0
         val roll = choice.roll
         if (roll != null) {
             val stage = book.stageOf(scene.id)
-            if (useSkill && stage != null && skillReady(state)) skillStage = stage.number
-            val (d1, d2) = SagaEngine.dice(state.openSeed)
-            val ally = if (useAlly && stage != null) allyOf(state, dao.shades(), dao.strikes(), core.getAllTasksSync()) else null
+            if (useSkill && stage != null && skillReady(story)) skillStage = stage.number
+            val (d1, d2) = SagaEngine.dice(open.seed.toLong())
+            val ally = if (useAlly && stage != null) allyOf(game, core.getAllTasksSync()) else null
             if (useAlly && shownAlly != null && ally != shownAlly) {
                 lookAgain()
                 return@withLock
@@ -375,12 +456,12 @@ class SagaRepository(
             val tier = SagaEngine.tier(d1 + d2 + bonus, roll.target)
             outcome = outcomeOf(choice, tier)
             record = record.copy(
-                tier = tier.id, die1 = d1, die2 = d2, bonus = bonus, target = roll.target, skillUsed = skillStage != 0,
-                allyTitle = ally,
+                tier = tier.id, dice = d1.toLong() to d2.toLong(), bonus = bonus.toLong(), target = roll.target.toLong(),
+                skill = skillStage != 0, ally = ally,
             )
         }
 
-        val words = decodeMap(state.wordsJson).toMutableMap()
+        val words = LinkedHashMap(story.words.toMap())
         for (input in scene.inputs) {
             val typed = inputs[input.key] ?: continue
             var word = typed.trim().take(input.maxLength.coerceAtLeast(0))
@@ -388,229 +469,231 @@ class SagaRepository(
             words[input.key] = word.trim().ifEmpty { input.default }
         }
 
-        db.withTransaction {
-            val seq = dao.addChoice(record)
-            outcome?.memories?.forEach { dao.addMemory(SagaMemoryEntity(memoryId = it)) }
-            outcome?.items?.forEach { dao.addItem(SagaItemEntity(itemId = it)) }
-            dao.putState(
-                state.copy(
-                    openResultId = seq,
-                    wordsJson = encodeMap(words),
-                    skillUsedStage = if (skillStage != 0) skillStage else state.skillUsedStage,
-                    allyUsedStage = if (allyStage != 0) allyStage else state.allyUsedStage,
-                )
-            )
-        }
+        val after = story.copy(
+            choices = story.choices + record,
+            memories = (story.memories + outcome?.memories.orEmpty()).distinct(),
+            items = (story.items + outcome?.items.orEmpty()).distinct(),
+            open = open.copy(answered = true),
+            words = words.toList(),
+            skillUsedStage = if (skillStage != 0) skillStage.toLong() else story.skillUsedStage,
+            allyUsedStage = if (allyStage != 0) allyStage.toLong() else story.allyUsedStage,
+        )
+        store.write(old, old.copy(game = acted(game, after).sorted(), local = old.local.played()))
     }
 
     /** "Continue" after a result. */
     suspend fun finishScene() = mutex.withLock {
-        val state = dao.state() ?: return@withLock
-        if (state.openSceneId == null || state.openResultId == null) return@withLock
-        val closed = state.copy(openSceneId = null, openKind = null, openSeed = 0, openResultId = null)
-        val after = when (state.openKind) {
-            KIND_PROLOGUE -> closed.copy(prologueWalked = state.prologueWalked + 1)
-            KIND_COMEBACK -> closed.copy(comebackPending = false)
-            KIND_WELCOME -> closed.copy(welcomePending = false)
-            else -> closed.copy(walked = state.walked + 1)
+        val old = store.read()
+        if (old.local.newer) return@withLock
+        val game = old.game ?: return@withLock
+        val story = game.story
+        val open = story.open?.takeIf { it.answered } ?: return@withLock
+        val closed = story.copy(open = null)
+        var comeback = game.comeback
+        var local = old.local.played()
+        val after = when (open.kind) {
+            KIND_PROLOGUE -> closed.copy(prologueWalked = story.prologueWalked + 1)
+            KIND_COMEBACK -> {
+                val noted = local.comebackOpen?.takeIf { it.first == open.seed }?.second ?: comeback.first
+                comeback = comeback.first to maxOf(comeback.second, noted)
+                local = local.copy(comebackOpen = null)
+                closed
+            }
+            KIND_WELCOME -> closed.copy(welcome = false)
+            else -> closed.copy(walked = story.walked + 1)
         }
-        dao.putState(after)
-        ensureShade(after, zone())
+        val done = old.copy(game = acted(game, after).copy(comeback = comeback), local = local)
+        store.write(old, done.copy(game = settled(done)))
     }
 
     suspend fun chooseClass(classId: String) = mutex.withLock {
-        val state = ensureState()
-        if (state.classId != null || state.prologueWalked < book.prologue.size) return@withLock
-        if (openScene(state) != null || book.classInfo(classId) == null) return@withLock
+        val old = playable() ?: return@withLock
+        val game = old.game!!
+        val story = game.story
+        if (story.classId != null || story.prologueWalked < book.prologue.size) return@withLock
+        if (openScene(story) != null || book.classInfo(classId) == null) return@withLock
         // Character first: if this is cut short, the choice is simply asked again.
         core.editCharacter { it.copy(cls = classId) }
-        dao.putState(state.copy(classId = classId))
+        store.write(old, old.copy(game = acted(game, story.copy(classId = classId)), local = old.local.played()))
     }
 
     suspend fun linkTag(tagId: String, virtueId: String?) = mutex.withLock {
-        val state = ensureState()
-        val links = decodeMap(state.tagLinksJson).toMutableMap()
-        val virtue = Virtue.of(virtueId)
-        if (virtue == null) links.remove(tagId) else links[tagId] = virtue.id
-        dao.putState(state.copy(tagLinksJson = encodeMap(links)))
+        val old = playable() ?: return@withLock
+        val game = old.game!!
+        if (nothingToUnlink(game.links, tagId, virtueId)) return@withLock
+        val links = linked(game.links, tagId, virtueId)
+        store.write(old, old.copy(game = game.copy(links = links, saved = core.physicalNow()).sorted()))
     }
 
     /** A task's own link wins over its tags. */
     suspend fun linkTask(taskId: String, virtueId: String?) = mutex.withLock {
-        val state = ensureState()
-        val links = decodeMap(state.taskLinksJson).toMutableMap()
-        val virtue = Virtue.of(virtueId)
-        if (virtue == null) links.remove(taskId) else links[taskId] = virtue.id
-        dao.putState(state.copy(taskLinksJson = encodeMap(links)))
+        val old = playable() ?: return@withLock
+        val game = old.game!!
+        if (nothingToUnlink(game.taskLinks, taskId, virtueId)) return@withLock
+        val links = linked(game.taskLinks, taskId, virtueId)
+        store.write(old, old.copy(game = game.copy(taskLinks = links, saved = core.physicalNow()).sorted()))
+    }
+
+    private fun nothingToUnlink(links: List<LanternLink>, key: String, virtueId: String?) =
+        Virtue.of(virtueId) == null && links.none { it.key == key }
+
+    /** Unlinked is kept as "" with its time, so it wins over an older link elsewhere. */
+    private fun linked(links: List<LanternLink>, key: String, virtueId: String?): List<LanternLink> {
+        val had = links.firstOrNull { it.key == key }
+        val at = maxOf(core.physicalNow(), (had?.at ?: -1L) + 1)
+        return links.filter { it.key != key } + LanternLink(key, Virtue.of(virtueId)?.id.orEmpty(), at)
     }
 
     /** One vow per stage, while its Shade stands. A new one only when the chosen task can no longer strike. */
     suspend fun vow(taskId: String) = mutex.withLock {
-        val shade = ensureShade(ensureState(), zone()) ?: return@withLock
-        val tasks = core.getAllTasksSync()
-        if (vowStands(shade, tasks) || shade.fellBy != null) return@withLock
-        val task = tasks.firstOrNull { it.id == taskId && it.canStrike() } ?: return@withLock
-        dao.putShade(shade.copy(vowTaskId = task.id, vowTitle = task.title))
+        val old = playable() ?: return@withLock
+        val settled = old.copy(game = settled(old))
+        store.write(old, vowed(settled, taskId, core.getAllTasksSync()))
     }
 
-    private fun vowStands(shade: ShadeEntity, tasks: List<TaskEntity>) =
-        shade.vowTaskId != null && tasks.any { it.id == shade.vowTaskId && it.canStrike() }
+    private fun vowed(stored: Stored, taskId: String, tasks: List<TaskEntity>): Stored {
+        val game = stored.game!!
+        val shade = shadeOf(game) ?: return stored
+        if (vowStands(shade, tasks) || shade.fellBy != null) return stored
+        val task = tasks.firstOrNull { it.id == taskId && it.canStrike() } ?: return stored
+        val shades = game.story.shades.map { if (it.stage == shade.stage) it.copy(vow = task.id to task.title) else it }
+        return stored.copy(game = acted(game, game.story.copy(shades = shades)), local = stored.local.played())
+    }
+
+    private fun vowStands(shade: LanternShade, tasks: List<TaskEntity>): Boolean {
+        val id = shade.vow?.first ?: return false
+        return tasks.any { it.id == id && it.canStrike() }
+    }
 
     // ------------------------------------------------------------ save file
 
-    suspend fun exportSave(): String = mutex.withLock { saveText() }
-
-    private suspend fun saveText(): String {
-        ensureState()
-        val all = db.withTransaction { readAll() }
-        return saveJson.encodeToString(
-            SaveFile.serializer(),
-            SaveFile(
-                format = SAVE_FORMAT,
-                version = SAVE_VERSION,
-                state = all.state!!,
-                credits = all.credits,
-                choices = all.choices,
-                memories = all.memories,
-                items = all.items,
-                strikes = all.strikes,
-                shades = all.shades,
-                finds = all.finds,
-            ),
-        )
+    suspend fun exportSave(): String = mutex.withLock {
+        saveText(checkNotNull(load()?.game) { "The stored game can't be read" })
     }
 
+    /** What can still be read of a game that can't be: its safety copy. */
+    internal suspend fun rawText(): String? = store.rawText()
+
+    internal fun saveText(game: LanternGame) =
+        "{\"format\":\"$SAVE_FORMAT\",\"version\":$SAVE_VERSION,\"game\":${canon(game)}}"
+
     /**
-     * False = not a valid save file, nothing changed. [keep] gets the present game as a save file
-     * before it is replaced; when it throws, nothing changes either.
+     * False = not a valid save file, nothing changed. With [merge] both games are united, else the
+     * file's story replaces the present one. [keep] gets the present game as a save file before it
+     * is replaced, [keepDamaged] the text of one that can't be read; when it throws, nothing changes
+     * either.
      */
-    suspend fun importSave(json: String, keep: suspend (String) -> Unit = {}): Boolean = mutex.withLock {
-        val save = try {
-            saveJson.decodeFromString(SaveFile.serializer(), json).takeIf { isValid(it) }
-        } catch (e: IllegalArgumentException) { // includes SerializationException
-            null
-        } ?: return@withLock false
-        keep(saveText())
-        db.withTransaction {
-            dao.clearState()
-            dao.clearCredits()
-            dao.clearChoices()
-            dao.clearMemories()
-            dao.clearItems()
-            dao.clearStrikes()
-            dao.clearShades()
-            dao.clearFinds()
-            dao.putState(save.state)
-            dao.addCredits(save.credits)
-            save.choices.forEach { dao.addChoice(it) }
-            save.memories.forEach { dao.addMemory(it) }
-            save.items.forEach { dao.addItem(it) }
-            dao.addStrikes(save.strikes)
-            save.shades.forEach { dao.putShade(it) }
-            dao.addFinds(save.finds)
+    suspend fun importSave(
+        json: String,
+        merge: Boolean = false,
+        keepDamaged: (suspend (String) -> Unit)? = null,
+        keep: suspend (String) -> Unit = {},
+    ): Boolean = mutex.withLock {
+        val copy = readSave(json)?.takeIf { isValid(it) } ?: return@withLock false
+        // Nothing is made first: without a game that can be read, the file's is taken as it is.
+        val old = store.read()
+        val own = old.game
+        val united = own != null && merge
+        if (old.broken) {
+            (keepDamaged ?: keep)(checkNotNull(rawText()))
+        } else if (own != null && !united) {
+            keep(saveText(own))
         }
-        SagaWrites.noteReplaced()
+        val game = if (united) mergeGames(own!!, copy, MergeMode.IMPORT) else replaceWith(own, copy, core.physicalNow(), newId(), zone())
+        // Only a replace must win over the game in Dropbox.
+        val replaces = !merge && (connected() || old.local.known != null)
+        val local = if (united) old.local else old.local.copy(comebackOpen = null, pending = if (replaces) newId() else old.local.pending)
+        val new = old.copy(game = game, local = local)
+        store.write(old, new, replaceBroken = old.broken)
+        // A merge that kept the own story leaves what was typed for it.
+        if (!united || canonStory(game.story) != canonStory(own!!.story)) SagaWrites.noteReplaced()
         // The class belongs to the character row, which is not part of the save file.
-        val cls = save.state.classId
-        if (cls != null && core.character.first()?.cls != cls) core.editCharacter { it.copy(cls = cls) }
+        game.story.classId?.let { tryClass(it) }
         true
     }
 
-    private fun isValid(save: SaveFile): Boolean {
+    /**
+     * The class of the game to the character. A new stamp only while connected: else this device's
+     * old character would beat the newer one of the others at the next connect.
+     */
+    internal suspend fun giveClass(classId: String) = core.changeClass(classId, stamp = connected())
+
+    /** For after the game is stored: a failure must not undo that, the next count tries again. */
+    private suspend fun tryClass(classId: String) {
+        try {
+            giveClass(classId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("LanternRoad", "writing the class failed", e)
+        }
+    }
+
+    private fun readSave(text: String): LanternGame? {
+        val file = strictJson(text) as? JsonObject ?: return null
+        if ((file["format"] as? JsonPrimitive)?.content != SAVE_FORMAT) return null
+        if ((file["version"] as? JsonPrimitive)?.content == SAVE_VERSION.toString()) {
+            return file["game"]?.let { (parseLantern(it) as? LanternParse.Ok)?.game }
+        }
+        if (listOf("credits", "strikes").any { !uniqueKeys(file[it]) }) return null
+        val rows = LanternLegacy.parse(text)?.takeIf { isValidRows(it) } ?: return null
+        return runCatching { LanternLegacy.toGame(rows, zone().id, core.physicalNow(), deviceId, newId()) }.getOrNull()
+    }
+
+    /** The old files name the event of each row; no event counts twice. */
+    private fun uniqueKeys(rows: JsonElement?): Boolean {
+        val keys = (rows as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("eventKey") }
+        return keys.size == keys.toSet().size
+    }
+
+    /** What the book must be able to show, or the game would be stuck. */
+    private fun isValid(game: LanternGame): Boolean {
+        val story = game.story
+        if (story.classId != null && book.classInfo(story.classId) == null) return false
+        val open = story.open ?: return true
+        if (open.kind !in KINDS || open.seed.toLongOrNull() == null) return false
+        if (!open.answered) return true
+        val made = story.choices.lastOrNull()?.takeIf { it.scene == open.scene } ?: return false
+        val scene = openScene(story) ?: return true
+        val choice = scene.choices.firstOrNull { it.id == made.choice } ?: return false
+        return outcomeOf(choice, Tier.of(made.tier)) != null
+    }
+
+    /** The checks of a save file of version 1 or 2. */
+    private fun isValidRows(rows: LanternLegacy.Rows): Boolean {
         fun unique(keys: List<Any>) = keys.size == keys.toSet().size
-        fun isDay(stamp: Int) = try {
-            SagaEngine.date(stamp)
-            stamp > 0
-        } catch (e: java.time.DateTimeException) {
-            false
+        fun isDay(stamp: Int) = stamp > 0 && runCatching { SagaEngine.date(stamp) }.isSuccess
+        val s = rows.state
+        if (!isDay(s.startDay)) return false
+        if (s.embersSpent < 0 || s.prologueWalked < 0 || s.walked < 0 || s.skillUsedStage < 0 || s.allyUsedStage < 0) return false
+        if (s.strikeDay != 0 && !isDay(s.strikeDay)) return false
+        if (s.openSceneId == null && (s.openKind != null || s.openResultId != null)) return false
+        if (s.openResultId != null && rows.choices.none { it.seq == s.openResultId && it.sceneId == s.openSceneId }) return false
+        if (rows.strikes.any { !isDay(it.localDay) || it.strikes !in 1..MAX_STRIKE || it.stage < 0 }) return false
+        if (rows.shades.any { it.stage <= 0 || it.health !in 1..MAX_HEALTH || it.carried !in 0..it.health }) return false
+        if (rows.finds.any { !isDay(it.localDay) }) return false
+        if (!unique(rows.shades.map { it.stage }) || !unique(rows.finds.map { it.localDay })) return false
+        if (rows.credits.any { !isDay(it.localDay) || it.taskId.isEmpty() || it.embers !in 0..SagaEngine.DAILY_CAP }) {
+            return false
         }
-        val s = save.state
-        if (save.format != SAVE_FORMAT || save.version !in 1..SAVE_VERSION) return false
-        if (s.id != 1 || !isDay(s.startDay)) return false
-        if (s.embersSpent < 0 || s.prologueWalked < 0 || s.walked < 0 || s.skillUsedStage < 0) return false
-        if ((s.pausedFrom != 0 && !isDay(s.pausedFrom)) || (s.pausedTo != 0 && !isDay(s.pausedTo))) return false
-        if (s.classId != null && book.classInfo(s.classId) == null) return false
-        decodeMap(s.wordsJson) // throws when not a map of strings
-        if (decodeMap(s.tagLinksJson).values.any { Virtue.of(it) == null }) return false
-        if (decodeMap(s.taskLinksJson).values.any { Virtue.of(it) == null }) return false
-        if ((s.strikeDay != 0 && !isDay(s.strikeDay)) || s.allyUsedStage < 0) return false
-        if (save.strikes.any { !isDay(it.localDay) || it.eventKey.isEmpty() || it.strikes !in 1..MAX_STRIKE || it.stage < 0 }) return false
-        if (save.shades.any { it.stage <= 0 || it.health !in 1..MAX_HEALTH || it.carried !in 0..it.health }) return false
-        if (save.finds.any { !isDay(it.localDay) }) return false
-        if (!unique(save.strikes.map { it.eventKey }) || !unique(save.shades.map { it.stage }) || !unique(save.finds.map { it.localDay })) return false
-        if (s.openSceneId == null) {
-            if (s.openKind != null || s.openResultId != null) return false
-        } else {
-            if (s.openKind !in KINDS) return false
-            // An open result must be one the book can show, or the scene could never be left.
-            if (s.openResultId != null) {
-                val made = save.choices.firstOrNull { it.seq == s.openResultId && it.sceneId == s.openSceneId } ?: return false
-                val scene = openScene(s)
-                if (scene != null) {
-                    val choice = scene.choices.firstOrNull { it.id == made.choiceId } ?: return false
-                    if (outcomeOf(choice, Tier.of(made.tier)) == null) return false
-                }
-            }
-        }
-        if (save.credits.any {
-                !isDay(it.localDay) || it.taskId.isEmpty() || it.embers !in 0..SagaEngine.DAILY_CAP ||
-                    (it.virtue != null && Virtue.of(it.virtue) == null)
-            }
-        ) return false
-        if (!unique(save.credits.map { it.localDay to it.taskId }) || !unique(save.credits.map { it.eventKey })) return false
-        if (save.choices.any {
-                it.seq <= 0 || (it.tier != null && Tier.of(it.tier) == null) || it.die1 !in 0..6 || it.die2 !in 0..6
-            }
-        ) return false
-        return unique(save.choices.map { it.seq }) &&
-            save.memories.all { it.seq > 0 } && save.items.all { it.seq > 0 } &&
-            unique(save.memories.map { it.seq }) && unique(save.memories.map { it.memoryId }) &&
-            unique(save.items.map { it.seq }) && unique(save.items.map { it.itemId })
+        if (!unique(rows.credits.map { it.localDay to it.taskId })) return false
+        if (rows.choices.any { it.seq <= 0 || (it.tier != null && Tier.of(it.tier) == null) }) return false
+        return unique(rows.choices.map { it.seq }) &&
+            unique(rows.memories.map { it.memoryId }) && unique(rows.items.map { it.itemId })
     }
 
     // ------------------------------------------------------------ reading
 
-    private class Tables(
-        val state: SagaStateEntity?,
-        val credits: List<EmberCreditEntity>,
-        val choices: List<SagaChoiceEntity>,
-        val memories: List<SagaMemoryEntity>,
-        val items: List<SagaItemEntity>,
-        val strikes: List<StrikeEntity>,
-        val shades: List<ShadeEntity>,
-        val finds: List<FindEntity>,
+    private fun openScene(story: LanternStory): Scene? = story.open?.let { book.scene(it.scene) }
+
+    private fun hero(game: LanternGame) = HeroFacts(
+        cls = game.story.classId,
+        virtues = SagaEngine.virtues(classVirtue(game.story), virtueCounts(game).mapKeys { it.key.ifEmpty { null } }),
+        memories = game.story.memories.toCollection(LinkedHashSet()),
+        items = game.story.items.toCollection(LinkedHashSet()),
     )
 
-    private suspend fun readAll() = Tables(
-        dao.state(), dao.credits(), dao.choices(), dao.memories(), dao.items(), dao.strikes(), dao.shades(), dao.finds(),
-    )
-
-    /** Without the story: no open scene, choices, memories, items or finds. */
-    private suspend fun readStrip() = Tables(
-        dao.state()?.copy(openSceneId = null), dao.credits(), emptyList(), emptyList(), emptyList(), dao.strikes(), dao.shades(), emptyList(),
-    )
-
-    private suspend fun ensureState(): SagaStateEntity = dao.state()
-        ?: SagaStateEntity(startDay = SagaEngine.dayOf(core.physicalNow(), zone())).also { dao.putState(it) }
-
-    private fun balance(state: SagaStateEntity?, credits: List<EmberCreditEntity>): Int =
-        if (state == null) 0
-        else (SagaEngine.GIFT_EMBERS + credits.sumOf { it.embers } - state.embersSpent).coerceAtLeast(0)
-
-    private fun classChosen(state: SagaStateEntity) =
-        state.classId != null && state.prologueWalked >= book.prologue.size
-
-    private fun openScene(state: SagaStateEntity): Scene? = state.openSceneId?.let(book::scene)
-
-    private fun hero(state: SagaStateEntity, all: Tables) = HeroFacts(
-        cls = state.classId,
-        virtues = SagaEngine.virtues(
-            Virtue.of(book.classInfo(state.classId)?.virtue),
-            all.credits.groupingBy { it.virtue }.eachCount(),
-        ),
-        memories = all.memories.mapTo(LinkedHashSet()) { it.memoryId },
-        items = all.items.mapTo(LinkedHashSet()) { it.itemId },
-    )
+    private fun classVirtue(story: LanternStory) = Virtue.of(book.classInfo(story.classId)?.virtue)
 
     private fun virtueValue(hero: HeroFacts, virtueId: String): Int =
         Virtue.of(virtueId)?.let { hero.virtues[it] } ?: 0
@@ -622,101 +705,125 @@ class SagaRepository(
         Tier.SETBACK -> choice.setback
     }
 
-    private fun skillReady(state: SagaStateEntity): Boolean {
-        if (state.openKind != KIND_ROAD || state.classId == null) return false
-        val stage = state.openSceneId?.let(book::stageOf) ?: return false
-        return state.skillUsedStage != stage.number
+    private fun skillReady(story: LanternStory): Boolean {
+        val open = story.open ?: return false
+        if (open.kind != KIND_ROAD || story.classId == null) return false
+        val stage = book.stageOf(open.scene) ?: return false
+        return story.skillUsedStage != stage.number.toLong()
     }
 
-    private fun nextStep(state: SagaStateEntity, all: Tables): NextStep {
-        book.prologue.getOrNull(state.prologueWalked)?.let { return NextStep.Prologue(it) }
-        if (state.classId == null) {
-            val leans = all.choices.filter { it.sceneId in book.prologue }.mapNotNull { c ->
-                book.scene(c.sceneId)?.choices?.firstOrNull { it.id == c.choiceId }?.leans
+    /** The scene of the road the hero stands before. */
+    private fun roadId(story: LanternStory): String? = book.road.getOrNull(story.walked.toRoadIndex())
+
+    private fun Long.toRoadIndex(): Int = coerceIn(0L, book.road.size.toLong()).toInt()
+
+    private fun shadeOf(game: LanternGame): LanternShade? {
+        val stage = roadId(game.story)?.let(book::stageOf) ?: return null
+        return game.story.shades.firstOrNull { it.stage == stage.number.toLong() }
+    }
+
+    private fun comebackWaits(game: LanternGame) = game.comeback.first > game.comeback.second
+
+    private fun nextStep(game: LanternGame): NextStep {
+        val story = game.story
+        book.prologue.getOrNull(story.prologueWalked.coerceIn(0L, book.prologue.size.toLong()).toInt())
+            ?.let { return NextStep.Prologue(it) }
+        if (story.classId == null) {
+            val leans = story.choices.filter { it.scene in book.prologue }.mapNotNull { c ->
+                book.scene(c.scene)?.choices?.firstOrNull { it.id == c.choice }?.leans
             }
             return NextStep.ChooseClass(SagaEngine.suggestClass(leans))
         }
-        if (state.comebackPending && book.scene(book.comeback) != null) return NextStep.Extra(book.comeback)
-        if (state.welcomePending && book.scene(book.welcomeBack) != null) return NextStep.Extra(book.welcomeBack)
-        val roadId = book.road.getOrNull(state.walked) ?: return NextStep.RoadGoesOn
-        val scene = SagaEngine.resolve(book, roadId, hero(state, all)) ?: return NextStep.RoadGoesOn
+        if (comebackWaits(game) && book.scene(book.comeback) != null) return NextStep.Extra(book.comeback)
+        if (story.welcome && book.scene(book.welcomeBack) != null) return NextStep.Extra(book.welcomeBack)
+        val roadId = roadId(story) ?: return NextStep.RoadGoesOn
+        val scene = SagaEngine.resolve(book, roadId, hero(game)) ?: return NextStep.RoadGoesOn
         val stage = book.stageOf(roadId) ?: return NextStep.RoadGoesOn
-        val guarded = roadId == stage.scenes.last() && all.shades.any { it.stage == stage.number && it.fellBy == null }
+        val guarded = roadId == stage.scenes.last() &&
+            story.shades.any { it.stage == stage.number.toLong() && it.fellBy == null }
         return NextStep.Road(scene.id, stage, stage.scenes.indexOf(roadId) + 1, guarded)
     }
 
-    private fun damage(shade: ShadeEntity, strikes: List<StrikeEntity>): Int =
-        (shade.carried + strikes.filter { it.stage == shade.stage }.sumOf { it.strikes }).coerceAtMost(shade.health)
+    private fun damage(shade: LanternShade, game: LanternGame): Int =
+        (shade.carried + game.strikes.filter { it.stage == shade.stage }.sumOf { it.strikes })
+            .coerceAtMost(shade.health).toInt()
 
     /** Who can stand with the hero on a roll now: the vowed task if done today, or the longest streak. */
-    private fun allyOf(
-        state: SagaStateEntity,
-        shades: List<ShadeEntity>,
-        strikes: List<StrikeEntity>,
-        tasks: List<TaskEntity>,
-    ): String? {
-        if (state.openKind != KIND_ROAD) return null
-        val stage = state.openSceneId?.let(book::stageOf) ?: return null
-        if (state.allyUsedStage == stage.number) return null
-        val shade = shades.firstOrNull { it.stage == stage.number }
-        val today = SagaEngine.dayOf(core.physicalNow(), zone())
-        if (shade?.vowTaskId != null && strikes.any { it.localDay == today && it.taskId == shade.vowTaskId }) return shade.vowTitle
+    private fun allyOf(game: LanternGame, tasks: List<TaskEntity>): String? {
+        val open = game.story.open ?: return null
+        if (open.kind != KIND_ROAD) return null
+        val stage = book.stageOf(open.scene) ?: return null
+        if (game.story.allyUsedStage == stage.number.toLong()) return null
+        val vow = game.story.shades.firstOrNull { it.stage == stage.number.toLong() }?.vow
+        val today = today(game)
+        if (vow != null && game.strikes.any { it.day == today && it.task == vow.first }) return vow.second
         return tasks.filter { it.type == "daily" && (it.streak ?: 0) >= SagaEngine.STREAK_DAYS }.maxByOrNull { it.streak ?: 0 }?.title
     }
 
-    private fun shadeView(info: ShadeInfo, shade: ShadeEntity, all: Tables, tasks: List<TaskEntity>, words: Map<String, String>) = ShadeView(
+    private fun shadeView(info: ShadeInfo, shade: LanternShade, game: LanternGame, tasks: List<TaskEntity>, words: Map<String, String>) = ShadeView(
         name = SagaContent.fill(info.name, words),
         picture = info.picture,
         pictureAlt = info.pictureAlt,
         text = shadeText(info, shade, words),
-        health = shade.health,
-        damage = if (shade.fellBy != null) shade.health else damage(shade, all.strikes),
+        health = shade.health.toInt(),
+        damage = if (shade.fellBy != null) shade.health.toInt() else damage(shade, game),
         fallen = shade.fellBy != null,
-        vow = shade.vowTitle.takeIf { vowStands(shade, tasks) },
+        vow = shade.vow?.second.takeIf { vowStands(shade, tasks) },
         moreToCome = moreShades(shade),
     )
 
     // The task's title goes in last, so braces in it are left alone.
-    private fun shadeText(info: ShadeInfo, shade: ShadeEntity, words: Map<String, String>): String =
-        if (shade.fellBy == null) SagaContent.fill(info.arrives, words)
-        else SagaContent.fill(info.falls, words).replace("{task}", "\u201c${shade.fellBy}\u201d")
+    private fun shadeText(info: ShadeInfo, shade: LanternShade, words: Map<String, String>): String {
+        val fellBy = shade.fellBy ?: return SagaContent.fill(info.arrives, words)
+        return SagaContent.fill(info.falls, words).replace("{task}", "“$fellBy”")
+    }
 
-    private fun todayView(all: Tables, tasks: List<TaskEntity>): TodayView {
-        val z = zone()
-        val today = SagaEngine.dayOf(core.physicalNow(), z)
-        val credits = all.credits.filter { it.localDay == today }
-        val strikes = all.strikes.filter { it.localDay == today }
-        val find = all.finds.firstOrNull { it.localDay == today }
-        val due = dueToday(tasks, z)
+    /** "Today" in the game's zone. */
+    private fun today(game: LanternGame): Int = SagaEngine.dayOf(core.physicalNow(), lanternZone(game.zone, zone()))
+
+    private fun todayView(game: LanternGame, notes: List<TodayNote>, tasks: List<TaskEntity>): TodayView {
+        val today = today(game)
+        val day = game.days.firstOrNull { it.day == today }
+        val count = day?.tasks?.size ?: 0
+        val rows = game.strikes.filter { it.day == today }
+        val find = game.finds.firstOrNull { it.first == today }
+        val due = dueToday(tasks, zone())
         return TodayView(
-            strikes = strikes.groupBy { it.taskId }.values.map { list ->
-                StrikeLine(list.first().title, list.sumOf { it.strikes }, list.flatMapTo(LinkedHashSet()) { it.toStrike().notes })
-            },
-            toNextEmber = SagaEngine.tasksToNextEmber(credits.size, credits.sumOf { it.embers }),
-            toFind = if (find != null || book.finds.isEmpty()) null else (SagaEngine.FIND_AT - credits.size).coerceAtLeast(1),
-            find = find?.let { f -> book.finds.firstOrNull { it.id == f.findId }?.text },
+            strikes = rows.groupBy { it.task }.map { (task, list) -> strikeLine(today, task, list, notes, tasks) },
+            toNextEmber = SagaEngine.tasksToNextEmber(count, day?.let { embersOf(it) } ?: 0),
+            toFind = if (find != null || book.finds.isEmpty()) null else (SagaEngine.FIND_AT - count).coerceAtLeast(1),
+            find = find?.let { f -> book.finds.firstOrNull { it.id == f.second }?.text },
             dailiesLeft = if (due.isEmpty()) null else due.count { !it.done },
-            fullLantern = strikes.any { it.eventKey == FULL_LANTERN + today },
+            fullLantern = rows.any { it.task.isEmpty() },
         )
     }
 
-    /** Which virtue a credit feeds: its own, or the class virtue. */
-    private fun fedVirtue(c: EmberCreditEntity, state: SagaStateEntity): Virtue? =
-        Virtue.of(c.virtue) ?: Virtue.of(book.classInfo(state.classId)?.virtue)
+    private fun strikeLine(day: Int, task: String, rows: List<LanternRow>, notes: List<TodayNote>, tasks: List<TaskEntity>): StrikeLine {
+        val note = notes.firstOrNull { it.day == day && it.task == task }
+        val title = note?.title
+            ?: if (task.isEmpty()) FULL_LANTERN_TITLE else tasks.firstOrNull { it.id == task }?.title ?: NO_TITLE
+        val names = note?.names.orEmpty().mapNotNullTo(LinkedHashSet()) { StrikeNote.of(it) }
+        return StrikeLine(title, rows.sumOf { it.strikes }.toInt(), names)
+    }
 
     /** Every declared word at its default, overlaid with what the user wrote. */
-    private fun words(state: SagaStateEntity?): Map<String, String> {
+    private fun words(story: LanternStory?): Map<String, String> {
         val words = LinkedHashMap<String, String>()
         book.scenes.forEach { s -> s.inputs.forEach { words.putIfAbsent(it.key, it.default) } }
-        if (state != null) words.putAll(decodeMap(state.wordsJson))
+        if (story != null) words.putAll(story.words)
         return words
     }
 
-    private fun buildView(all: Tables, tasks: List<TaskEntity>): SagaView {
-        // Before the first collectEmbers there is no state: show the start, with no embers.
-        val state = all.state ?: SagaStateEntity(startDay = 0)
-        val words = words(all.state)
-        val hero = hero(state, all)
+    private fun linkMap(links: List<LanternLink>): Map<String, String> =
+        links.filter { it.virtue.isNotEmpty() }.associate { it.key to it.virtue }
+
+    private fun buildView(stored: Stored, tasks: List<TaskEntity>): SagaView {
+        if (stored.broken) return SagaView(ready = true, broken = true, newer = stored.ofNewerApp)
+        // Before the first collectEmbers there is no game: show the start, with no embers.
+        val game = stored.game ?: newGame(0, "UTC", deviceId, "")
+        val story = game.story
+        val words = words(story)
+        val hero = hero(game)
         fun fillText(text: String) = SagaContent.fill(text, words)
         fun fillOutcome(o: Outcome) = o.copy(text = fillText(o.text))
         fun fillChoice(c: Choice) = c.copy(
@@ -728,13 +835,17 @@ class SagaRepository(
             setback = c.setback?.let(::fillOutcome),
         )
 
-        val open = openScene(state)?.let { raw ->
+        val open = openScene(story)?.let { raw ->
             val scene = raw.copy(title = fillText(raw.title), text = fillText(raw.text), choices = raw.choices.map(::fillChoice))
-            val result = all.choices.firstOrNull { it.seq == state.openResultId }?.let { r ->
-                val choice = scene.choices.firstOrNull { it.id == r.choiceId } ?: return@let null
+            val last = story.choices.lastOrNull()?.takeIf { story.open?.answered == true && it.scene == raw.id }
+            val result = last?.let { r ->
+                val choice = scene.choices.firstOrNull { it.id == r.choice } ?: return@let null
                 val tier = Tier.of(r.tier)
                 val outcome = outcomeOf(choice, tier) ?: return@let null
-                SceneResult(r.choiceId, choice.text, outcome, tier, r.die1, r.die2, r.bonus, r.target, r.skillUsed, r.allyTitle)
+                SceneResult(
+                    r.choice, choice.text, outcome, tier,
+                    r.dice?.first?.toInt() ?: 0, r.dice?.second?.toInt() ?: 0, r.bonus.toInt(), r.target.toInt(), r.skill, r.ally,
+                )
             }
             OpenScene(
                 scene = scene,
@@ -750,101 +861,89 @@ class SagaRepository(
                     )
                 },
                 result = result,
-                skillReady = result == null && skillReady(state),
-                ally = if (result != null) null else allyOf(state, all.shades, all.strikes, tasks),
-                stageTitle = if (state.openKind == KIND_ROAD) book.stageOf(raw.id)?.title else null,
+                skillReady = result == null && skillReady(story),
+                ally = if (result != null) null else allyOf(game, tasks),
+                stageTitle = if (story.open?.kind == KIND_ROAD) book.stageOf(raw.id)?.title else null,
             )
         }
 
-        val chronicle = all.choices.mapNotNull { r ->
-            val scene = book.scene(r.sceneId) ?: return@mapNotNull null
-            val choice = scene.choices.firstOrNull { it.id == r.choiceId } ?: return@mapNotNull null
+        val chronicle = story.choices.mapNotNull { r ->
+            val scene = book.scene(r.scene) ?: return@mapNotNull null
+            val choice = scene.choices.firstOrNull { it.id == r.choice } ?: return@mapNotNull null
             val tier = Tier.of(r.tier)
             val outcome = outcomeOf(choice, tier) ?: return@mapNotNull null
             ChronicleEntry(scene.id, fillText(scene.title), fillText(choice.text), fillText(outcome.text), tier)
         }
 
         val titles = tasks.associate { it.id to it.title }
-        val fed = all.credits.groupBy { fedVirtue(it, state) }
-        val shownShade = book.road.getOrNull(state.walked)?.let(book::stageOf)?.let { stage ->
-            val row = all.shades.firstOrNull { it.stage == stage.number }
-            val info = book.shade(stage.number)
-            if (row == null || info == null) null else shadeView(info, row, all, tasks, words)
+        val classVirtue = classVirtue(story)
+        val fed = game.days.filter { it.day >= game.startDay }.flatMap { it.tasks }
+            .groupBy { Virtue.of(it.second) ?: classVirtue }
+        val shownShade = shadeOf(game)?.let { shade ->
+            book.shade(shade.stage.toInt())?.let { shadeView(it, shade, game, tasks, words) }
         }
 
         return SagaView(
             ready = true,
-            embers = balance(all.state, all.credits),
-            classId = state.classId,
+            newer = stored.local.newer,
+            embers = if (stored.game == null) 0 else balance(game).toInt(),
+            classId = story.classId,
             virtues = hero.virtues,
-            memories = all.memories.map { it.memoryId },
-            items = all.items.map { it.itemId },
+            memories = story.memories,
+            items = story.items,
             words = words,
             scene = open,
-            next = nextStep(state, all),
+            next = nextStep(game),
             chronicle = chronicle,
-            tagLinks = decodeMap(state.tagLinksJson),
-            walked = state.walked.coerceAtMost(book.road.size),
+            tagLinks = linkMap(game.links),
+            walked = story.walked.toRoadIndex(),
             roadLength = book.road.size,
             shade = shownShade,
-            today = todayView(all, tasks),
+            today = todayView(game, stored.notes, tasks),
             tasks = tasks.filter { it.type in VOW_TYPES }.map { TaskRef(it.id, it.title, it.type, it.canStrike()) },
-            taskLinks = decodeMap(state.taskLinksJson),
+            taskLinks = linkMap(game.taskLinks),
             virtueProgress = Virtue.entries.associateWith { fed[it].orEmpty().size % SagaEngine.CREDITS_PER_VIRTUE_POINT },
             fedBy = Virtue.entries.associateWith { v ->
-                fed[v].orEmpty().groupingBy { it.taskId }.eachCount().entries.sortedByDescending { it.value }
+                fed[v].orEmpty().groupingBy { it.first }.eachCount().entries.sortedByDescending { it.value }
                     .mapNotNull { titles[it.key] }.take(FED_BY_SHOWN)
             },
-            fallen = all.shades.filter { it.fellBy != null }.mapNotNull { row ->
-                book.shade(row.stage)?.let { FallenShade(fillText(it.name), shadeText(it, row, words)) }
+            fallen = story.shades.filter { it.fellBy != null }.mapNotNull { row ->
+                book.shade(row.stage.toInt())?.let { FallenShade(fillText(it.name), shadeText(it, row, words)) }
             },
-            finds = all.finds.asReversed().map { it.findId }.distinct().mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.text },
+            finds = game.finds.asReversed().map { it.second }.distinct()
+                .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.text },
         )
     }
 
-    private fun StrikeEntity.toStrike() = Strike(
-        eventKey, localDay, taskId, title, strikes, at, todo, notes.split(',').mapNotNullTo(LinkedHashSet()) { StrikeNote.of(it) },
-    )
+    companion object {
+        /** Reads the story files and opens the game's database. Not on the main thread. */
+        fun open(
+            context: Context,
+            core: RpgRepository,
+            deviceId: String = "",
+            connected: () -> Boolean = { false },
+        ): SagaRepository {
+            val assets = context.assets
+            val names = assets.list(SagaContent.DIR).orEmpty().filter { it.endsWith(".json") }.sorted()
+            check(names.isNotEmpty()) { "no story files in ${SagaContent.DIR}" }
+            val book = SagaContent.load(
+                names.map { name -> assets.open("${SagaContent.DIR}/$name").use { it.bufferedReader().readText() } },
+            )
+            return SagaRepository(LanternDatabase.getDatabase(context), core, book, deviceId = deviceId, connected = connected)
+        }
 
-    private fun Strike.toEntity(stage: Int) =
-        StrikeEntity(eventKey, localDay, taskId, title, strikes, at, todo, notes.joinToString(",") { it.id }, stage)
-
-    private fun EmberCreditEntity.toCredit() = Credit(localDay, taskId, eventKey, embers, virtue)
-
-    @Serializable
-    private data class SaveFile(
-        val format: String,
-        val version: Int,
-        val state: SagaStateEntity,
-        val credits: List<EmberCreditEntity>,
-        val choices: List<SagaChoiceEntity>,
-        val memories: List<SagaMemoryEntity>,
-        val items: List<SagaItemEntity>,
-        // Since version 2.
-        val strikes: List<StrikeEntity> = emptyList(),
-        val shades: List<ShadeEntity> = emptyList(),
-        val finds: List<FindEntity> = emptyList(),
-    )
-
-    private companion object {
-        const val SAVE_FORMAT = "lantern-road-save"
-        const val SAVE_VERSION = 2
-        const val FULL_LANTERN = "full:"
-        const val FED_BY_SHOWN = 3
-        const val MAX_STRIKE = 20
-        const val MAX_HEALTH = 1_000
-        val VOW_TYPES = setOf("habit", "daily")
-        const val KIND_PROLOGUE = "prologue"
-        const val KIND_COMEBACK = "comeback"
-        const val KIND_WELCOME = "welcomeBack"
-        const val KIND_ROAD = "road"
-        val KINDS = setOf(KIND_PROLOGUE, KIND_COMEBACK, KIND_WELCOME, KIND_ROAD)
-
-        val saveJson = Json { encodeDefaults = true }
-        private val stringMap = MapSerializer(String.serializer(), String.serializer())
-
-        fun encodeMap(map: Map<String, String>): String = Json.encodeToString(stringMap, map)
-
-        fun decodeMap(text: String): Map<String, String> = Json.decodeFromString(stringMap, text)
+        private const val SAVE_FORMAT = "lantern-road-save"
+        private const val SAVE_VERSION = 3
+        private const val FULL_LANTERN_TITLE = "Every daily of the day"
+        private const val NO_TITLE = "A task"
+        private const val FED_BY_SHOWN = 3
+        private const val MAX_STRIKE = 20
+        private const val MAX_HEALTH = 1_000
+        private val VOW_TYPES = setOf("habit", "daily")
+        private const val KIND_PROLOGUE = "prologue"
+        private const val KIND_COMEBACK = "comeback"
+        private const val KIND_WELCOME = "welcomeBack"
+        private const val KIND_ROAD = "road"
+        private val KINDS = setOf(KIND_PROLOGUE, KIND_COMEBACK, KIND_WELCOME, KIND_ROAD)
     }
 }

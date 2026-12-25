@@ -21,6 +21,7 @@ import com.example.data.sync.auth.DropboxOAuth
 import com.example.data.sync.auth.SecureTokenStore
 import com.example.data.sync.auth.TokenMigration
 import com.example.data.sync.clearConnectionMarks
+import com.example.data.sync.markGameUnlink
 import com.example.data.sync.syncDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,14 +94,25 @@ object StartupMigrations {
         return AppKeyMigration(
             prefs = prefs,
             tokens = tokens,
-            exporter = SyncManagerBackupExporter { (app as QuestaApplication).syncManager.exportSnapshotToFile() },
+            exporter = preSwitchExporter { (app as QuestaApplication).let { q ->
+                com.example.data.sync.AppSyncWiring(q, AppDatabase.getDatabase(q), q.repository, q.syncDataStore).liveBackup
+            } },
             exportDir = app.filesDir,
             nowPhysical = { com.example.data.clock.PhysicalClock.nowMs() }, // clock-ok:backup-local-stamp
             onLegacyGrantCleared = { grant -> backgroundScope.launch { DropboxOAuth().revokeGrant(grant) } }
         )
     }
 
-    /** Production wiring. The exporter reuses SyncManager's full export (8.3 bytes). */
+    /**
+     * The pre-switch file stays on this device: a game that can't be read is left out of it. Only the
+     * automatic Dropbox backup is skipped then.
+     */
+    internal fun preSwitchExporter(live: () -> com.example.data.sync.LiveBackupSource): com.example.data.sync.BackupExporter =
+        object : com.example.data.sync.BackupExporter {
+            override suspend fun export(sections: Set<com.example.data.sync.Section>?) = live().exporter().export(sections)
+        }
+
+    /** Production wiring. The exporter is the full export of Settings (8.3 bytes). */
     fun forApp(app: Application): StartupMigrationRunner {
         val db = AppDatabase.getDatabase(app)
         val prefs = app.syncDataStore
@@ -327,6 +339,7 @@ class StartupMigrationRunner(
             p[SyncKeys.AUTH_STATE] = AuthState.NOT_LINKED.name
             // Cursors of the OLD device's event files: the new id starts clean.
             clearConnectionMarks(p)
+            markGameUnlink(p)
             // A pending purge names the OLD id, whose files the old phone may still own.
             p.remove(SyncKeys.PENDING_PURGE_DEV)
         }

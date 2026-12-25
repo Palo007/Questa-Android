@@ -1,7 +1,6 @@
 package com.example.saga
 
 import android.content.Context
-import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
@@ -47,19 +46,20 @@ class LanternMigration1to2Test {
             )
             close()
         }
-        helper.runMigrationsAndValidate(path, 2, true, LanternDatabase.MIGRATION_1_2).close()
-
-        val db = Room.databaseBuilder(context, LanternDatabase::class.java, name).addMigrations(LanternDatabase.MIGRATION_1_2).build()
+        val db = helper.runMigrationsAndValidate(path, 2, true, LanternDatabase.MIGRATION_1_2)
         try {
-            val state = db.dao().state()!!
-            assertEquals("Bard", state.classId)
-            assertEquals(2, state.walked)
-            assertEquals("{\"nemesis\":\"Soon\"}", state.wordsJson)
-            assertEquals(0, state.strikeDay)
-            assertEquals("{}", state.taskLinksJson)
-            assertEquals(1, db.dao().credits().single().embers)
-            assertNull(db.dao().choices().single().allyTitle)
-            assertEquals(0, db.dao().strikes().size + db.dao().shades().size + db.dao().finds().size)
+            fun one(sql: String): String? = db.query(sql).use {
+                check(it.moveToFirst())
+                it.getString(0)
+            }
+            assertEquals("Bard", one("SELECT classId FROM saga_state"))
+            assertEquals("2", one("SELECT walked FROM saga_state"))
+            assertEquals("{\"nemesis\":\"Soon\"}", one("SELECT wordsJson FROM saga_state"))
+            assertEquals("0", one("SELECT strikeDay FROM saga_state"))
+            assertEquals("{}", one("SELECT taskLinksJson FROM saga_state"))
+            assertEquals("1", one("SELECT embers FROM ember_credit"))
+            assertNull(one("SELECT allyTitle FROM saga_choice"))
+            assertEquals("0", one("SELECT (SELECT COUNT(*) FROM strike) + (SELECT COUNT(*) FROM shade) + (SELECT COUNT(*) FROM road_find)"))
         } finally {
             db.close()
         }

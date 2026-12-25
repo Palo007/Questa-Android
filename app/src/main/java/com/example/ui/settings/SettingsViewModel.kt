@@ -56,6 +56,12 @@ data class ImportPreview(
     val partial: Boolean,
     /** Sections a newer version wrote and this one cannot read. */
     val unknownSections: List<String> = emptyList(),
+    /** Both games, for a file that holds one. */
+    val gameLine: String? = null,
+    /** The own game is further than the file's, or from a newer Questa: the game's box starts unticked. */
+    val ownGameFurther: Boolean = false,
+    /** The file holds a game that can't be taken. */
+    val gameProblem: String? = null,
 )
 
 /**
@@ -133,6 +139,8 @@ interface SettingsBackend {
     suspend fun exportCounts(): Map<Section, Int?>
     /** The file text for the picked sections (all = the normal full backup). */
     suspend fun exportText(sections: Set<Section>): String
+    /** What the user has to know about a file just made, or null. */
+    suspend fun exportTrouble(sections: Set<Section>): String? = null
     suspend fun saveLastExportTs(ts: Long)
     /** The "Export Data" line in the activity log. */
     suspend fun logExport(notes: String)
@@ -541,8 +549,10 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /** Opti `showExportSectionPicker()`: everything ticked. */
     override fun openExportPicker() = launchSafe {
         val counts = backend.exportCounts()
-        val rows = Section.entries.map { SectionRow(it, SettingsTexts.sectionLabel(it), SettingsTexts.sectionHint(it), counts[it]) }
-        _state.update { it.copy(picker = SectionPickerState(import = false, rows = rows, selected = Section.entries.toSet())) }
+        // Without a game its row is not shown; the export itself still looks for one.
+        val rows = Section.entries.filter { it != Section.LANTERN || (counts[it] ?: 0) > 0 }
+            .map { SectionRow(it, SettingsTexts.sectionLabel(it), SettingsTexts.sectionHint(it), counts[it]) }
+        _state.update { it.copy(picker = SectionPickerState(import = false, rows = rows, selected = rows.map { r -> r.section }.toSet())) }
     }
 
     /** The picked file, waiting for the answer to the "Large backup" question. */
@@ -578,6 +588,10 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             _state.update { it.copy(alert = SettingsAlert("Import Error", "This backup was made by a newer version of Questa. Update Questa, then import it again.")) }
             return@launchSafe
         }
+        if (p.detected.isEmpty() && p.gameProblem != null) {
+            _state.update { it.copy(alert = SettingsAlert("The Lantern Road", p.gameProblem)) }
+            return@launchSafe
+        }
         if (p.detected.isEmpty()) {
             _state.update { it.copy(alert = SettingsAlert("Error", "That file does not look like a valid Questa backup.")) }
             return@launchSafe
@@ -586,8 +600,9 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val rows = p.detected.map { SectionRow(it, SettingsTexts.sectionLabel(it), SettingsTexts.sectionHint(it), p.counts[it] ?: 0) }
         _state.update {
             it.copy(picker = SectionPickerState(
-                import = true, rows = rows, selected = p.detected.toSet(), partialFile = p.partial,
-                missing = Section.entries.filter { s -> s !in p.detected },
+                import = true, rows = rows, partialFile = p.partial, gameLine = p.gameLine,
+                selected = if (p.ownGameFurther) p.detected.toSet() - Section.LANTERN else p.detected.toSet(),
+                missing = Section.entries.filter { s -> !s.optional && s !in p.detected },
             ))
         }
     }
@@ -622,7 +637,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             return
         }
         _state.update { it.copy(picker = null) }
-        _exportRequests.tryEmit(picked.toSet())
+        val hidden = if (pk.rows.none { it.section == Section.LANTERN }) setOf(Section.LANTERN) else emptySet()
+        _exportRequests.tryEmit(picked.toSet() + hidden)
     }
 
     /** The export picker's Continue: the host offers Save file / Share for these sections. */
@@ -630,7 +646,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     val exportRequests: SharedFlow<Set<Section>> = _exportRequests.asSharedFlow()
 
     /** The backup file text for [sections] (all = the normal full backup). */
-    suspend fun exportText(sections: Set<Section>): String = backend.exportText(sections)
+    suspend fun exportText(sections: Set<Section>): String {
+        val text = backend.exportText(sections)
+        backend.exportTrouble(sections)?.let { msg -> _state.update { it.copy(alert = SettingsAlert("The Lantern Road", msg)) } }
+        return text
+    }
 
     /**
      * The file is out: the activity log line (Opti exportShare / exportSaveDevice), and for a full
@@ -864,21 +884,23 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         launchSafe {
             try {
                 val r = backend.importBackup(text, picked.toSet(), pk.mode)
-                if (Section.EVENTS in r.sections) {
+                if (r.sections.isEmpty() && r.gameNote != null) {
+                    _state.update { it.copy(alert = SettingsAlert("The Lantern Road", r.gameNote)) }
+                } else if (Section.EVENTS in r.sections) {
                     _toasts.tryEmit("Imported · ${r.eventsAdded} events restored")
                     // Opti app.js:8578-8586.
                     val alert = if (r.eventsFailed > 0) SettingsAlert("Import incomplete",
                         "The sections you picked were restored, but only ${r.eventsAdded} of ${r.eventsAdded + r.eventsFailed}" +
                             " events could be written to this device. Keep your backup file and free up storage, then import again.", r.summary)
                     else SettingsAlert("Import complete", "${r.eventsAdded} events restored to this device.", r.summary)
-                    _state.update { it.copy(alert = alert) }
+                    // One dialog: the tasks first, then the game.
+                    _state.update { it.copy(alert = alert.copy(text = withNote(alert.text, r.gameNote))) }
                 } else {
                     _toasts.tryEmit("Imported")
-                    if (!r.full) {
-                        _state.update { it.copy(alert = SettingsAlert("Import complete",
-                            "Restored: " + r.sections.joinToString(", ") { s -> SettingsTexts.sectionLabel(s) } +
-                                ".\n\nEverything else on this device was left as it was.")) }
-                    }
+                    val text = if (r.full) null else "Restored: " + r.sections.joinToString(", ") { s -> SettingsTexts.sectionLabel(s) } +
+                        ".\n\nEverything else on this device was left as it was."
+                    val said = if (text == null) r.gameNote else withNote(text, r.gameNote)
+                    if (said != null) _state.update { it.copy(alert = SettingsAlert("Import complete", said)) }
                 }
                 try { backend.startDay() } catch (e: CancellationException) { throw e } catch (e: Exception) { }
             } catch (e: CancellationException) {
@@ -891,6 +913,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             refresh()
         }
     }
+
+    private fun withNote(text: String, note: String?) = if (note == null) text else "$text\n\n$note"
 
     private fun reportForce(r: SyncResult, done: String) {
         when (r) {

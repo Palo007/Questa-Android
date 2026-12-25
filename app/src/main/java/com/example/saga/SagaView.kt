@@ -5,6 +5,10 @@ package com.example.saga
 data class SagaView(
     /** False until the first read is done. */
     val ready: Boolean = false,
+    /** The stored game is damaged or from a newer app: nothing is counted or played. */
+    val broken: Boolean = false,
+    /** A newer app made the game, here or in Dropbox: nothing is counted or played until the update. */
+    val newer: Boolean = false,
     val embers: Int = 0,
     val classId: String? = null,
     val virtues: Map<Virtue, Int> = emptyMap(),
