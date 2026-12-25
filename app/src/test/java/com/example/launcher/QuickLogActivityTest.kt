@@ -35,7 +35,7 @@ import java.util.TimeZone
 /** WP-8.13 card: "6 toast strings are equal" (Bubblewrap QuickLogActivity.kt:21-37, Opti app.js:2456, m-N5). */
 class QuickLogToastMapTest {
     @Test fun sixStrings_exact() {
-        assertEquals("Logged. Connect Dropbox to sync.", QuickLog.message(TapResult.APPLIED, AuthState.NOT_LINKED, "Water", 1))
+        assertEquals("Water +1 logged ✓", QuickLog.message(TapResult.APPLIED, AuthState.NOT_LINKED, "Water", 1))
         assertEquals("Logged. Reconnect Dropbox to sync.", QuickLog.message(TapResult.APPLIED, AuthState.RECONNECT_REQUIRED, "Water", -1))
         assertEquals("Water +1 logged ✓", QuickLog.message(TapResult.APPLIED, AuthState.LINKED, "Water", 1))
         assertEquals("Water −1 logged ✓", QuickLog.message(TapResult.APPLIED, AuthState.LINKED, "Water", -1))

@@ -51,10 +51,7 @@ class ReleaseSigningScanTest {
   }
 
   @Test
-  fun liveTools_targetNewDevId() {
-    val phone = SourceFiles.readRoot("tools/live/lib/phone.mjs")
-    assertTrue(phone.contains("export const PKG = 'io.github.palo007.questa.dev';"))
-    assertTrue(phone.contains("export const RUNNER = 'io.github.palo007.questa.dev.test/"))
+  fun captureTool_targetsNewDevId() {
     val capture = SourceFiles.readRoot("tools/capture_dropbox_bodies.mjs")
     assertEquals(0, Regex("\\|\\| \"com\\.example\\.dev\"").findAll(capture).count())
   }

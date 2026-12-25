@@ -313,6 +313,10 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                     appKey = backend.appKey(),
                 )
             }
+            if (inSystemSettings && backend.notificationPermission() == "granted") {
+                inSystemSettings = false
+                onNotificationPermissionResult(true)
+            }
         }
     }
 
@@ -397,7 +401,14 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     }
 
     /** Opti `setNotificationsPref(enabled)`. */
-    override fun setNotificationsEnabled(on: Boolean) = launchSafe { backend.setNotificationsEnabled(on); refresh() }
+    override fun setNotificationsEnabled(on: Boolean) {
+        inSystemSettings = false
+        launchSafe { backend.setNotificationsEnabled(on); refresh() }
+    }
+
+    /** The user was sent to Android's notification settings: allowed there counts as "granted" ([refresh]). */
+    private var inSystemSettings = false
+    fun onSystemSettingsOpened() { inSystemSettings = true }
 
     /** Opti `requestNotificationPermission()`: the host shows the OS prompt. */
     override fun requestNotificationPermission() {
@@ -532,6 +543,25 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         _state.update { it.copy(picker = SectionPickerState(import = false, rows = rows, selected = Section.entries.toSet())) }
     }
 
+    /** The picked file, waiting for the answer to the "Large backup" question. */
+    private var pendingLarge: (suspend () -> String)? = null
+
+    /** A picked file of [bytes] (null = not known): a large one is only read after the user agrees. */
+    fun importFile(bytes: Long?, read: suspend () -> String) {
+        if (bytes == null) return launchImport {
+            val text = read()
+            importFile(text.length.toLong()) { text }
+        }
+        if (bytes <= SettingsTexts.IMPORT_LARGE_BYTES) return readImport(read)
+        pendingLarge = read
+        show(SettingsConfirm(ConfirmOp.IMPORT_LARGE, SettingsTexts.IMPORT_LARGE_TITLE, SettingsTexts.importLargeText(bytes)))
+    }
+
+    private fun readImport(read: suspend () -> String) = launchImport { beginImport(read()) }
+
+    private fun launchImport(block: suspend () -> Unit) =
+        launchSafe(onError = { _toasts.tryEmit("Import Error: ${it.localizedMessage}") }) { block() }
+
     /** Opti `importData(ev)`: parse, detect, hash gate, then the section picker; errors as Opti's alerts. */
     fun beginImport(text: String) = launchSafe {
         val p = try {
@@ -603,11 +633,12 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /**
      * The file is out: the activity log line (Opti exportShare / exportSaveDevice), and for a full
      * backup saved to a file also its time. Android does not say whether a shared file was really
-     * sent, so Share does not count as the last export.
+     * sent, so after Share the user is asked, and only Yes counts as the last export.
      */
     fun onExported(sections: Set<Section>, shared: Boolean) = launchSafe {
         val full = ExportSections.isFull(sections)
         if (full && !shared) backend.saveLastExportTs(backend.nowMs())
+        if (full && shared) show(SettingsConfirm(ConfirmOp.SHARED_SAVED, SettingsTexts.SHARED_TITLE, SettingsTexts.SHARED_TEXT, no = "No"))
         backend.logExport(if (!full) "Created partial export" else if (shared) "Created backup file via Share" else "Created backup file via Download")
     }
 
@@ -619,7 +650,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         _exactAlarmRequests.tryEmit(Unit)
     }
 
-    /** Opti `importFile.click()`: the host opens the document picker, then calls [beginImport]. */
+    /** Opti `importFile.click()`: the host opens the document picker, then calls [importFile]. */
     private val _importRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val importRequests: SharedFlow<Unit> = _importRequests.asSharedFlow()
 
@@ -741,7 +772,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     // ---- Confirm / alert plumbing ----
 
-    override fun dismissConfirm() = _state.update { it.copy(confirm = null) }
+    override fun dismissConfirm() {
+        pendingLarge = null
+        _state.update { it.copy(confirm = null) }
+    }
+
     override fun dismissAlert() = _state.update { it.copy(alert = null) }
 
     override fun confirm(op: ConfirmOp) {
@@ -756,11 +791,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             }
             ConfirmOp.FORCE_PUSH -> launchSafe {
                 _toasts.tryEmit("Pushing this device's data to Dropbox…")
-                reportForce(backend.forcePush())
+                reportForce(backend.forcePush(), SettingsTexts.FORCE_PUSH_DONE)
             }
             ConfirmOp.FORCE_PULL -> launchSafe {
                 _toasts.tryEmit("Pulling Dropbox's data onto this device…")
-                reportForce(backend.forcePull())
+                reportForce(backend.forcePull(), SettingsTexts.FORCE_PULL_DONE)
             }
             ConfirmOp.FORCE_PUSH_EVENTS -> launchSafe {
                 _toasts.tryEmit("Re-uploading events to Dropbox…")
@@ -801,6 +836,12 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                 runFirstConnect(FirstConnectChoice.PushThisDevice)
             }
             ConfirmOp.IMPORT -> runImport()
+            ConfirmOp.IMPORT_LARGE -> {
+                val read = pendingLarge ?: return
+                pendingLarge = null
+                readImport(read)
+            }
+            ConfirmOp.SHARED_SAVED -> launchSafe { backend.saveLastExportTs(backend.nowMs()) }
         }
     }
 
@@ -841,11 +882,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         }
     }
 
-    private fun reportForce(r: SyncResult) {
+    private fun reportForce(r: SyncResult, done: String) {
         when (r) {
             is SyncResult.Error -> _toasts.tryEmit("Sync failed: ${r.msg}")
             SyncResult.NeedsFirstConnectChoice, SyncResult.InterlockRefused -> handleRound(r)
-            else -> Unit
+            else -> _toasts.tryEmit(done)
         }
         refresh()
     }

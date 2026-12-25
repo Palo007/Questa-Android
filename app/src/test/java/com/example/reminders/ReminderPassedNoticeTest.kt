@@ -55,4 +55,21 @@ class ReminderPassedNoticeTest {
         }
         assertEquals(false, ReminderEditorRules.savedTooLate(once("2026-12-24 09:00"), null, false, now, tz))
     }
+
+    /** The notice "notifications are off": only when this save set or moved the reminder. */
+    @Test
+    fun `only a reminder set or moved by this save counts`() {
+        val a = ReminderSpec(id = "r", enabled = true, kind = "weekly", time = "09:00", days = List(7) { true })
+        fun check(want: Boolean, prev: ReminderSpec?, saved: ReminderSpec?) = assertEquals("$prev -> $saved", want, ReminderEditorRules.setOrMoved(prev, saved))
+        check(true, null, a)
+        check(true, a.copy(enabled = false), a)
+        check(true, a, a.copy(time = "10:00"))
+        check(true, a, a.copy(days = List(7) { it != 0 }))
+        check(true, a, a.copy(kind = "once", date = "2026-12-30"))
+        check(true, a.copy(kind = "once", date = "2026-12-30"), a.copy(kind = "once", date = "2026-12-31"))
+        check(false, a, a.copy(lastFiredKey = "20261225-09:00"))
+        check(false, a, a.copy(enabled = false))
+        check(false, null, a.copy(enabled = false))
+        check(false, a, null)
+    }
 }

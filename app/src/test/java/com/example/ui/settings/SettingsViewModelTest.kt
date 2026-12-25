@@ -241,6 +241,64 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `after Share the user says whether the backup was saved`() {
+        val all = Section.entries.toSet()
+        vm.onExported(all - Section.EVENTS, shared = true)
+        assertNull("part of the data is no backup", s.confirm)
+        vm.onExported(all, shared = true)
+        assertEquals("Did the backup file save?", s.confirm!!.title)
+        assertEquals("No", s.confirm!!.no)
+        vm.dismissConfirm()
+        assertEquals(0L, backend.lastExportTs.value)
+        vm.onExported(all, shared = true)
+        vm.confirm(ConfirmOp.SHARED_SAVED)
+        assertEquals(backend.now, backend.lastExportTs.value)
+    }
+
+    @Test
+    fun `a large backup is read only after a yes`() {
+        var reads = 0
+        val read: suspend () -> String = { reads++; "{}" }
+        val limit = 8L * 1024 * 1024
+        vm.importFile(limit, read)
+        assertNull(s.confirm)
+        assertNotNull(s.picker)
+        assertEquals(1, reads)
+        vm.cancelPicker()
+
+        vm.importFile(limit + 512 * 1024, read)
+        assertEquals("Large backup", s.confirm!!.title)
+        assertEquals("This backup is large (8.5 MB). Import may be slow or fail on this phone. Continue?", s.confirm!!.text)
+        vm.dismissConfirm()
+        assertEquals("No reads nothing", 1, reads)
+        assertNull(s.picker)
+
+        vm.importFile(limit + 1, read)
+        vm.confirm(ConfirmOp.IMPORT_LARGE)
+        assertEquals(2, reads)
+        assertNotNull(s.picker)
+    }
+
+    @Test
+    fun `a backup of unknown size is measured after reading`() {
+        vm.importFile(null) { "{}" }
+        assertNull(s.confirm)
+        assertNotNull(s.picker)
+        vm.cancelPicker()
+        vm.importFile(null) { " ".repeat(8 * 1024 * 1024 + 1) }
+        assertEquals("Large backup", s.confirm!!.title)
+        assertNull(s.picker)
+        vm.confirm(ConfirmOp.IMPORT_LARGE)
+        assertNotNull(s.picker)
+    }
+
+    @Test
+    fun `a backup that cannot be read says so`() {
+        vm.importFile(10L) { throw java.io.IOException("gone") }
+        assertTrue("Import Error: gone" in toasts)
+    }
+
+    @Test
     fun `a backup from a newer version says to update Questa`() {
         backend.importPreview = ImportPreview(emptyList(), emptyMap(), partial = true, unknownSections = listOf("future"))
         vm.beginImport("{}")
@@ -353,7 +411,7 @@ class SettingsViewModelTest {
         )
         vm.confirm(ConfirmOp.FORCE_PUSH)
         assertEquals(listOf("forcePush"), backend.calls)
-        assertTrue("Pushing this device's data to Dropbox…" in toasts)
+        assertEquals(listOf("Pushing this device's data to Dropbox…", "Dropbox now matches this device"), toasts)
     }
 
     @Test
@@ -370,7 +428,16 @@ class SettingsViewModelTest {
         assertTrue(s.confirm!!.text.contains("\n\nNote: a Force Push from another device reaches this one"))
         vm.confirm(ConfirmOp.FORCE_PULL)
         assertEquals(listOf("forcePull"), backend.calls)
-        assertTrue("Pulling Dropbox's data onto this device…" in toasts)
+        assertEquals(listOf("Pulling Dropbox's data onto this device…", "This device now matches Dropbox"), toasts)
+    }
+
+    @Test
+    fun `a failed force push or pull is not called done`() {
+        backend.forceResult = SyncResult.Error(ErrorKind.HTTP, "offline")
+        vm.requestForcePull()
+        vm.confirm(ConfirmOp.FORCE_PULL)
+        assertTrue("Sync failed: offline" in toasts)
+        assertFalse("This device now matches Dropbox" in toasts)
     }
 
     @Test
@@ -522,6 +589,25 @@ class SettingsViewModelTest {
         vm.onNotificationPermissionResult(false)
         assertFalse(s.notificationsEnabled)
         assertTrue("Permission: denied" in toasts)
+    }
+
+    /** The switch follows what was allowed in Android's settings, but only when the user was sent there. */
+    @Test
+    fun `allowed in the Android settings switches the reminders on`() {
+        backend.permission = "granted"
+        vm.refresh()
+        assertFalse(s.notificationsEnabled)
+        backend.permission = "denied"
+        vm.onSystemSettingsOpened()
+        vm.refresh()
+        assertFalse(s.notificationsEnabled)
+        backend.permission = "granted"
+        vm.refresh()
+        assertTrue(s.notificationsEnabled)
+        assertEquals(listOf("Permission granted!"), toasts)
+        vm.setNotificationsEnabled(false)
+        vm.refresh()
+        assertFalse("only once", s.notificationsEnabled)
     }
 
     @Test

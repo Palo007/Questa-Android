@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,11 +71,10 @@ private const val REMINDER_ROWS_MS = 10_000L
  */
 @Composable
 /**
- * [onForceCron] (CR-KT-012): the "Simulate midnight rollover" debug button, now in Diagnostics.
  * [onRepairHistory] (CR-KT-022): the "Restore completion history" button, the manual re-run of
  * the one-shot event-log backfill.
  */
-fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Unit, onForceCron: () -> Unit = {}, onRepairHistory: () -> Unit = {}, lantern: @Composable () -> Unit = {}) {
+fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Unit, onRepairHistory: () -> Unit = {}, lantern: @Composable () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -81,8 +82,21 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     // Section keys for the open Save dialog: Android may end the app behind it.
     var pendingSave by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
 
+    val openNotificationSettings = {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            vm.onSystemSettingsOpened()
+        } catch (e: Exception) {
+            Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val prompt = remember { PermissionPrompt() }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        vm.onNotificationPermissionResult(granted)
+        if (!granted && prompt.wasNotShown(mayExplain(context), SystemClock.elapsedRealtime())) openNotificationSettings() // clock-ok:scheduler-debounce (time since the question)
+        else vm.onNotificationPermissionResult(granted)
     }
     // WP-8.15 (PX-90): Opti `faceFile` (PNG, JPEG or GIF).
     val avatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -100,14 +114,9 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            try {
-                // A file in cloud storage is downloaded first: not on the main thread.
-                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened") }
-                vm.beginImport(text)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Toast.makeText(context, "Import Error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            // A file in cloud storage is downloaded first: not on the main thread.
+            vm.importFile(withContext(Dispatchers.IO) { fileSize(context, uri) }) {
+                withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText().removePrefix("\uFEFF") } ?: throw java.io.IOException("The file could not be opened") }
             }
         }
     }
@@ -157,8 +166,16 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         }
         launch {
             vm.permissionRequests.collect {
-                if (Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                else vm.onNotificationPermissionResult(vm.state.value.notificationPermission == "granted")
+                when (vm.state.value.notificationPermission) {
+                    "granted" -> vm.onNotificationPermissionResult(true)
+                    // Never asked, or refused: only Android knows whether it still shows its question.
+                    "default" -> {
+                        prompt.asked(mayExplain(context), SystemClock.elapsedRealtime()) // clock-ok:scheduler-debounce
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    // Switched off in Android's own settings: there is no question for that.
+                    else -> openNotificationSettings()
+                }
             }
         }
         launch {
@@ -205,7 +222,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             // decorFitsSystemWindows = false lets safeDrawing see the real bars (same fix as DiagnosticsScreen):
             // with the default, Android 15+ drew the window under the nav bar and hid the version.
             Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(bottom = navBottom).padding(12.dp)) {
-                SettingsScreen(state, vm, route, onForceCron, onRepairHistory, lantern)
+                SettingsScreen(state, vm, route, onRepairHistory, lantern)
             }
         }
     } else {
@@ -260,6 +277,40 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             }
         }
     }
+}
+
+/** Android's own question "Allow notifications?": was it shown, or refused at once without a window? */
+internal class PermissionPrompt {
+    private var couldExplain = false
+    private var askedAt = Long.MIN_VALUE / 2
+
+    fun asked(mayExplain: Boolean, nowMs: Long) {
+        couldExplain = mayExplain
+        askedAt = nowMs
+    }
+
+    /**
+     * After two refusals Android answers "no" by itself. A window that the user waved away looks the
+     * same ([mayExplain] is false before and after), only no user is that fast.
+     */
+    fun wasNotShown(mayExplain: Boolean, nowMs: Long): Boolean = !couldExplain && !mayExplain && nowMs - askedAt < NO_WINDOW_MS
+
+    private companion object {
+        const val NO_WINDOW_MS = 1_000L
+    }
+}
+
+private fun mayExplain(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
+    OAuthBrowser.findActivity(context)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+
+/** The size of a picked file, or null when its app does not tell. */
+internal fun fileSize(context: Context, uri: Uri): Long? = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+        val i = c.getColumnIndex(OpenableColumns.SIZE)
+        if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i).takeIf { it > 0 } else null
+    }
+} catch (e: Exception) {
+    null
 }
 
 /**

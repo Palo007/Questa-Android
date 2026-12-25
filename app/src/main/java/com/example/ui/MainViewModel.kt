@@ -1041,18 +1041,6 @@ class MainViewModel(
     }
 
     /**
-     * The History tab's manual rollover. WP-8.10: it runs the one startDay path under
-     * [BootGate.dayMutex] (so it can open RYA and never bypasses the :2922 guard); on a day
-     * already crossed it is a no-op, as Opti's runCron.
-     */
-    fun forceCron() {
-        viewModelScope.launch {
-            // Not while the app waits for the first sync: a daily done on the other device would count as missed.
-            BootGate.dayMutex.withLock { if (!BootGate.pending.value) saving { openRyaLocked(BootGate.clock()) } }
-        }
-    }
-
-    /**
      * CR-KT-022: the Diagnostics manual re-run of the one-shot completion-history backfill
      * (the boot hook normally covers it). Idempotent -- a second run restores nothing -- and
      * reports the result as a toast.

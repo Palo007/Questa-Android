@@ -38,12 +38,14 @@ class LocalContent(private val repository: RpgRepository) {
             TaskEntity(id = "", type = "habit", title = "Eat Junk Food", notes = "Penalty for giving in to dark desires.", difficulty = "easy", createdAt = 0L, updatedAt = 0L),
             TaskEntity(id = "", type = "daily", title = "Morning Gym Routine", notes = "Maintain your physical power stat.", difficulty = "hard",
                 repeat = listOf(false, true, true, true, true, true, false), createdAt = 0L, updatedAt = 0L),
-            TaskEntity(id = "", type = "todo", title = "Slay Stage 2 Code Review", notes = "Complete the native Kotlin migration UI layer.", difficulty = "hard", createdAt = 0L, updatedAt = 0L),
+            TaskEntity(id = "", type = "todo", title = "Plan tomorrow's quests", notes = "Write down three things you want to get done.", difficulty = "easy", createdAt = 0L, updatedAt = 0L),
         )
 
-        /** The seed daily up to version 1.10: its days were one off (Sunday to Thursday). */
+        /** Seeds of older versions. The daily up to version 1.10: its days were one off (Sunday to Thursday). */
         private val OLD_SEED_TASKS: List<TaskEntity> = SEED_TASKS.filter { it.type == "daily" }
-            .map { it.copy(repeat = listOf(true, true, true, true, true, false, false)) }
+            .map { it.copy(repeat = listOf(true, true, true, true, true, false, false)) } +
+            // The seed to-do of the versions up to December 2026.
+            TaskEntity(id = "", type = "todo", title = "Slay Stage 2 Code Review", notes = "Complete the native Kotlin migration UI layer.", difficulty = "hard", createdAt = 0L, updatedAt = 0L)
 
         val SEED_REWARDS: List<RewardEntity> = listOf(
             RewardEntity(id = "", title = "Play 1 hour of Elden Ring", cost = 15.0, notes = "A fitting reward for a productive warrior.", createdAt = 0L, updatedAt = 0L),

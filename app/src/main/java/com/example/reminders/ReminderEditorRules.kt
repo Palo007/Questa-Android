@@ -93,6 +93,7 @@ object ReminderEditorRules {
     }
 
     const val PASSED_NOTICE = "Saved, but the reminder time has already passed"
+    const val NOTIFICATIONS_OFF_NOTICE = "Saved, but notifications are off: turn them on in Settings"
     private val ISO_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     /**
@@ -111,6 +112,13 @@ object ReminderEditorRules {
         if (prev != null && prev.enabled && prev.kind == "once" && prev.date == saved.date && prev.time == saved.time) return false
         val now = LocalNow.of(nowMs, tz)
         return "${saved.date} ${saved.time}" < "${now.dateDash} ${now.hhmm}"
+    }
+
+    /** True when the save switched the reminder on or changed when it rings. Other edits say nothing. */
+    fun setOrMoved(prev: ReminderSpec?, saved: ReminderSpec?): Boolean {
+        if (saved == null || !saved.enabled) return false
+        return prev == null || !prev.enabled || prev.kind != saved.kind || prev.time != saved.time ||
+            prev.date != saved.date || prev.days != saved.days
     }
 
     /**

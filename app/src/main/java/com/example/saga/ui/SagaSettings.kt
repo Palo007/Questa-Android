@@ -73,9 +73,7 @@ fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
             OptiButton("Save game to a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_export")) {
                 files.save()
             }
-            OptiButton("Load game from a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_import")) {
-                files.load()
-            }
+            SagaLoadButton(files.load)
             val copy by viewModel.lastCopy.collectAsStateWithLifecycle()
             copy?.let { c ->
                 val context = LocalContext.current.applicationContext
@@ -103,22 +101,31 @@ internal fun SagaCopyRow(copy: SafetyCopies.Copy, onGoBack: () -> Unit) {
         asking = true
     }
     if (!asking) return
-    // Only the look of IMPORT's question is used: the answer stays here.
-    val question = SettingsConfirm(
-        ConfirmOp.IMPORT, "Go back",
-        "Replace the game on this phone with the safety copy from $from? A copy of the present game is kept first.",
-    )
-    SettingsModalDialogs(
-        SettingsUiState(confirm = question),
-        object : SettingsActions {
-            override fun confirm(op: ConfirmOp) {
-                asking = false
-                onGoBack()
-            }
-
-            override fun dismissConfirm() {
-                asking = false
-            }
-        },
-    )
+    SagaQuestion("Go back", "Replace the game on this phone with the safety copy from $from? A copy of the present game is kept first.", { asking = false }) {
+        asking = false
+        onGoBack()
+    }
 }
+
+/** "Load game from a file". Asks first: the file replaces the present game. */
+@Composable
+internal fun SagaLoadButton(onLoad: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    OptiButton("Load game from a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_import")) {
+        asking = true
+    }
+    if (asking) SagaQuestion("Load game", "Replace the game on this phone with the game from a file? A copy of the present game is kept first.", { asking = false }) {
+        asking = false
+        onLoad()
+    }
+}
+
+/** Only the look of the Settings questions is used: the answer stays here. */
+@Composable
+private fun SagaQuestion(title: String, text: String, onNo: () -> Unit, onYes: () -> Unit) = SettingsModalDialogs(
+    SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text)),
+    object : SettingsActions {
+        override fun confirm(op: ConfirmOp) = onYes()
+        override fun dismissConfirm() = onNo()
+    },
+)

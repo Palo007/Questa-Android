@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
  * `quicklog/ShortcutPublisher.kt:16-94`.
  *
  * Owns only the dynamic shortcuts whose id starts with [PREFIX]; others are never touched.
- * - [AuthState.NOT_LINKED]: only "Connect Dropbox".
+ * - [AuthState.NOT_LINKED]: as LINKED (the taps count on this device); without any habit item "Connect Dropbox".
  * - [AuthState.RECONNECT_REQUIRED]: "Reconnect Dropbox" at rank 0, plus `MAX_ITEMS - 1` habit items.
  * - [AuthState.LINKED]: up to [MAX_ITEMS] habit items.
  *
@@ -66,14 +66,14 @@ object ShortcutPublisher {
         val dir: Int = 0,
     )
 
-    /** The Bubblewrap `desired` list (ShortcutPublisher.kt:33-40). */
+    /** The Bubblewrap `desired` list (ShortcutPublisher.kt:33-40), but with the habits also without Dropbox. */
     fun desired(auth: AuthState, habits: List<QuickLogHabit>?): List<Spec> {
-        if (auth == AuthState.NOT_LINKED) return listOf(connectSpec(false))
         val broken = auth == AuthState.RECONNECT_REQUIRED
         val named = (habits ?: emptyList()).map { it.copy(title = shortcutTitle(it)) }
         val items = pickShortcutItems(named, if (broken) MAX_ITEMS - 1 else MAX_ITEMS)
             .mapIndexed { i, item -> habitSpec(item, i + if (broken) 1 else 0) }
-        return if (broken) listOf(connectSpec(true)) + items else items
+        if (broken) return listOf(connectSpec(true)) + items
+        return if (auth == AuthState.NOT_LINKED && items.isEmpty()) listOf(connectSpec(false)) else items
     }
 
     /** Bubblewrap ShortcutPublisher.kt:43. */
@@ -114,7 +114,7 @@ object ShortcutPublisher {
 
     private suspend fun publishLocked(app: Context, auth: AuthState, all: List<QuickLogHabit>?, sigStore: SigStore) {
         // First: whether the menu itself changes says nothing about the pinned items.
-        if (auth == AuthState.LINKED && all != null) {
+        if (auth != AuthState.RECONNECT_REQUIRED && all != null) {
             try { updatePinned(app, all) } catch (e: Exception) { android.util.Log.w("QuestaQuickLog", "pinned shortcuts failed", e) }
         }
         val specs = desired(auth, all)

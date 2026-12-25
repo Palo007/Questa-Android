@@ -114,13 +114,16 @@ import com.example.data.local.entities.ReminderSpec
 import com.example.data.local.entities.TagEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.launcher.QuickLogShortcutEditor
+import com.example.reminders.PrefNotificationGate
 import com.example.reminders.ReminderEditorRules
 import com.example.reminders.SystemReminderClock
 import com.example.ui.attachments.AttachmentStrip
 import com.example.ui.attachments.LocalAttachmentRepository
 import com.example.ui.gestures.PasteParse
 import com.example.ui.gestures.reorderMove
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.detectReorder
 import org.burnoutcrew.reorderable.rememberReorderableLazyListState
@@ -287,6 +290,15 @@ fun TaskEditSheet(
         )
         if (ReminderEditorRules.savedTooLate(task?.reminders?.firstOrNull(), reminders.firstOrNull(), task?.done == true, nowMs)) {
             Toast.makeText(appContext, ReminderEditorRules.PASSED_NOTICE, Toast.LENGTH_LONG).show()
+        } else if (!(type == "todo" && task?.done == true) &&
+            ReminderEditorRules.setOrMoved(task?.reminders?.firstOrNull(), reminders.firstOrNull())
+        ) {
+            // The sheet closes now, so its own scope would end before the answer.
+            MainScope().launch {
+                if (!PrefNotificationGate.forApp(appContext).canNotify()) {
+                    Toast.makeText(appContext, ReminderEditorRules.NOTIFICATIONS_OFF_NOTICE, Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val cancelNow: () -> Unit = { if (isDirtyNow()) showDiscardConfirm = true else onDismiss() }

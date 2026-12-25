@@ -55,6 +55,15 @@ class LocalContentSeedTest : Wp89TestBase() {
         assertTrue(content(d).isEffectivelyEmpty())
     }
 
+    /** Up to December 2026 the seed to-do was a different one. */
+    @Test fun theSeedTodoOfOlderVersions_isEmptyToo() = runBlocking {
+        val d = seeded()
+        val todo = d.repository.getAllTasksSync().first { it.type == "todo" }
+        assertEquals("Plan tomorrow's quests", todo.title)
+        d.repository.insertTask(todo.copy(title = "Slay Stage 2 Code Review", notes = "Complete the native Kotlin migration UI layer.", difficulty = "hard"))
+        assertTrue(content(d).isEffectivelyEmpty())
+    }
+
     @Test fun oneTap_isNotEmpty() = runBlocking {
         val d = seeded()
         val habit = d.repository.getAllTasksSync().first { it.type == "habit" }

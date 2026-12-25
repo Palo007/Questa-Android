@@ -283,9 +283,9 @@ private fun starterTasks(createdAt: Long, updatedAt: Long): List<TaskEntity> = l
   TaskEntity(
     id = UUID.randomUUID().toString(),
     type = "todo",
-    title = "Slay Stage 2 Code Review",
-    notes = "Complete the native Kotlin migration UI layer.",
-    difficulty = "hard",
+    title = "Plan tomorrow's quests",
+    notes = "Write down three things you want to get done.",
+    difficulty = "easy",
     createdAt = createdAt,
     updatedAt = updatedAt
   )

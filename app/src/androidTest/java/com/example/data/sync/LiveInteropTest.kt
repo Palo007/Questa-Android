@@ -36,7 +36,8 @@ import java.util.TimeZone
 /**
  * WP-8.12 live gate, phone side (§6.2 scenarios 1-17). NOT part of any automatic run: it does
  * nothing unless the instrumentation arguments `live=yes`, `scenario=N` and `step=<op>` are all
- * passed. tools/live/run_live.mjs drives it one step at a time; see plans/stage8/WP-8.12_RUN_SHEET.md.
+ * passed, one step at a time; see plans/stage8/WP-8.12_RUN_SHEET.md. Its PC side was tools/live
+ * (removed in December 2026, still in the git history).
  *
  * Token rule (D30, WP-8.12 safety): this class never reads, holds, logs or writes a Dropbox token.
  * Every Dropbox call is made by the app's own engines ([SyncManager], [ForceOpsEngine],

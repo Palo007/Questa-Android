@@ -99,8 +99,13 @@ object ReminderEngine {
         slotKey(r, LocalNow.of(nowMs, tz))
 
     /** app.js:2082 `reminderAppliesToday`. */
-    fun appliesToday(t: TaskEntity, r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): Boolean =
-        appliesOn(t, r, LocalNow.of(nowMs, tz)) && r.lastFiredKey != fireKey(r, nowMs, tz)
+    fun appliesToday(t: TaskEntity, r: ReminderSpec, nowMs: Long, tz: TimeZone = TimeZone.getDefault()): Boolean {
+        val now = LocalNow.of(nowMs, tz)
+        // A daily ticked on this day needs no reminder. A tick left from an earlier day, before the new
+        // day has started, still rings. Same rule: app.js reminderAppliesToday.
+        val ticked = t.type == "daily" && t.done && ((t.doneDay ?: 0) == 0 || t.doneDay.toString() == now.dateCompact)
+        return !ticked && appliesOn(t, r, now) && r.lastFiredKey != fireKey(r, nowMs, tz)
+    }
 
     /** [appliesToday] for any local day, without the "already fired" part. */
     private fun appliesOn(t: TaskEntity, r: ReminderSpec, now: LocalNow): Boolean {

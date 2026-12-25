@@ -62,8 +62,16 @@ internal abstract class PublisherTestBase {
 @Config(sdk = [34], application = Application::class)
 internal class ShortcutPublisherStatesTest : PublisherTestBase() {
 
-    @Test fun notLinked_onlyConnect_longLabel_opensSettingsDropbox() {
+    /** Questa works without Dropbox, so its shortcuts do too. */
+    @Test fun notLinked_theSameHabitItemsAsLinked() {
+        publish(AuthState.LINKED, SCRIPT_HABITS)
+        val linked = menu()
         publish(AuthState.NOT_LINKED, SCRIPT_HABITS)
+        assertEquals(linked, menu())
+    }
+
+    @Test fun notLinked_noHabitItems_onlyConnect_longLabel_opensSettingsDropbox() {
+        publish(AuthState.NOT_LINKED, listOf(qh("h1", "H1")))
         assertEquals(listOf("0:ql-connect=Connect Dropbox"), menu())
         val s = dynamic().single()
         assertEquals("Connect Dropbox for quick log", s.longLabel)
@@ -94,7 +102,7 @@ internal class ShortcutPublisherStatesTest : PublisherTestBase() {
 
     @Test fun stateChanges_removeStaleItems() {
         publish(AuthState.LINKED, SCRIPT_HABITS)
-        publish(AuthState.NOT_LINKED, SCRIPT_HABITS)
+        publish(AuthState.NOT_LINKED, emptyList())
         assertEquals(listOf("0:ql-connect=Connect Dropbox"), menu())
         publish(AuthState.LINKED, listOf(qh("h4", "H4", 1)))
         assertEquals(listOf("0:ql-h-h4=+1 H4"), menu())
@@ -229,9 +237,15 @@ internal class OrphanDisableTest : PublisherTestBase() {
         verify(exactly = 0) { ShortcutManagerCompat.disableShortcuts(any(), any(), any<CharSequence>()) }
     }
 
-    @Test fun notLinkedOrReconnect_neverDisables() {
+    /** Without Dropbox the habit items work too, so a deleted habit is greyed out there as well. */
+    @Test fun notLinked_deletedHabit_pinnedItemDisabled() {
+        stubPinned("ql-h-h1", "ql-h-gone")
+        publish(AuthState.NOT_LINKED, listOf(qh("h1", "H1", 1)))
+        verify(exactly = 1) { ShortcutManagerCompat.disableShortcuts(any(), listOf("ql-h-gone"), "Habit no longer in Questa") }
+    }
+
+    @Test fun reconnect_neverDisables() {
         stubPinned("ql-h-gone")
-        publish(AuthState.NOT_LINKED, emptyList())
         publish(AuthState.RECONNECT_REQUIRED, emptyList())
         verify(exactly = 0) { ShortcutManagerCompat.disableShortcuts(any(), any(), any<CharSequence>()) }
     }

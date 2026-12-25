@@ -14,7 +14,8 @@ import java.util.TimeZone
  * For every task and every reminder: `due` -> post the normal payload; else `missed` -> post the
  * "Missed at HH:MM - " payload; then set `lastFiredKey = fireKey(r, now)` (no updatedAt bump). When
  * today has nothing to show, the newest slot of an earlier day since the last check is shown once.
- * The gate (notifications allowed) closed -> nothing fires and nothing is marked.
+ * The gate (notifications allowed) closed -> nothing fires and nothing is marked. Tracking paused ->
+ * nothing fires, and the slots of that time don't come later; the synced fire key stays as it was.
  *
  * "Already shown" = the fire key, or this phone's own note in [memory] (a sync can bring the task back
  * with an older fire key). One process-wide mutex keeps two checks from both posting the same slot.
@@ -25,7 +26,8 @@ class ReminderChecker(
     private val notifier: ReminderNotifier,
     private val gate: NotificationGate,
     private val memory: ReminderMemory,
-    private val tz: () -> TimeZone = { TimeZone.getDefault() }
+    private val tz: () -> TimeZone = { TimeZone.getDefault() },
+    private val paused: suspend () -> Boolean = { false },
 ) {
     /**
      * Returns how many notifications were posted. A slot at most [lateOkMin] minutes old gets the
@@ -38,7 +40,7 @@ class ReminderChecker(
         var fired = 0
         var complete = true
         if (gate.canNotify()) {
-            val pass = Pass(nowMs, nowWall, zone, lateOkMin, memory.lastCheck(), notes)
+            val pass = Pass(nowMs, nowWall, zone, lateOkMin, memory.lastCheck(), notes, paused())
             for (t in loadTasks()) {
                 t.reminders.orEmpty().forEachIndexed { idx, r ->
                     try {
@@ -65,6 +67,7 @@ class ReminderChecker(
         val lateOkMin: Int,
         val lastCheck: Long?,
         val notes: MutableSet<String>,
+        val paused: Boolean,
     ) {
         /** True when a notification was posted. */
         suspend fun check(t: TaskEntity, idx: Int, r: ReminderSpec): Boolean {
@@ -73,12 +76,19 @@ class ReminderChecker(
             if (ref + today in notes) return false
             val due = ReminderEngine.isDue(t, r, nowMs, zone)
             if (due || ReminderEngine.isMissed(t, r, nowMs, zone)) {
+                // Tracking is paused: stay silent, and don't show this slot later either.
+                if (paused) {
+                    memory.addFired(ref + today)
+                    notes += ref + today
+                    return false
+                }
                 val time = ReminderEngine.parseTime(r.time.orEmpty())
                 val late = time == null || nowWall / MINUTE_MS % MINUTES_PER_DAY - (time.first * 60 + time.second) > lateOkMin
                 post(ReminderEngine.payload(t, r, missed = !due && late), t, r, ref + today)
                 repository.markFired(t.id, idx, today)
                 return true
             }
+            if (paused) return false
             val slot = ReminderEngine.missedEarlierSlot(t, r, lastCheck, nowMs, zone) ?: return false
             val note = ref + ReminderEngine.slotKey(r, ReminderEngine.localAt(slot))
             if (note in notes) return false

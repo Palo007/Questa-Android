@@ -46,18 +46,6 @@ class ColdStartRolloverOnceTest : RyaTestBase() {
         assertEquals("20260925", char().lastCron)
     }
 
-    /** The "Simulate midnight rollover" button while the app waits for the first sync. */
-    @Test fun forceCron_beforeTheGate_doesNothing() = runBlocking {
-        seedChar(); seedDaily("d1", done = true)
-        val vm = newVm()
-        BootGate.bootStartDay(configured = true, barrierDone = true)
-        assertTrue(BootGate.pending.value)
-        vm.forceCron()
-        delay(300); awaitDayMutex()
-        assertEquals(0, cronRuns())
-        assertNull(vm.rya.value)
-    }
-
     @Test fun c2_missed_ryaOnceAfterGate_cronOnlyAfterConfirm() = runBlocking {
         seedChar(); seedDaily("d1")
         val vm = newVm(); val opens = countOpens(vm)

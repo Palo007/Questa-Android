@@ -34,7 +34,7 @@ data class SettingsConfirm(
     val no: String = "Cancel",
 )
 
-enum class ConfirmOp { DISCONNECT, FORCE_PUSH, FORCE_PULL, FORCE_PUSH_EVENTS, CONNECT_FORCE_PUSH, RESET, FIRST_CONNECT_PUSH, IMPORT }
+enum class ConfirmOp { DISCONNECT, FORCE_PUSH, FORCE_PULL, FORCE_PUSH_EVENTS, CONNECT_FORCE_PUSH, RESET, FIRST_CONNECT_PUSH, IMPORT, IMPORT_LARGE, SHARED_SAVED }
 
 /** Opti `alertDialog(title, text)`: one "OK" button. */
 /** [summary]: Opti `eventImportSummaryHTML` table under the text (import dialogs only). */
@@ -168,6 +168,20 @@ object SettingsTexts {
     const val CONNECT_PUSH_TEXT = "This connects to Dropbox and IMMEDIATELY overwrites the remote backup with THIS device's data, skipping the normal merge. Anything already saved in Dropbox will be permanently lost. This cannot be undone."
     const val RESET_TITLE = "Reset Everything"
     const val RESET_TEXT = "Erase ALL progress on this device, The Lantern Road included? This cannot be undone."
+
+    const val SHARED_TITLE = "Did the backup file save?"
+    const val SHARED_TEXT = "Look where you sent the file. Tap Yes only if it is there. Until then Questa keeps reminding you to back up."
+
+    /** Opti IMPORT_LARGE_WARN_BYTES and its question. */
+    const val IMPORT_LARGE_BYTES = 8L * 1024 * 1024
+    const val IMPORT_LARGE_TITLE = "Large backup"
+    fun importLargeText(bytes: Long): String =
+        "This backup is large (" + String.format(java.util.Locale.US, "%.1f", bytes / (1024.0 * 1024)) +
+            " MB). Import may be slow or fail on this phone. Continue?"
+
+    /** Opti _toastForceResult. */
+    const val FORCE_PUSH_DONE = "Dropbox now matches this device"
+    const val FORCE_PULL_DONE = "This device now matches Dropbox"
 
     const val FC_TITLE = "First sync with this Dropbox"
     const val FC_PULL = "Pull from Dropbox (recommended) — replaces this device's data with the Dropbox copy (%1\$d tasks, level %2\$d)."

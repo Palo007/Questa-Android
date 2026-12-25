@@ -26,6 +26,7 @@ import com.example.data.sync.SafetyCopies
 import com.example.saga.ui.HeroPage
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaCopyRow
+import com.example.saga.ui.SagaLoadButton
 import com.example.saga.ui.SagaScreen
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.chipText
@@ -229,6 +230,21 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_link_a_wit").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf<Pair<String, String?>>("a" to "wit"), picks)
+    }
+
+    @Test fun `loading a game from a file asks first`() {
+        var loads = 0
+        rule.setContent { Column { SagaLoadButton { loads++ } } }
+        rule.onNodeWithTag("lantern_import").performClick()
+        rule.onNodeWithTag("confirm_no").performClick()
+        rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
+        assertEquals("Cancel changes nothing", 0, loads)
+        rule.onNodeWithTag("lantern_import").performClick()
+        assertEquals("only asked", 0, loads)
+        rule.onNodeWithTag("confirm_yes").performClick()
+        rule.waitForIdle()
+        assertEquals(1, loads)
+        rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
     }
 
     @Test fun `going back to the safety copy asks first`() {

@@ -39,7 +39,6 @@ import java.util.concurrent.TimeUnit
 object QuickLog {
     const val SRC = "android-shortcut"
     const val NO_HABIT = "Quick log: this item has no habit. Remove it and add it again."
-    const val LOGGED_CONNECT = "Logged. Connect Dropbox to sync."
     const val LOGGED_RECONNECT = "Logged. Reconnect Dropbox to sync."
 
     fun logged(title: String, dir: Int): String = if (dir == -1) "$title −1 logged ✓" else "$title +1 logged ✓"
@@ -49,9 +48,9 @@ object QuickLog {
     /** The toast for [r] (null = the apply threw). */
     fun message(r: TapResult?, auth: AuthState, title: String, dir: Int): String = when (r) {
         TapResult.APPLIED, TapResult.ALREADY_APPLIED, TapResult.GATED -> when (auth) {
-            AuthState.NOT_LINKED -> LOGGED_CONNECT
             AuthState.RECONNECT_REQUIRED -> LOGGED_RECONNECT
-            AuthState.LINKED -> logged(title, dir)
+            // Questa works without Dropbox: nothing is missing then.
+            AuthState.NOT_LINKED, AuthState.LINKED -> logged(title, dir)
         }
         TapResult.EVENT_ONLY -> late(title)
         TapResult.UNKNOWN, TapResult.ERROR, null -> failed(title)

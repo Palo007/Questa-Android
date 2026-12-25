@@ -26,10 +26,7 @@ import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.ui.TaskEditSheet
 import com.example.ui.freshMainDispatcher
-import com.example.ui.settings.DiagnosticsDialog
-import com.example.ui.settings.DiagnosticsView
 import com.example.ui.settings.FeedFilters
-import com.example.ui.settings.SettingsActions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -198,14 +195,6 @@ class ActivityScreenTest {
         rule.setContent { TaskEditSheet(task = null, onDismiss = {}, onHistory = {}, onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }) }
         rule.waitForIdle()
         rule.onNodeWithTag("edit_history_row").assertDoesNotExist()
-    }
-
-    @Test fun `diagnostics holds the midnight rollover button`() {
-        var ran = false
-        rule.setContent { DiagnosticsDialog(DiagnosticsView(emptyList(), emptyList(), "d.json"), object : SettingsActions {}, onForceCron = { ran = true }) }
-        rule.waitForIdle()
-        rule.onNodeWithTag("force_cron_button").performClick()
-        assertTrue(ran)
     }
 
     @Test fun `another page starts at its first row`() {

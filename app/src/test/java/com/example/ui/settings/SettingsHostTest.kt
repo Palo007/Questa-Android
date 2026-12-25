@@ -5,10 +5,13 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +24,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.AppBootQuiesce
 import com.example.QuestaApplication
 import com.example.data.attachments.AttachmentRepositoryImpl
+import com.example.data.local.AppDatabase
+import com.example.reminders.PrefsReminderMemory
+import com.example.reminders.ReminderChecker
+import com.example.reminders.ReminderRepository
+import com.example.reminders.ReminderRuntime
 import com.example.ui.freshMainDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -34,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
@@ -43,6 +52,7 @@ class OneFileProvider : ContentProvider() {
     lateinit var file: File
     val deleted = mutableListOf<String?>()
     var openedOnMain = false
+    var size: Long? = null
     override fun onCreate() = true
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (Looper.myLooper() == Looper.getMainLooper()) openedOnMain = true
@@ -52,7 +62,8 @@ class OneFileProvider : ContentProvider() {
         if (method == "android:deleteDocument") deleted += method
         return Bundle()
     }
-    override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): Cursor? = null
+    override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): Cursor? =
+        size?.let { MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf(it)) } }
     override fun getType(uri: Uri): String? = "application/json"
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
@@ -95,6 +106,47 @@ class SaveFileTest {
         runBlocking { saveFile(context, uri, "Saved") { throw IOException("no space") } }
         assertTrue(provider.deleted.isEmpty())
         assertEquals("good old backup", provider.file.readText())
+    }
+
+    /** Some file apps answer 0 or -1 for "unknown": then the size is measured after reading. */
+    @Test fun aSizeOfZeroOrLess_isUnknown() {
+        for ((told, want) in listOf(null to null, -1L to null, 0L to null, 5L to 5L)) {
+            provider.size = told
+            assertEquals("told $told", want, fileSize(context, uri))
+        }
+    }
+}
+
+/** The slots of the pause are noted before it ends, or a late alarm would ring right after it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ResumeCheckTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Context>() as QuestaApplication
+    private val real = ReminderRuntime.provider
+
+    @Before fun setUp() = AppBootQuiesce.quiesce()
+    @After fun tearDown() { ReminderRuntime.provider = real; AppBootQuiesce.quiesce() }
+
+    @Test fun theCheckRuns_whileStillPaused_andOnlyThen() = runBlocking {
+        val pausedAtCheck = mutableListOf<Boolean>()
+        var fail = false
+        val built = ReminderRuntime.build(app)
+        val checker = ReminderChecker(
+            loadTasks = { pausedAtCheck += app.repository.pauseState().paused; if (fail) throw IOException("db"); emptyList() },
+            repository = ReminderRepository(AppDatabase.getDatabase(app)),
+            notifier = { }, gate = { true }, memory = PrefsReminderMemory(app),
+        )
+        ReminderRuntime.provider = { ReminderRuntime(AppDatabase.getDatabase(app).taskDao(), built.scheduler, checker) }
+        val backend = AppSettingsBackend(app)
+        backend.setPaused(true)
+        assertTrue(pausedAtCheck.isEmpty())
+        backend.setPaused(false)
+        assertEquals(listOf(true), pausedAtCheck)
+        assertFalse(app.repository.pauseState().paused)
+        backend.setPaused(true)
+        fail = true
+        backend.setPaused(false)
+        assertFalse("a failed check does not keep the pause", app.repository.pauseState().paused)
     }
 }
 
@@ -159,6 +211,21 @@ class SettingsHostResumeTest {
         rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
         rule.waitForIdle()
         assertEquals(true, vm.state.value.exactAlarmsAllowed)
+        vm.viewModelScope.cancel()
+    }
+
+    /** Notifications switched off in Android itself: there is no question for that, only its settings. */
+    @Test fun requestPermission_whenSwitchedOffInAndroid_opensItsSettings() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val backend = FakeSettingsBackend().apply { permission = "denied" }
+        val vm = SettingsViewModel(backend)
+        rule.setContent { SettingsHost(vm, SettingsRoute.Root, onClose = {}) }
+        rule.waitForIdle()
+        rule.runOnIdle { vm.requestNotificationPermission() }
+        rule.waitForIdle()
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened.action)
+        assertEquals(app.packageName, opened.getStringExtra(Settings.EXTRA_APP_PACKAGE))
         vm.viewModelScope.cancel()
     }
 

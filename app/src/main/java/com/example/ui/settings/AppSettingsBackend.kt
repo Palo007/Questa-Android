@@ -38,8 +38,11 @@ import com.example.data.sync.events.DataStoreEvtCfgStore
 import com.example.data.sync.syncDataStore
 import com.example.reminders.AndroidReminderNotifier
 import com.example.reminders.ReminderPayload
+import com.example.reminders.ReminderRuntime
+import com.example.reminders.logReminderFailure
 import com.example.startup.StartupMigrations
 import com.example.ui.CardPrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -153,7 +156,18 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         prefs.edit { it[SyncKeys.NOTIFICATIONS_ENABLED] = on }
     }
 
-    override suspend fun setPaused(on: Boolean) = repo.setPause(on)
+    override suspend fun setPaused(on: Boolean) {
+        // The slots up to now belong to the pause: noted now, so none of them comes right after it.
+        // Same rule: app.js setPause.
+        if (!on && repo.pauseState().paused) try {
+            ReminderRuntime.provider(app).run { checker.checkReminders(clock.nowMs()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logReminderFailure("reminder check before the end of the pause failed", e)
+        }
+        repo.setPause(on)
+    }
     override suspend fun firstConnectPreview(): FirstConnectPreview = app.firstConnect.firstConnectPreview()
     override suspend fun resolveFirstConnect(c: FirstConnectChoice): SyncResult = app.firstConnect.resolveFirstConnect(c)
     override suspend fun resetEverything() {

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
  * `Application.onCreate` (8.I patch I-2) on every process start, including a QuickLogActivity cold
  * start. It must never break the app launch.
  *
- * Order: [StartupBarrier.await] (R15), publish the menu (a fresh install gets "Connect Dropbox"),
+ * Order: [StartupBarrier.await] (R15), publish the menu (a fresh install without habit items gets "Connect Dropbox"),
  * start the Room observer that republishes on every habit or auth change (PX-80: replaces
  * Bubblewrap's 6 h `ShortcutRefreshWorker`, O4), then enqueue a sync when linked
  * and taps are waiting (Bubblewrap: `if (InboxStore.count() > 0) InboxUploadWorker.enqueue`).

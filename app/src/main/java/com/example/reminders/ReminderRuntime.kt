@@ -60,7 +60,8 @@ class ReminderRuntime(
                 repository = ReminderRepository(AppDatabase.getDatabase(app)),
                 notifier = AndroidReminderNotifier(app),
                 gate = PrefNotificationGate.forApp(app), // WP-8.14: Opti's notificationsEnabled pref
-                memory = PrefsReminderMemory(app)
+                memory = PrefsReminderMemory(app),
+                paused = { AppDatabase.getDatabase(app).syncPrefsDao().get()?.paused == true },
             )
             return ReminderRuntime(dao, ReminderScheduler(app, am), checker)
         }
