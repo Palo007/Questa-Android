@@ -160,8 +160,9 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
         app.resetEngine.resetEverything()
         avatar.remove() // Opti S.char.faceImg: part of the character
         // Last, as in the web app: until here a failure left them for a restore.
-        AttachmentRepositoryImpl.impl(app).clearLocal()
-        withContext(Dispatchers.IO) { app.safetyCopies.clear() }
+        val pictures = AttachmentRepositoryImpl.impl(app).clearLocal()
+        val copies = withContext(Dispatchers.IO) { app.gameCopies.clear() and app.safetyCopies.clear() }
+        if (!pictures || !copies) error("some old pictures or safety copies could not be deleted")
     }
 
     override fun postTestNotification() {
