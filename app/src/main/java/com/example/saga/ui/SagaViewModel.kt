@@ -35,15 +35,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * State and actions of The Lantern Road. While the switch is off nothing is loaded, the game
@@ -85,6 +87,12 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
     val tags: StateFlow<List<TagEntity>> = app.repository.allTags
         .catch { Log.w(TAG, "tags failed", it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), emptyList())
+
+    /** The last game that was replaced, or null. */
+    val lastCopy: StateFlow<SafetyCopies.Copy?> = flow { emitAll(app.gameCopies.latest) }
+        .flowOn(Dispatchers.IO)
+        .catch { Log.w(TAG, "reading the safety copies failed", it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), null)
 
     init {
         // Lines typed for the old game must not turn up in the new one.
@@ -165,25 +173,28 @@ class SagaViewModel(private val app: QuestaApplication) : ViewModel() {
         }
     }
 
-    fun importFrom(uri: Uri, onDone: (Boolean) -> Unit) {
+    fun importFrom(uri: Uri, onDone: (Boolean) -> Unit) = replaceGame(onDone) {
+        val input = app.contentResolver.openInputStream(uri) ?: error("no input stream")
+        input.use { it.bufferedReader().readText() }
+    }
+
+    /** Goes back to the game in [copy]. The one it replaces becomes the newest copy. */
+    fun goBackTo(copy: SafetyCopies.Copy, onDone: (Boolean) -> Unit) = replaceGame(onDone) { copy.file.readText() }
+
+    private fun replaceGame(onDone: (Boolean) -> Unit, read: () -> String) {
         viewModelScope.launch {
             var ok = false
-            if (enabled.value) guard("loading the file") {
-                val text = withContext(Dispatchers.IO) {
-                    val input = app.contentResolver.openInputStream(uri) ?: error("no input stream")
-                    input.use { it.bufferedReader().readText() }
-                }
+            if (enabled.value) guard("loading a game") {
+                val text = withContext(Dispatchers.IO) { read() }
                 ok = withContext(Dispatchers.Default) {
-                    repository().importSave(text) { old -> keepCopy(old) }.also { if (it) repository().collectEmbers() }
+                    repository().importSave(text) { old -> app.gameCopies.save(ofDropbox = false, old) }
                 }
             }
+            // On its own: the game is loaded, also when this fails.
+            if (ok) guard("counting the finished tasks") { withContext(Dispatchers.Default) { repository().collectEmbers() } }
             onDone(ok)
         }
     }
-
-    /** The game that a loaded file replaces, next to the app's own safety copies (so it is in no cloud backup). */
-    private fun keepCopy(save: String) =
-        SafetyCopies(File(app.filesDir, "safety/game"), app.repository::physicalNow).save(ofDropbox = false, save)
 
     private suspend fun repository(): SagaRepository = loading.withLock {
         loaded.value ?: withContext(Dispatchers.IO) {

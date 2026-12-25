@@ -88,6 +88,8 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
     // WP-8.9 engines (W4 close). UI consumers are 8.14's; the OAuth return uses [forceOps].
     lateinit var safetyCopies: SafetyCopies
         private set
+    /** Games of The Lantern Road that another one replaced (inside the folder of [safetyCopies], so in no cloud backup). Not on the main thread. */
+    val gameCopies: SafetyCopies by lazy { SafetyCopies(File(filesDir, "safety/game"), { PhysicalClock.nowMs() }) } // clock-ok:backup-local-stamp
     lateinit var forceOps: ForceOpsEngine
         private set
     lateinit var firstConnect: FirstConnect
