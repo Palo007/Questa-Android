@@ -82,7 +82,10 @@ internal object ImportStamper {
         if (Section.CHAR in keys) (next["char"] as? JsonObject)?.let {
             val goneAt = gone[CharTiebreak.CHAR_MARK]
             // Newer than the mark: that can be ahead of this clock.
-            if (wins || (goneAt != null && goneAt >= Js.num(it["updatedAt"]))) out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), (goneAt ?: 0.0).toLong() + 1))))
+            if (wins || (goneAt != null && goneAt >= Js.num(it["updatedAt"]))) {
+                val c = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), (goneAt ?: 0.0).toLong() + 1))))
+                out["char"] = if (wins) laterThan(live["char"], c, now) else c
+            }
         }
         return JsonObject(out)
     }
@@ -135,7 +138,8 @@ internal object ForcedStamper {
             val goneAt = (gone.values + rows(was?.get("deletions"))).filter { d -> idOf(d) == CharTiebreak.CHAR_MARK }
                 .maxOfOrNull { d -> Js.num(d["at"]).toLong() } ?: 0L
             if (changed || (!fresh && goneAt > 0L && goneAt >= Js.num(it["updatedAt"]).toLong())) {
-                out["char"] = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), goneAt + 1))))
+                val c = JsonObject(it + ("updatedAt" to JsonPrimitive(maxOf(now(), goneAt + 1))))
+                out["char"] = if (changed && !fresh) laterThan(old, c, now) else c
             }
         }
         (mine["pause"] as? JsonObject)?.let {
@@ -176,6 +180,12 @@ internal object ForcedStamper {
     }
 
     private fun same(a: JsonElement?, b: JsonElement?) = b != null && StableJson.deepEqual(a, b)
+}
+
+/** [c] from before the last rebirth of [was] counts as a newer one, or the other devices would keep that class. */
+private fun laterThan(was: JsonElement?, c: JsonObject, now: () -> Long): JsonObject {
+    val born = CharTiebreak.reborn(was as? JsonObject)
+    return if (born > CharTiebreak.reborn(c)) JsonObject(c + (CharTiebreak.REBORN to JsonPrimitive(maxOf(now(), born + 1)))) else c
 }
 
 private fun rows(e: JsonElement?): List<JsonObject> = (e as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()

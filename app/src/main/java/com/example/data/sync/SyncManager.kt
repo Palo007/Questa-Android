@@ -347,11 +347,11 @@ class SyncManager(
         const val CONFLICT_MESSAGE = "sync conflict — retry later"
 
         /** WP-8.1 (D7): the round's error text when the interlock refuses the linked account. */
-        const val INTERLOCK_REFUSED_MESSAGE = 
+        const val INTERLOCK_REFUSED_MESSAGE =
             "Sync is locked in this test build, so it cannot touch real data. Nothing was sent. See \"Test builds\" in the README."
 
         /** KT-61 (fix plan P9): shown when the interlock refuses an account at connect. */
-        const val CONNECT_REFUSED_MESSAGE = 
+        const val CONNECT_REFUSED_MESSAGE =
             "Not connected: this test build is locked, so it cannot touch real data. Your Dropbox is fine. See \"Test builds\" in the README."
         /** Shown when a connect with a code could not finish; [reason] is never a token or code. */
         fun connectFailedMessage(reason: String?): String =

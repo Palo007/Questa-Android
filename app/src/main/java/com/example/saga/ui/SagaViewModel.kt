@@ -18,10 +18,12 @@ import com.example.saga.SagaRepository
 import com.example.saga.SagaView
 import com.example.saga.SagaWrites
 import com.example.saga.SharedSaga
+import com.example.ui.SAVE_FAILED_TOAST
 import com.example.ui.settings.saveFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -173,6 +175,19 @@ class SagaViewModel(
     fun finishScene() = act("finishing a scene") { it.finishScene() }
 
     fun chooseClass(classId: String) = act("choosing a class") { it.chooseClass(classId) }
+
+    /** The Orb of Rebirth from the shop: also while the game is switched off. [say] gets what to tell the user. */
+    fun rebirth(cls: String, say: (String) -> Unit) {
+        viewModelScope.launch {
+            var said = SAVE_FAILED_TOAST
+            guard("the rebirth") {
+                // Finished also when the app is closed in the middle, like every purchase.
+                said = withContext(NonCancellable + Dispatchers.Default) { shared.get().rebirth(cls) }
+                if (enabled.value) afterAction()
+            }
+            say(said)
+        }
+    }
 
     fun linkTag(tagId: String, virtueId: String?) = act("linking a tag") { it.linkTag(tagId, virtueId) }
 

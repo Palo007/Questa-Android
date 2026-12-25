@@ -698,15 +698,17 @@ class OptiSnapshotMerger : SnapshotMerger {
         val b = base["char"].orEmptyObj()
         val l = local["char"].orEmptyObj()
         val r = remote["char"].orEmptyObj()
+        val last = CharTiebreak.lastBorn(l, r, goneAt)
         when (CharTiebreak.oneSided(b, l, r, ctx.futureCeil, goneAt)) {
             Side.BASE -> return b
-            Side.LOCAL -> return l
-            Side.REMOTE -> return r
+            Side.LOCAL -> return CharTiebreak.born(l, last)
+            Side.REMOTE -> return CharTiebreak.born(r, last)
             Side.BOTH_CHANGED -> Unit
         }
         // K3: merge()'s RAW device ids (a remote without deviceId gets no accumulation).
         val acc = CharAccumulate.accumulate(b, l, r, ctx.localDev, ctx.remoteDev)
-        fun over(w: JsonObject): JsonObject = if (acc != null) CharAccumulate.overlay(w, acc) else w
+        if (acc == null && last != null) return last // nothing to add up: else the old level could win
+        fun over(w: JsonObject): JsonObject = CharTiebreak.born(if (acc != null) CharAccumulate.overlay(w, acc) else w, last)
 
         val lUa = ClampPolicy.clampFutureD(l["updatedAt"], ctx.futureCeil)
         val rUa = ClampPolicy.clampFutureD(r["updatedAt"], ctx.futureCeil)

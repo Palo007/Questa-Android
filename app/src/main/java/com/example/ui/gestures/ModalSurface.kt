@@ -42,5 +42,7 @@ object ModalKeys {
     const val BULK_TAGS = "bulkTags"              // bulk tag sheet (bulk-select-v1)
     const val BULK_DIFF = "bulkDifficulty"        // bulk difficulty sheet (bulk-select-v1)
     const val SAGA = "saga"                      // The Lantern Road's full-screen page
+    /** The Orb of Rebirth's question. */
+    const val REBIRTH = "rebirth"
     const val BULK_DELETE = "bulkDelete"          // bulk delete dialog (bulk-select-v1)
 }

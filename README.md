@@ -8,7 +8,7 @@ An RPG-style habit &amp; task tracker for Android, built with Jetpack Compose an
 <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
 <a href="NOTICE"><img alt="Third-party notices" src="https://img.shields.io/badge/Third--party-notices-NOTICE-informational.svg"></a>
 <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2.10-7F52FF.svg">
-<img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B-3DDC84.svg">
+<img alt="Android" src="https://img.shields.io/badge/Android-API%2026%2B-3DDC84.svg">
 </p>
 
 ---
@@ -53,7 +53,8 @@ reproduction steps, and fixes that come with a test.
 - **Dailies, todos and habits** with streaks, difficulty tiers and counters.
 - **RPG framing** — a character with HP, XP, gold and levels that responds to
   how you are actually doing.
-- **Rewards** you can spend gold on.
+- **Rewards** you can spend gold on, potions, and an Orb of Rebirth (back to
+  level 1 with a new class).
 - **Custom metrics and saved views** to track whatever you care about.
 - **Dropbox sync** between devices, built on an event log with hybrid logical
   clocks and a three-way merge.

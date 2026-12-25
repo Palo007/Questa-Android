@@ -33,6 +33,7 @@ import com.example.saga.shared.embersOf
 import com.example.saga.shared.lanternZone
 import com.example.saga.shared.newGame
 import com.example.saga.shared.parseLantern
+import com.example.saga.shared.rebirth as rebirthOf
 import com.example.saga.shared.replaceWith
 import com.example.saga.shared.sorted
 import com.example.saga.shared.startOfDay
@@ -161,7 +162,7 @@ class SagaRepository(
         val (new, result) = counted(old, ownOnly = connected(), fitShade = old.local.known == null)
         store.write(old, new)
         // A class that could not be written at the load. Connected, the sync step does it.
-        if (!connected()) new.game?.story?.classId?.let { tryClass(it) }
+        if (!connected()) tryClass(new.game!!.story)
         collected(old.game!!, result)
     }
 
@@ -169,7 +170,7 @@ class SagaRepository(
     internal suspend fun countAll(stored: Stored, fitShade: Boolean): Stored = counted(stored, ownOnly = false, fitShade).first
 
     private suspend fun counted(old: Stored, ownOnly: Boolean, fitShade: Boolean): Pair<Stored, CountResult> {
-        val game = old.game!!
+        val game = reborn(old.game!!)
         if (ownOnly) deviceId = deviceIdNow()
         val pause = core.readSyncPrefs()
         val pausedNow = pause?.paused == true
@@ -185,6 +186,10 @@ class SagaRepository(
         val notes = strikeNotes(old.notes, game, result.game, events)
         return old.copy(game = result.game, local = local, notes = notes) to result
     }
+
+    /** With the class of the character's last rebirth: that may have been on another device. */
+    private suspend fun reborn(game: LanternGame): LanternGame =
+        RpgEngine.rebornAs(core.getCharacterSync())?.let { (at, cls) -> rebirthOf(game, cls, at) } ?: game
 
     private fun collected(before: LanternGame, result: CountResult): Collected {
         val report = result.report
@@ -520,7 +525,24 @@ class SagaRepository(
         if (openScene(story) != null || book.classInfo(classId) == null) return@withLock
         // Character first: if this is cut short, the choice is simply asked again.
         core.editCharacter { it.copy(cls = classId) }
-        store.write(old, old.copy(game = acted(game, story.copy(classId = classId)), local = old.local.played()))
+        store.write(old, old.copy(game = reborn(acted(game, story.copy(classId = classId))), local = old.local.played()))
+    }
+
+    /**
+     * The Orb of Rebirth: the character starts again at level 1 as [classId], and the story, if it has a class
+     * already, goes on with the new one. Works while the game is switched off too. Returns what to tell the user.
+     */
+    suspend fun rebirth(classId: String): String = mutex.withLock {
+        deviceId = deviceIdNow()
+        val (done, said) = core.rebirth(classId)
+        // When this fails, the next count does it.
+        if (done) logged("the class of the rebirth") {
+            val old = store.read()
+            val game = old.game?.takeUnless { old.broken || old.local.newer }
+            val next = game?.let { reborn(it) }
+            if (next != null && next !== game) store.write(old, old.copy(game = acted(next), local = old.local.played()))
+        }
+        said
     }
 
     suspend fun linkTag(tagId: String, virtueId: String?) = mutex.withLock {
@@ -615,7 +637,7 @@ class SagaRepository(
         // A merge that kept the own story leaves what was typed for it.
         if (!united || canonStory(game.story) != canonStory(own!!.story)) SagaWrites.noteReplaced()
         // The class belongs to the character row, which is not part of the save file.
-        game.story.classId?.let { tryClass(it) }
+        tryClass(game.story)
         true
     }
 
@@ -623,16 +645,20 @@ class SagaRepository(
      * The class of the game to the character. A new stamp only while connected: else this device's
      * old character would beat the newer one of the others at the next connect.
      */
-    internal suspend fun giveClass(classId: String) = core.changeClass(classId, stamp = connected())
+    internal suspend fun giveClass(story: LanternStory) {
+        story.classId?.let { core.changeClass(it, stamp = connected(), rebornAt = story.reborn?.first ?: 0L) }
+    }
 
     /** For after the game is stored: a failure must not undo that, the next count tries again. */
-    private suspend fun tryClass(classId: String) {
+    private suspend fun tryClass(story: LanternStory) = logged("the class") { giveClass(story) }
+
+    private suspend fun logged(what: String, write: suspend () -> Unit) {
         try {
-            giveClass(classId)
+            write()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("LanternRoad", "writing the class failed", e)
+            android.util.Log.w("LanternRoad", "writing $what failed", e)
         }
     }
 

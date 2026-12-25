@@ -624,7 +624,7 @@ class SagaRepositoryTest {
             tick = GlobalScope.launch(Dispatchers.IO) { core.editCharacter { it.copy(gold = it.gold + 10) } }
             withTimeoutOrNull(500) { tick!!.join() }
         }
-        watched.saga.giveClass("Warrior")
+        watched.saga.giveClass(held().game!!.story)
         tick!!.join()
         assertEquals("Warrior", character().cls)
         assertEquals(15.0, character().gold, 0.0)
@@ -728,5 +728,89 @@ class SagaRepositoryTest {
         log("new", "t1")
         SagaRepository(sagaDb, watched, book, { ZoneId.of("UTC") }, { 42L }).collectEmbers()
         assertEquals(SagaEngine.GIFT_EMBERS + 1, embers())
+    }
+
+    private fun held() = runBlocking { LanternStore(sagaDb).read() }
+
+    @Test
+    fun `rebirth resets the character and gives the story the new class`() = runBlocking {
+        throughPrologue()
+        core.insertCharacter(character().copy(lvl = 42, xp = 50, hp = 20.0, gold = 300.5))
+        val was = held()
+        assertEquals("Reborn: level 1, Bard", saga.rebirth("Bard"))
+        val c = character()
+        assertEquals(listOf<Any>("Bard", 1, 0, 50.0, 200.5, 25), listOf<Any>(c.cls, c.lvl, c.xp, c.hp, c.gold, c.mp))
+        val now = held()
+        assertEquals("Bard", now.game!!.story.classId)
+        assertEquals("Bard", now.game!!.story.reborn!!.second)
+        assertTrue("a step of this device", now.game!!.story.at > was.game!!.story.at)
+        assertEquals("a sync sees it", was.local.playSeq + 1, now.local.playSeq)
+        val same = now.game!!.story.copy(at = was.game!!.story.at, dev = was.game!!.story.dev, classId = was.game!!.story.classId, reborn = null)
+        assertEquals("the story goes on where it was", was.game!!.story, same)
+        val bought = coreDb.eventLogDao().getLogsSinceSync(0L).single { it.taskTitle == "Orb of Rebirth" }
+        assertEquals("purchase", bought.kind)
+        assertEquals(100.0, bought.cost!!, 0.0)
+        assertEquals("""{"effect":"From level 42 to level 1, Bard"}""", bought.payloadJson)
+    }
+
+    @Test
+    fun `a rebirth that cannot be paid changes nothing`() = runBlocking {
+        throughPrologue()
+        val was = character() to held().game
+        assertEquals("Not enough gold", saga.rebirth("Bard"))
+        assertEquals(was, character() to held().game)
+    }
+
+    @Test
+    fun `rebirth without a game makes none, and before the class is chosen the story still asks`() = runBlocking {
+        core.insertCharacter(character().copy(gold = 500.0))
+        saga.rebirth("Bard")
+        assertEquals("Bard", character().cls)
+        assertNull(held().game)
+        saga.collectEmbers()
+        saga.rebirth("Mage")
+        assertEquals("Mage", character().cls)
+        assertNull(held().game!!.story.classId)
+        assertNull(held().game!!.story.reborn)
+    }
+
+    @Test
+    fun `rebirth keeps the character above a deletion mark that lies ahead`() = runBlocking {
+        val mark = core.hlcClock.now() + 3_600_000L
+        core.insertTombstone(TombstoneEntity("char", mark))
+        core.insertCharacter(character().copy(gold = 500.0, updatedAt = mark + 1))
+        saga.rebirth("Bard")
+        assertTrue(character().updatedAt > mark)
+    }
+
+    @Test
+    fun `the classes of the orb are those of the story`() {
+        val real = SagaContent.load(
+            java.io.File("src/main/assets/${SagaContent.DIR}").listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }.map { it.readText() }
+        )
+        assertEquals(real.classes.map { it.id to it.virtue }.toSet(), com.example.data.RpgEngine.Rebirth.CLASSES.map { it.first to it.second.lowercase() }.toSet())
+    }
+
+    @Test
+    fun `a rebirth from another device reaches the story, its old class does not come back`() = runBlocking {
+        throughPrologue()
+        val old = held().game!!.story
+        // As a sync leaves it: only the character knows.
+        core.insertCharacter(com.example.data.RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
+        saga.giveClass(old)
+        assertEquals("Bard", character().cls)
+        saga.collectEmbers()
+        assertEquals(5_000L to "Bard", held().game!!.story.reborn)
+        assertEquals("Bard", held().game!!.story.classId)
+        assertEquals("Bard", character().cls)
+    }
+
+    @Test
+    fun `a class chosen after a rebirth is the newer one`() = runBlocking {
+        core.insertCharacter(com.example.data.RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
+        throughPrologue()
+        val chosen = held().game!!.story
+        assertEquals(chosen.classId, character().cls)
+        assertEquals(5_000L to chosen.classId, chosen.reborn)
     }
 }

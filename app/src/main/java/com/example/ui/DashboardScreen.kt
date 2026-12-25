@@ -236,6 +236,8 @@ fun DashboardScreen(
     ReportModal(ModalKeys.BULK_TAGS, showBulkTagSheet, viewModel::setModalOpen)
     ReportModal(ModalKeys.BULK_DIFF, showBulkDiffSheet, viewModel::setModalOpen)
     ReportModal(ModalKeys.BULK_DELETE, showBulkDeleteDialog, viewModel::setModalOpen)
+    var showRebirth by remember { mutableStateOf(false) }
+    ReportModal(ModalKeys.REBIRTH, showRebirth, viewModel::setModalOpen)
     val sagaOpen by sagaViewModel.isOpen.collectAsStateWithLifecycle()
     ReportModal(ModalKeys.SAGA, sagaOpen, viewModel::setModalOpen)
     val sagaFiles = rememberSagaFiles(sagaViewModel)
@@ -244,13 +246,14 @@ fun DashboardScreen(
     // app.js:8522: closeSheet(); closeRepSheet()). The sheets are their own windows and close on
     // Back themselves; this covers a Back that reaches the activity while one is still showing.
     SheetBackHandler(open = showEditSheet || showBulkRepDialog || showRewardCreator
-        || showBulkTagSheet || showBulkDiffSheet || showBulkDeleteDialog) {
+        || showBulkTagSheet || showBulkDiffSheet || showBulkDeleteDialog || showRebirth) {
         showEditSheet = false
         showBulkRepDialog = false
         showRewardCreator = false
         showBulkTagSheet = false
         showBulkDiffSheet = false
         showBulkDeleteDialog = false
+        showRebirth = false
     }
 
     // bulk-select-v1: Back exits selection mode. The bulk sheets above swallow their own Back
@@ -875,6 +878,11 @@ fun DashboardScreen(
                                     onBuyPotion = { isGreater ->
                                         viewModel.buyPotion(isGreater)
                                     },
+                                    rebirthCost = RpgEngine.rebirthCost(character.lvl),
+                                    onRebirth = {
+                                        if (character.gold < RpgEngine.rebirthCost(character.lvl)) toastState.show("Not enough gold")
+                                        else showRebirth = true
+                                    },
                                     onEdit = { reward ->
                                         rewardToEdit = reward
                                         showRewardCreator = true
@@ -977,6 +985,17 @@ fun DashboardScreen(
                         showBulkDeleteDialog = false
                     },
                     onDismiss = { showBulkDeleteDialog = false },
+                )
+            }
+            val hero = characterState
+            if (showRebirth && hero != null) {
+                RebirthDialog(
+                    character = hero,
+                    onConfirm = { cls ->
+                        showRebirth = false
+                        sagaViewModel.rebirth(cls) { toastState.show(it) }
+                    },
+                    onDismiss = { showRebirth = false },
                 )
             }
 
@@ -2030,18 +2049,20 @@ fun RewardsTabContent(
     createdIds: kotlinx.coroutines.flow.SharedFlow<String>? = null,
     savedScroll: suspend () -> ScrollPosition = { ScrollPosition() },
     onScrolled: (ScrollPosition) -> Unit = {},
+    rebirthCost: Double = RpgEngine.Rebirth.COST,
+    onRebirth: () -> Unit = {},
 ) {
     var localData by remember { mutableStateOf(rewards) }
     val drag = LocalDragActivity.current
     val lift = remember { GroupDrag() } // never has riders here
-    // The Shop title, the two potions and "Your Rewards" are list items 0-3 before the reward cards.
+    // The Shop title, the two potions, the orb and "Your Rewards" are list items 0-4 before the reward cards.
     val listState = rememberLazyListState()
     KeepScroll(listState, savedScroll, onScrolled)
-    if (createdIds != null) ScrollToCreated(createdIds, rewards.map { it.id }, listState, indexOffset = 4)
+    if (createdIds != null) ScrollToCreated(createdIds, rewards.map { it.id }, listState, indexOffset = 5)
     val state = rememberReorderableLazyListState(
         listState = listState,
-        onMove = { from, to -> reorderMove(localData, from, to, listState, headerCount = 4)?.let { localData = it } },
-        canDragOver = { over, _ -> over.index >= 4 },
+        onMove = { from, to -> reorderMove(localData, from, to, listState, headerCount = 5)?.let { localData = it } },
+        canDragOver = { over, _ -> over.index >= 5 },
         onDragEnd = { _, _ -> drag.dropped(); lift.cancel(); onPersistOrder(localData.map { it.id }) }
     )
     FollowWhenNotDragging(rewards, state) { localData = it }
@@ -2073,6 +2094,15 @@ fun RewardsTabContent(
                 onEdit = {},
                 sortMode = "none",
                 shopIcon = "💖"
+            )
+        }
+        item {
+            RewardCardItem(
+                reward = RewardEntity(id = "rebirth", title = RpgEngine.Rebirth.TITLE, notes = RpgEngine.Rebirth.DESC, cost = rebirthCost, createdAt = 0L, updatedAt = 0L), // display-only, never stored
+                onBuy = onRebirth,
+                onEdit = {},
+                sortMode = "none",
+                shopIcon = "🔮"
             )
         }
         item {
@@ -2188,7 +2218,7 @@ fun RewardCardItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OptiDims.META_GAP.dp)
                 ) {
-                    Pill(jsNum(reward.cost) + " gold")
+                    Pill(if (shopIcon != null && reward.cost == 0.0) "Free" else jsNum(reward.cost) + " gold")
                     if (shopIcon != null) Text(reward.notes, fontSize = OptiDims.META_SP.sp, color = OptiRootTokens.Muted)
                     else if (reward.notes.isNotEmpty()) Text("📝", fontSize = OptiDims.META_SP.sp)
                 }

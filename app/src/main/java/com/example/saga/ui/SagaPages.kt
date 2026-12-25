@@ -79,6 +79,7 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
         SagaNote("Your class is chosen at the end of the prologue.")
     } else {
         SagaBody(SagaContent.fill(info.line, view.words))
+        SagaNote("To change it, use the Orb of Rebirth on the Rewards tab.")
     }
 
     SagaHeading("Virtues")

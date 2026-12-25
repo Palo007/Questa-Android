@@ -332,4 +332,22 @@ class RpgEngineTest {
         assertEquals(40.0, charRya.hp, 0.001)
     }
     // WP-8.10 review: calculateCronDates (and its dayStart offset) is removed; cron uses LocalDay.
+
+    /** The same numbers as the web's tests/rebirth.test.js. */
+    @Test
+    fun rebirth_isLevelOneWithTheNewClass() {
+        val old = CharacterEntity(name = "P", cls = "Mage", lvl = 42, xp = 50, hp = 20.0, maxHp = 50.0, mp = 7, gold = 300.5, updatedAt = 1L)
+        val new = RpgEngine.rebirth(old, "Bard", NOW)
+        assertEquals(old.copy(cls = "Bard", lvl = 1, xp = 0, hp = 50.0, gold = 200.5, updatedAt = NOW), new.copy(extraJson = null))
+        assertNull(RpgEngine.rebornAs(old))
+        assertEquals(NOW to "Bard", RpgEngine.rebornAs(new))
+        assertEquals("later, also with the clock gone back", NOW + 1 to "Mage", RpgEngine.rebornAs(RpgEngine.rebirth(new.copy(gold = 500.0), "Mage", NOW - 5)))
+        assertNull("not a class of the story", RpgEngine.rebornAs(new.copy(cls = "Wizard")))
+        assertEquals("free from level 50, one coin", 1.0, RpgEngine.rebirth(old.copy(lvl = 50, gold = 0.0), "Bard", NOW).gold, 0.0)
+        assertEquals("the last gold, one coin", 1.0, RpgEngine.rebirth(old.copy(lvl = 3, gold = 100.0), "Bard", NOW).gold, 0.0)
+        assertEquals("Not enough gold", RpgEngine.rebirthRefused(old.copy(lvl = 49, gold = 99.99), "Bard"))
+        assertNull(RpgEngine.rebirthRefused(old.copy(lvl = 50, gold = 0.0), "Bard"))
+        assertEquals("You are at the start already", RpgEngine.rebirthRefused(old.copy(lvl = 1, xp = 0), "Mage"))
+        assertNull(RpgEngine.rebirthRefused(old.copy(lvl = 1, xp = 0), "Bard"))
+    }
 }

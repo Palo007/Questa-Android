@@ -2,6 +2,7 @@ package com.example.data.sync
 
 import com.example.data.clock.StartupBarrier
 import com.example.data.sync.auth.InterlockRefused
+import com.example.data.sync.merge.CharTiebreak
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -79,7 +80,7 @@ class FirstConnect(
         fun untouched(c: JsonObject?): Boolean {
             val o = c ?: JsonObject(emptyMap())
             val maxHp = jsNum(o["maxHp"]).let { if (it.isNaN() || it == 0.0) 50.0 else it }
-            return orZero(jsNum(o["lvl"])) <= 1 && orZero(jsNum(o["xp"])) <= 0 &&
+            return CharTiebreak.reborn(o) == 0L && orZero(jsNum(o["lvl"])) <= 1 && orZero(jsNum(o["xp"])) <= 0 &&
                 orZero(jsNum(o["gold"])) <= 0 && maxHp <= 50
         }
 

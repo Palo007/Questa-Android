@@ -328,7 +328,7 @@ class LanternSync(
     }
 
     private suspend fun confirm(job: Job, out: Outgoing) = change(job) { held ->
-        held.game?.story?.classId?.let { job.saga.giveClass(it) }
+        held.game?.let { job.saga.giveClass(it.story) }
         val pending = held.local.pending.takeIf { it != out.pending }
         held.copy(local = held.local.copy(sentSeq = out.playSeq, pending = pending, lastError = null, newer = false))
     }

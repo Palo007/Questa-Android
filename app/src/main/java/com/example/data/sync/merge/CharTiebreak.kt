@@ -1,6 +1,8 @@
 package com.example.data.sync.merge
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /**
  * WP-8.4 -- sync.js char arbitration, ported exactly (plan D-row O2: the K4 tiebreak follows
@@ -26,12 +28,18 @@ object CharTiebreak {
     /** Id of the deletion mark that a forced fresh start leaves for the character it replaced (web: CHAR_MARK). */
     const val CHAR_MARK = "char"
 
+    /** The field with the time of the last rebirth. No Room column: it stays in `extraJson`, which older versions keep too. */
+    const val REBORN = "reborn"
+    private const val MAX_TIME = 8.64e15
+
     /**
      * sync.js :2222-2240: the F5 stale-default guard (an UNTOUCHED default character always
      * yields to a real one), the changed-since-base test, and the one-sided recency guard.
      * The one-sided guard reads remote's RAW `updatedAt` ("Site 4 of 4 -- never clamp"): clamping
      * would discard remote's only real edit. The unchanged LOCAL side is clamped (CR-PWA-005, F21):
      * its stamp from a clock that was ahead threw away every later gain of the other devices.
+     *
+     * The class of the last rebirth holds whichever side wins: see [lastBorn] and [born].
      *
      * [goneAt] is the time of the [CHAR_MARK] deletion mark: a real character that is not newer yields
      * to the fresh one (somebody started again and pushed that on purpose).
@@ -40,7 +48,7 @@ object CharTiebreak {
      *   changed, in which case the caller must use [bothChanged] (and [CharAccumulate]).
      */
     fun oneSided(base: JsonObject, local: JsonObject, remote: JsonObject, futureCeil: Long, goneAt: Double? = null): Side {
-        fun gone(c: JsonObject) = goneAt != null && goneAt >= Js.num(c["updatedAt"])
+        fun gone(c: JsonObject) = gone(c, goneAt)
         val lU = untouched(local)
         val rU = untouched(remote)
         if (lU && !rU) return if (gone(remote)) Side.LOCAL else Side.REMOTE
@@ -51,9 +59,22 @@ object CharTiebreak {
         if (localChanged && !remoteChanged) return Side.LOCAL
         if (!localChanged && remoteChanged) {
             // GUARD (recency): accept remote only if it is not OLDER than local.
-            return if (Js.num(remote["updatedAt"]) >= ClampPolicy.clampFutureD(local["updatedAt"], futureCeil)) Side.REMOTE else Side.LOCAL
+            // A rebirth over there holds also when the clock here was ahead.
+            return if (lastBorn(local, remote, goneAt) === remote || Js.num(remote["updatedAt"]) >= ClampPolicy.clampFutureD(local["updatedAt"], futureCeil)) Side.REMOTE else Side.LOCAL
         }
         return Side.BOTH_CHANGED
+    }
+
+    private fun gone(c: JsonObject, goneAt: Double?) = goneAt != null && goneAt >= Js.num(c["updatedAt"])
+
+    /**
+     * The side that was reborn later, null when both know the same. A device that did not know of it yet, or an
+     * older version that dropped the mark, does not bring the old class back.
+     */
+    fun lastBorn(local: JsonObject, remote: JsonObject, goneAt: Double?): JsonObject? {
+        val l = if (gone(local, goneAt)) 0L else reborn(local)
+        val r = if (gone(remote, goneAt)) 0L else reborn(remote)
+        return if (l > r) local else if (r > l) remote else null
     }
 
     /**
@@ -74,8 +95,18 @@ object CharTiebreak {
         return Side.LOCAL
     }
 
+    /** sync.js `_charReborn`: the time of the character's last rebirth (RpgEngine.rebirth), 0 = never. */
+    fun reborn(c: JsonObject?): Long {
+        val at = (c?.get(REBORN) as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull ?: return 0
+        return if (at > 0 && at <= MAX_TIME && at % 1.0 == 0.0) at.toLong() else 0
+    }
+
+    /** [c] with the class of [last], the side that was reborn later (null: neither). */
+    fun born(c: JsonObject, last: JsonObject?): JsonObject =
+        if (last == null || c === last) c else JsonObject(c + listOf("cls", REBORN).mapNotNull { k -> last[k]?.let { k to it } })
+
     /** sync.js :2222-2223 `untouched`. */
     internal fun untouched(c: JsonObject): Boolean =
-        Js.num(c["lvl"]) <= 1 && Js.num(c["xp"]) <= 0 && Js.num(c["gold"]) <= 0 &&
+        reborn(c) == 0L && Js.num(c["lvl"]) <= 1 && Js.num(c["xp"]) <= 0 && Js.num(c["gold"]) <= 0 &&
             (Js.num(c["maxHp"]).takeIf { it != 0.0 } ?: 50.0) <= 50
 }

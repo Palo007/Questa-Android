@@ -16,7 +16,7 @@ fun merge(own: LanternGame, other: LanternGame, mode: MergeMode): LanternGame {
         else -> other
     }
     val start = higher ?: earlierStart(own, other)
-    val story = higher?.story ?: if (compareStory(own.story, other.story) >= 0) own.story else other.story
+    val story = higher?.story ?: joinedStory(own.story, other.story)
     return join(own, other).copy(
         story = story,
         startDay = start.startDay,
@@ -30,6 +30,23 @@ fun merge(own: LanternGame, other: LanternGame, mode: MergeMode): LanternGame {
         },
         gameId = if (mode == MergeMode.IMPORT) own.gameId else other.gameId,
     ).sorted()
+}
+
+/** The greater story with the class of the last rebirth, whichever of the two had it. */
+private fun joinedStory(a: LanternStory, b: LanternStory): LanternStory {
+    val story = if (compareStory(a, b) >= 0) a else b
+    val last = listOfNotNull(a.reborn, b.reborn).maxWithOrNull(compareBy({ it.first }, { it.second })) ?: return story
+    return story.copy(classId = last.second, reborn = last)
+}
+
+/**
+ * The class of the character's rebirth at that time, when the story does not know of it yet; else the same game.
+ * The story itself goes on. Without a class it is chosen at the end of the prologue.
+ */
+fun rebirth(game: LanternGame, classId: String, at: Long): LanternGame {
+    val story = game.story
+    if (story.classId == null || (story.reborn?.first ?: -1L) >= at) return game
+    return game.copy(story = story.copy(classId = classId, reborn = at to classId))
 }
 
 /** Which story got further: the sign of [a] compared with [b], up to the scene rank. */

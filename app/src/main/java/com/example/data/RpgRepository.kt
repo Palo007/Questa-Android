@@ -218,11 +218,14 @@ class RpgRepository(
         userEdit { characterDao.insertCharacter(newerThanMark(change(getCharacterSync()).copy(updatedAt = hlcClock.now()))); true }
     }
 
-    /** The class, read and written in one transaction. Without [stamp] the character keeps its `updatedAt`. */
-    suspend fun changeClass(cls: String, stamp: Boolean) {
+    /**
+     * The class, read and written in one transaction. Without [stamp] the character keeps its `updatedAt`.
+     * [rebornAt]: the last rebirth the story knows of; a character that was reborn later keeps its class.
+     */
+    suspend fun changeClass(cls: String, stamp: Boolean, rebornAt: Long) {
         userEdit {
             val had = characterDao.getCharacterSync()
-            if (had?.cls == cls) return@userEdit false
+            if (had?.cls == cls || (had?.let(RpgEngine::rebornAs)?.first ?: 0L) > rebornAt) return@userEdit false
             val next = (had ?: getCharacterSync()).copy(cls = cls)
             characterDao.insertCharacter(if (stamp || had == null) newerThanMark(next.copy(updatedAt = hlcClock.now())) else next)
             true
@@ -765,6 +768,32 @@ class RpgRepository(
             }.toString()
         ))
         say(if (type == "potion") "+15 HP" else "HP fully restored")
+        return true
+    }
+
+    /** The Orb of Rebirth for the character alone (the story: `SagaRepository.rebirth`): done or not, and what to tell the user. */
+    suspend fun rebirth(cls: String): Pair<Boolean, String> {
+        var said = "Reborn: level 1, $cls"
+        val done = userEdit { rebirthIn(cls) { said = it } }
+        return done to said
+    }
+
+    private suspend fun rebirthIn(cls: String, say: (String) -> Unit): Boolean {
+        val char = getCharacterSync()
+        RpgEngine.rebirthRefused(char, cls)?.let {
+            say(it)
+            return false
+        }
+        insertCharacter(newerThanMark(RpgEngine.rebirth(char, cls, hlcClock.now())))
+        insertLog(EventLogEntity(
+            timestamp = physicalNow(),
+            kind = "purchase",
+            taskTitle = RpgEngine.Rebirth.TITLE,
+            cost = RpgEngine.rebirthCost(char.lvl),
+            payloadJson = kotlinx.serialization.json.buildJsonObject {
+                put("effect", kotlinx.serialization.json.JsonPrimitive("From level ${char.lvl} to level 1, $cls"))
+            }.toString()
+        ))
         return true
     }
 

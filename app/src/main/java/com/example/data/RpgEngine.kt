@@ -9,8 +9,11 @@ import com.example.data.local.entities.GrantedReward
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.CanonicalJson
+import com.example.data.sync.SerializationEngine
+import com.example.data.sync.merge.CharTiebreak
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.time.ZoneId
@@ -145,6 +148,47 @@ object RpgEngine {
         ShopItem("potion", "Health Potion", 25.0, "Restore 15 HP."),
         ShopItem("bigpotion", "Greater Potion", 60.0, "Fully restore HP."),
     )
+
+    /** The Orb of Rebirth, the web's `REBIRTH` and `rebirth()` in app.js: level 1 and a new class. */
+    object Rebirth {
+        const val TITLE = "Orb of Rebirth"
+        const val DESC = "Start again at level 1 with a new class. Free from level 50."
+        const val COST = 100.0
+        const val FREE_FROM = 50
+
+        /** Class and virtue, as in the story's book. */
+        val CLASSES = listOf("Warrior" to "Might", "Mage" to "Wit", "Ranger" to "Grit", "Bard" to "Heart")
+    }
+
+    fun rebirthCost(lvl: Int): Double = if (lvl >= Rebirth.FREE_FROM) 0.0 else Rebirth.COST
+
+    /** Null when it can be done, else what to tell the user. */
+    fun rebirthRefused(c: CharacterEntity, cls: String): String? = when {
+        c.lvl <= 1 && c.xp <= 0 && cls == c.cls -> "You are at the start already"
+        c.gold < rebirthCost(c.lvl) -> "Not enough gold"
+        else -> null
+    }
+
+    /**
+     * The time of it makes the new level and class hold in every merge. One coin always stays, for older
+     * versions: they take level 1 without XP and gold for a new installation.
+     */
+    fun rebirth(c: CharacterEntity, cls: String, now: Long): CharacterEntity {
+        val left = jsToFixed2(c.gold - rebirthCost(c.lvl))
+        val was = SerializationEngine.parseExtraJson(c.extraJson)
+        val extra = (was ?: SerializationEngine.buildCharJson(c)) +
+            (CharTiebreak.REBORN to JsonPrimitive(maxOf(now, CharTiebreak.reborn(was) + 1)))
+        return c.copy(
+            lvl = 1, xp = 0, hp = c.maxHp, gold = if (left > 0) left else 1.0, cls = cls, updatedAt = now,
+            extraJson = SerializationEngine.encodeExtraJson(JsonObject(extra)),
+        )
+    }
+
+    /** Time and class of the last rebirth, or null: the web's `lanternReborn()`. */
+    fun rebornAs(c: CharacterEntity): Pair<Long, String>? {
+        val at = CharTiebreak.reborn(SerializationEngine.parseExtraJson(c.extraJson))
+        return if (at > 0 && Rebirth.CLASSES.any { it.first == c.cls }) at to c.cls else null
+    }
 
     /** app.js:6472-6480 `buyShopItem`: full HP, then gold, then `use()`. */
     fun buyPotion(character: CharacterEntity, type: String, now: Long): CharacterEntity? {

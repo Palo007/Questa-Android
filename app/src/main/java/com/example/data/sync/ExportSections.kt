@@ -7,6 +7,7 @@ import com.example.data.sync.backup.AutoBackupEnabled
 import com.example.data.sync.backup.BackupPrefs
 import com.example.data.sync.backup.UiPrefsOverlay
 import com.example.data.sync.events.EvtDedup
+import com.example.data.sync.merge.CharTiebreak
 import com.example.data.sync.merge.Js
 import com.example.data.sync.merge.OptiSnapshotMerger
 import kotlinx.coroutines.flow.first
@@ -158,7 +159,14 @@ object ExportSections {
      */
     private fun takesChar(local: JsonElement?, mode: ImportMode): Boolean {
         fun n(k: String) = Js.num(Js.get(local, k))
-        return mode == ImportMode.REPLACE || (n("lvl") <= 1 && n("xp") == 0.0 && n("gold") == 0.0 && n("maxHp") <= 50)
+        return mode == ImportMode.REPLACE || (CharTiebreak.reborn(local as? JsonObject) == 0L && n("lvl") <= 1 && n("xp") == 0.0 && n("gold") == 0.0 && n("maxHp") <= 50)
+    }
+
+    /** `_ioChar(local, incoming, mode)`: a rebirth that is only in the file is none for the kept character. */
+    private fun charOf(local: JsonElement?, incoming: JsonElement, mode: ImportMode): JsonElement {
+        if (takesChar(local, mode)) return incoming
+        val kept = mergeObj(local, incoming)
+        return if (CharTiebreak.reborn(local as? JsonObject) == 0L) JsonObject(kept - CharTiebreak.REBORN) else kept
     }
 
     /** Settings of this device win; saved Analytics views and metrics are matched by id. */
@@ -215,7 +223,7 @@ object ExportSections {
         for (sec in Section.entries) {
             if (sec !in keys || !has(sec, data)) continue
             when (sec) {
-                Section.CHAR -> s["char"] = if (takesChar(s["char"], mode)) data.getValue("char") else mergeObj(s["char"], data["char"])
+                Section.CHAR -> s["char"] = charOf(s["char"], data.getValue("char"), mode)
                 Section.HABITS -> applyTaskType(s, data, "habit", mode, zone)
                 Section.DAILIES -> applyTaskType(s, data, "daily", mode, zone)
                 Section.TODOS -> applyTaskType(s, data, "todo", mode, zone)

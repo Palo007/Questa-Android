@@ -41,7 +41,7 @@ class ConnectRefusedTest {
 
     private val scratch = "dbid:scratch-1"
     private val tokenBody = """{"access_token":"sl.AT-secret-1","refresh_token":"RT-secret-1","expires_in":14400,"account_id":"$scratch","token_type":"bearer"}"""
-    private val lockedText = 
+    private val lockedText =
         "Not connected: this test build is locked, so it cannot touch real data. Your Dropbox is fine. See \"Test builds\" in the README."
 
     @Before fun setUp() = runBlocking {

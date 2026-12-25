@@ -31,9 +31,14 @@ object CharAccumulate {
         if (!canonical(base) || !canonical(local) || !canonical(remote)) return null
         if (localDev == null || remoteDev == null || localDev == remoteDev) return null
 
-        val bT = totals(base); val lT = totals(local); val rT = totals(remote)
+        var bT = totals(base); val lT = totals(local); val rT = totals(remote)
         // F22: each side is tested, not the sum. +30 here and -30 there is a conflict too.
         if (lT == bT && rT == bT) return null
+
+        // Both sides were reborn since the base: its XP is gone on both, so it must not be taken off twice.
+        // The same rebirth on both: what they have in common is not added twice either.
+        val bornB = CharTiebreak.reborn(base); val bornL = CharTiebreak.reborn(local); val bornR = CharTiebreak.reborn(remote)
+        if (bornL > bornB && bornR > bornB) bT = bT.copy(xp = if (bornL == bornR) minOf(lT.xp, rT.xp) else 0.0)
 
         var totXp = maxOf(0.0, bT.xp + (lT.xp - bT.xp) + (rT.xp - bT.xp))
         val gold = maxOf(0.0, bT.gold + (lT.gold - bT.gold) + (rT.gold - bT.gold))

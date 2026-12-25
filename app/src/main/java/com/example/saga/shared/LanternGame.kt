@@ -43,6 +43,8 @@ data class LanternStory(
     val dev: String,
     val at: Long = 0,
     val classId: String? = null,
+    /** Time and class of the last rebirth; null = never. */
+    val reborn: Pair<Long, String>? = null,
     val prologueWalked: Long = 0,
     val walked: Long = 0,
     val spent: Long = 0,
@@ -169,6 +171,8 @@ private fun storyJson(s: LanternStory): JsonObject = obj(
     "at" to num(s.at),
     "dev" to str(s.dev),
     "classId" to str(s.classId),
+    // Only there after a rebirth.
+    *listOfNotNull(s.reborn?.let { "reborn" to arr(num(it.first), str(it.second)) }).toTypedArray(),
     "prologueWalked" to num(s.prologueWalked),
     "walked" to num(s.walked),
     "spent" to num(s.spent),
@@ -395,6 +399,7 @@ private fun readStory(o: JsonObject) = LanternStory(
     at = o.value("at").time(),
     dev = o.text("dev"),
     classId = o.textOrNull("classId"),
+    reborn = o["reborn"]?.tuple(2)?.let { it[0].time() to it[1].text() },
     prologueWalked = o.count("prologueWalked"),
     walked = o.count("walked"),
     spent = o.count("spent"),
@@ -408,7 +413,7 @@ private fun readStory(o: JsonObject) = LanternStory(
     items = o.each("items") { it.text() }.distinct(),
     words = o.each("words") { readPair(it) }.unique { it.first },
     extra = o.without(
-        "at", "dev", "classId", "prologueWalked", "walked", "spent", "skillUsedStage", "allyUsedStage",
+        "at", "dev", "classId", "reborn", "prologueWalked", "walked", "spent", "skillUsedStage", "allyUsedStage",
         "welcome", "open", "choices", "shades", "memories", "items", "words",
     ),
 )

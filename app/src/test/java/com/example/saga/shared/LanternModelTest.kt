@@ -84,4 +84,38 @@ class LanternModelTest {
             }
         }
     }
+
+    @Test
+    fun `rebirths merge the same in any order`() {
+        val random = Random(3)
+        val classes = listOf("Warrior", "Mage", "Ranger", "Bard")
+        fun game(at: Long): LanternGame {
+            val g = random.game(0)
+            val cls = classes[random.nextInt(4)]
+            val reborn = if (random.nextBoolean()) random.nextInt(4).toLong() to cls else null
+            return g.copy(story = g.story.copy(at = at, classId = cls, reborn = reborn))
+        }
+        for (mode in listOf(MergeMode.SYNC, MergeMode.FIRST)) repeat(1000) { round ->
+            val (a, b, c) = listOf(game(1), game(2), game(3))
+            val ab = merge(a, b, mode)
+            assertEquals("commute $round", canon(ab), canon(merge(b, a, mode)))
+            assertEquals("order of three $round", canon(merge(ab, c, mode)), canon(merge(a, merge(b, c, mode), mode)))
+            val last = listOfNotNull(a.story.reborn, b.story.reborn).maxWithOrNull(compareBy({ it.first }, { it.second }))
+            if (last != null) assertEquals("class $round", last.second, ab.story.classId)
+        }
+    }
+
+    @Test
+    fun `the story takes only a later rebirth`() {
+        val game = Random(4).game(0).let { it.copy(story = it.story.copy(classId = "Mage")) }
+        val once = rebirth(game, "Bard", 500)
+        assertEquals("known already", once, rebirth(once, "Mage", 500))
+        val twice = rebirth(once, "Mage", 501)
+        assertEquals(500L to "Bard", once.story.reborn)
+        assertEquals(501L to "Mage", twice.story.reborn)
+        assertEquals("Mage", twice.story.classId)
+        assertEquals("the rest stays", game, twice.copy(story = twice.story.copy(reborn = null)))
+        val fresh = game.copy(story = game.story.copy(classId = null))
+        assertEquals("no class yet: chosen at the end of the prologue", fresh, rebirth(fresh, "Bard", 500))
+    }
 }
