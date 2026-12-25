@@ -26,15 +26,19 @@ import com.example.saga.data.Stored
 import com.example.saga.shared.LanternChoice
 import com.example.saga.shared.LanternGame
 import com.example.saga.shared.LanternParse
+import com.example.saga.shared.LanternRow
 import com.example.saga.shared.LanternStory
 import com.example.saga.shared.canon
 import com.example.saga.shared.newGame
 import com.example.saga.shared.parseLantern
 import com.example.saga.shared.replaceWith
 import com.example.saga.shared.same
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -145,7 +149,7 @@ class LanternSyncTest {
         private val store = LanternStore(db)
         private val saga = SagaRepository(db, core, BOOK, { UTC }, { 7L }, { name }) { connected }
         var mark: String? = null
-        val lantern = LanternSync(store, this, { this }, { name }, { saga.takeIf { enabled } }, { text, damaged -> kept += if (damaged) "raw: $text" else text })
+        val lantern = LanternSync(store, this, { this }, { name }, { saga.takeIf { enabled } }, { text, damaged -> kept += if (damaged) "raw: $text" else text }, { connected })
 
         override suspend fun unlinkMark() = mark
         override suspend fun clearUnlinkMark(mark: String) { if (this.mark == mark) this.mark = null }
@@ -440,6 +444,47 @@ class LanternSyncTest {
         c.lantern.forcePush("token")
         assertEquals("first contact merges by progress", w.game().gameId, c.local().known)
         assertTrue(c.game().strikeFrom <= from)
+    }
+
+    @Test fun `force push does not count a tap of another device again`() = pair { w, a, b ->
+        b.tap("t"); b.sync()
+        a.disconnect()
+        b.lantern.forcePush("token")
+        a.connected = true
+        a.sync(); b.sync(); a.sync()
+        for (game in listOf(a.game(), b.game(), w.game())) {
+            assertEquals(listOf(LanternRow(TODAY, "t", 1, 1, 1)), game.strikes)
+        }
+    }
+
+    @Test fun `taps after a force push stay under the cap`() = alone { w ->
+        val c = w.device("c")
+        c.start(); c.sync()
+        repeat(3) { c.tap("t") }
+        c.lantern.forcePush("token")
+        repeat(2) { c.tap("t") }
+        c.sync()
+        assertEquals(3L, c.game().strikes.filter { it.day == TODAY && it.task == "t" }.sumOf { it.strikes })
+    }
+
+    @Test fun `a step begun before a disconnect links nothing`() = pair { w, a, b ->
+        b.walk(); b.sync()
+        a.sync()
+        val runs = listOf<Pair<String, suspend () -> Unit>>(
+            "step" to { a.lantern.step("token") }, "force push" to { a.lantern.forcePush("token") },
+            "force pull" to { a.lantern.forcePull("token") },
+        )
+        for ((what, run) in runs) {
+            // The disconnect came after the token was taken; its mark is still to be handled.
+            a.connected = false
+            a.mark = what
+            val requests = w.requests
+            run()
+            assertNull(what, a.mark)
+            assertNull(what, a.local().known)
+            assertNull(what, a.local().lastError)
+            assertEquals(what, requests, w.requests)
+        }
     }
 
     @Test fun `force push of a game that is not started`() = alone { w ->
@@ -876,6 +921,38 @@ class LanternSyncTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LanternSyncGlueTest : Wp89TestBase() {
+    @Test fun `a token of a login that is gone is not logged in`() = runBlocking {
+        val d = device89()
+        d.link()
+        val token = d.manager.activeAccessTokenChecked()!!
+        assertTrue(SyncManager.stillLoggedIn(token, d.syncDataStore))
+        d.syncDataStore.markLinked("two")
+        assertFalse("another account", SyncManager.stillLoggedIn(token, d.syncDataStore))
+        d.syncDataStore.clearForDisconnect()
+        assertFalse("disconnected", SyncManager.stillLoggedIn(token, d.syncDataStore))
+    }
+
+    @Test fun `a new unlink mark is collected and a failing unlink does not end it`() = runBlocking {
+        val ds = device89().syncDataStore
+        ds.markLinked("one")
+        val seen = Channel<String>(Channel.UNLIMITED)
+        val collecting = launch {
+            collectUnlinks(ds.unlinkMarks) {
+                val mark = ds.unlinkMark()!!
+                seen.send(mark)
+                throw IOException("no space")
+            }
+        }
+        try {
+            val first = withTimeout(5_000) { seen.receive() }
+            ds.clearForDisconnect()
+            assertNotEquals("the new mark after a failed unlink", first, withTimeout(5_000) { seen.receive() })
+            assertTrue(collecting.isActive)
+        } finally {
+            collecting.cancel()
+        }
+    }
+
     private val calls = mutableListOf<String>()
 
     private fun force(d: Wp89Device) = ForceOpsEngine(
@@ -960,7 +1037,7 @@ class LanternSyncGlueTest : Wp89TestBase() {
             val game = newGame(START, "UTC", "dev-a", "own")
             store.write(Stored(), Stored(game.copy(story = game.story.copy(prologueWalked = 1))))
             val saga = SagaRepository(db, d.repository, BOOK, { UTC }, { 7L }, { "dev-a" }) { true }
-            val lantern = LanternSync(store, d.syncDataStore, { DropboxLanternFiles(it) }, { "dev-a" }, { saga }, { _, _ -> })
+            val lantern = LanternSync(store, d.syncDataStore, { DropboxLanternFiles(it) }, { "dev-a" }, { saga }, { _, _ -> }, { true })
             val manager = SyncManager(
                 context, d.repository, d.syncDataStore, d.tokens,
                 merger = FakeStableMerger(), hlcClock = d.hlc, roundSteps = listOf(LanternStep(lantern)), sleeper = {},

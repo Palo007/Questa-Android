@@ -80,6 +80,7 @@ class AppSyncWiring(
             { syncDataStore.getOrCreateDeviceId() },
             game = { if (SagaPrefs.forApp(app).enabled.value) app.saga.get() else null },
             keepCopy = { text, damaged -> app.keepGameCopy(text, damaged) },
+            loggedIn = { SyncManager.stillLoggedIn(it, syncDataStore) },
         )
     }
 

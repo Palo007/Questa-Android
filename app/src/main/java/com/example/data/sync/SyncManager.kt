@@ -311,6 +311,11 @@ class SyncManager(
         /** Access token -> its login. For the process: the app and [SyncWorker] each have a SyncManager. */
         private val issuedFor = java.util.concurrent.ConcurrentHashMap<String, Link>()
 
+        /** False once the login [token] was issued for is switched off or another one. */
+        internal suspend fun stillLoggedIn(token: String, store: SyncDataStore): Boolean =
+            store.isDropboxEnabled.first() &&
+                issuedFor[token]?.let { it == Link(DropboxConfig.appKey(), store.getAccountId()) } != false
+
         /**
          * D7 (spec §7 D7; PWA `legacy_pwa/sync.js:22`, `SYNC_CONFLICT_RETRY_LIMIT = 3`) -- max
          * number of RETRY attempts after an initial conflicted `/state.json` upload (i.e. up to

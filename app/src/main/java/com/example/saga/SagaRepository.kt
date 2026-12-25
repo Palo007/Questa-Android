@@ -379,8 +379,9 @@ class SagaRepository(
         var game = old.game!!
         if (needsDeathAcknowledge && game.story.classId != null) {
             val now = core.physicalNow()
-            // Past the last played fall, so that a slow clock does not swallow it.
-            game = game.copy(comeback = maxOf(now, game.comeback.second + 1) to game.comeback.second, saved = now)
+            // Past the last fall and the last played one, so that a slow clock does not swallow it.
+            val fall = maxOf(now, game.comeback.first + 1, game.comeback.second + 1)
+            game = game.copy(comeback = fall to game.comeback.second, saved = now)
         }
         store.write(old, old.copy(game = game, local = old.local.copy(deathNoted = needsDeathAcknowledge)))
     }

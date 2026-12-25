@@ -30,6 +30,7 @@ import com.example.data.sync.SyncManager
 import com.example.data.sync.SyncScheduler
 import com.example.data.sync.SyncTrigger
 import com.example.data.sync.SyncWorker
+import com.example.data.sync.collectUnlinks
 import com.example.data.sync.backup.TieredBackupEngine
 import com.example.data.sync.events.DiagRing
 import com.example.data.sync.events.EventLogWriter
@@ -288,15 +289,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 // After a disconnect or another login the game is free at once, not at the next connect.
                 gameSync?.let { game ->
                     applicationScope.launch {
-                        syncDataStore.unlinkMarks.collect {
-                            try {
-                                game.unlinkIfMarked()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                android.util.Log.w("Questa.game", "unlink", e) // the next sync step does it
-                            }
-                        }
+                        collectUnlinks(syncDataStore.unlinkMarks) { game.unlinkIfMarked() }
                     }
                 }
                 // CR-KT-013: prune old local events once per session after the DB is ready

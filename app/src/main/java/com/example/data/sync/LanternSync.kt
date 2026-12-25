@@ -14,9 +14,9 @@ import com.example.saga.shared.canon
 import com.example.saga.shared.hasRawControl
 import com.example.saga.shared.merge
 import com.example.saga.shared.parseLantern
-import com.example.saga.shared.replaceWith
 import com.example.saga.shared.same
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,7 +25,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import java.time.ZoneId
 import java.util.UUID
 
 class LanternFile(val text: String, val rev: String)
@@ -39,6 +38,17 @@ interface LinkMarks {
 
     /** Removes [mark]; a newer one stays. */
     suspend fun clearUnlinkMark(mark: String)
+}
+
+/** Does the unlink for every new mark, for as long as [marks] emits. A failing one is left to the next sync step. */
+internal suspend fun collectUnlinks(marks: Flow<String>, unlink: suspend () -> Unit) = marks.collect {
+    try {
+        unlink()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("Questa.game", "unlink", e)
+    }
 }
 
 /** The game's files in Dropbox. Every call throws when it fails. */
@@ -88,8 +98,9 @@ class LanternSync(
     private val game: suspend () -> SagaRepository?,
     /** Gets the own game before a force pull: a save file, or the raw text when it is damaged. When it throws, nothing is replaced. */
     private val keepCopy: suspend (text: String, damaged: Boolean) -> Unit,
+    /** False once the login the token was issued for is gone. */
+    private val loggedIn: suspend (token: String) -> Boolean,
     private val now: () -> Long = { BootGate.clock() },
-    private val zone: () -> ZoneId = { BootGate.zoneProvider() },
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     /** One run. It writes nothing once the link it began with ([linkNo]) is gone or marked to be. */
@@ -119,7 +130,8 @@ class LanternSync(
 
     private suspend fun notePush(linkNo: Long) = change(linkNo) { held ->
         val own = held.game?.takeIf { it.started && held.local.known != null && !held.local.newer } ?: return@change held
-        held.copy(game = replaceWith(own, own, now(), newId(), zone()), local = held.local.copy(pending = newId()))
+        // The game stays as it is; the epoch, raised by the step, makes it win.
+        held.copy(game = own.copy(saved = now()), local = held.local.copy(pending = newId()))
     }
 
     /** The own game becomes what Dropbox has. Without a readable file it stays; the first contact is a normal step. */
@@ -166,6 +178,8 @@ class LanternSync(
         try {
             unlinkIfMarked()
             linkNo = store.read().local.linkNo
+            // A disconnect may have been handled since the token was taken. A later one changes [linkNo].
+            if (!loggedIn(token)) return
             first(linkNo)
             val saga = game() ?: return
             work(Job(files(token), saga, linkNo))

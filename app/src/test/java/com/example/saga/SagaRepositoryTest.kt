@@ -363,6 +363,20 @@ class SagaRepositoryTest {
     }
 
     @Test
+    fun `a second fall during the comeback scene waits although the clock went back`() = runBlocking {
+        saga.collectEmbers()
+        throughPrologue()
+        saga.noteDeathFlag(true)
+        saga.openNext()
+        saga.noteDeathFlag(false)
+        nowMs -= 60_000
+        saga.noteDeathFlag(true)
+        saga.choose("up", false, emptyMap())
+        saga.finishScene()
+        assertEquals(NextStep.Extra("cb"), view().next)
+    }
+
+    @Test
     fun `save file round trip`() = runBlocking {
         throughPrologue()
         log("a", "t1")
