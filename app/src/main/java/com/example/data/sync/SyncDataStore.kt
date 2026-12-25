@@ -5,8 +5,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.*
 
 val Context.syncDataStore: DataStore<Preferences> by preferencesDataStore(name = "questa_sync_preferences")
@@ -401,6 +404,10 @@ class SyncDataStore(
         val json = JsonArray(list.map { JsonPrimitive(it) }).toString()
         dataStore.edit { it[MONTHLY_BACKUPS] = json }
     }
+
+    /** Emits when the login was changed or cleared and the game's link has to go. */
+    val unlinkMarks: Flow<String> = dataStore.data.mapNotNull { it[GAME_UNLINK] }.distinctUntilChanged()
+        .catch { } // unreadable: the next sync step does it
 
     override suspend fun unlinkMark(): String? = dataStore.data.first()[GAME_UNLINK]
 

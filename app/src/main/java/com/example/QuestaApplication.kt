@@ -106,7 +106,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
     }
     /** The one repository of The Lantern Road, for its screens, the sync and backups. */
     val saga: SharedSaga by lazy {
-        SharedSaga { SagaRepository.open(this, repository, syncDataStore.getOrCreateDeviceId(), { BootGate.configuredProvider() }) }
+        SharedSaga { SagaRepository.open(this, repository, { syncDataStore.getOrCreateDeviceId() }, { BootGate.configuredProvider() }) }
     }
     lateinit var forceOps: ForceOpsEngine
         private set
@@ -285,6 +285,20 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             }
             if (ok) {
                 BootGate.onBarrierDone()
+                // After a disconnect or another login the game is free at once, not at the next connect.
+                gameSync?.let { game ->
+                    applicationScope.launch {
+                        syncDataStore.unlinkMarks.collect {
+                            try {
+                                game.unlinkIfMarked()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                android.util.Log.w("Questa.game", "unlink", e) // the next sync step does it
+                            }
+                        }
+                    }
+                }
                 // CR-KT-013: prune old local events once per session after the DB is ready
                 // (Opti schedulePrune right after the event DB opens). Async, best effort.
                 // CR-KT-014: gated by the prune warning (warn first, prune 14 days later).

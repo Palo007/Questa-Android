@@ -121,7 +121,7 @@ class StoryVectorTest {
             val start = game(given.getValue("game"))
             val seed = input.text("seed")?.toLong() ?: 0L
             val saga = SagaRepository(
-                sagaDb, core, book, { ZoneId.of("UTC") }, { seed }, deviceId = start.story.dev,
+                sagaDb, core, book, { ZoneId.of("UTC") }, { seed }, deviceIdNow = { start.story.dev },
             )
             val store = LanternStore(sagaDb)
             runBlocking {

@@ -98,11 +98,14 @@ class SagaRepository(
     private val zone: () -> java.time.ZoneId = { com.example.data.boot.BootGate.zoneProvider() },
     private val newSeed: () -> Long = { java.security.SecureRandom().nextLong() },
     /** This device's id in the event log and the game. */
-    private val deviceId: String = "",
+    private val deviceIdNow: suspend () -> String = { "" },
     /** Whether the game is synced; then only this device's events are counted here. */
     private val connected: () -> Boolean = { false },
 ) {
     private val store = LanternStore(db)
+
+    /** Read again before each use that writes: a copy restored on a new phone gets a new id during the start. */
+    @Volatile private var deviceId = ""
 
     /** Every write goes through this, so a double tap cannot pay or play twice. */
     private val mutex = SagaWrites.lock
@@ -137,6 +140,7 @@ class SagaRepository(
 
     /** The stored game, made and written on the first use. Null when it can't be read. */
     private suspend fun load(): Stored? {
+        deviceId = deviceIdNow()
         val stored = store.read()
         if (stored.broken) return null
         if (stored.game != null) return stored
@@ -166,6 +170,7 @@ class SagaRepository(
 
     private suspend fun counted(old: Stored, ownOnly: Boolean, fitShade: Boolean): Pair<Stored, CountResult> {
         val game = old.game!!
+        if (ownOnly) deviceId = deviceIdNow()
         val pause = core.readSyncPrefs()
         val pausedNow = pause?.paused == true
         val local = trackPause(old.local, pausedNow, pause?.pausedAt, game)
@@ -589,6 +594,7 @@ class SagaRepository(
         keepDamaged: (suspend (String) -> Unit)? = null,
         keep: suspend (String) -> Unit = {},
     ): Boolean = mutex.withLock {
+        deviceId = deviceIdNow()
         val copy = readSave(json)?.takeIf { isValid(it) } ?: return@withLock false
         // Nothing is made first: without a game that can be read, the file's is taken as it is.
         val old = store.read()
@@ -920,7 +926,7 @@ class SagaRepository(
         fun open(
             context: Context,
             core: RpgRepository,
-            deviceId: String = "",
+            deviceId: suspend () -> String = { "" },
             connected: () -> Boolean = { false },
         ): SagaRepository {
             val assets = context.assets
@@ -929,7 +935,7 @@ class SagaRepository(
             val book = SagaContent.load(
                 names.map { name -> assets.open("${SagaContent.DIR}/$name").use { it.bufferedReader().readText() } },
             )
-            return SagaRepository(LanternDatabase.getDatabase(context), core, book, deviceId = deviceId, connected = connected)
+            return SagaRepository(LanternDatabase.getDatabase(context), core, book, deviceIdNow = deviceId, connected = connected)
         }
 
         private const val SAVE_FORMAT = "lantern-road-save"

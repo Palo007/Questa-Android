@@ -65,7 +65,7 @@ abstract class LanternDatabase : RoomDatabase() {
             ).addMigrations(
                 MIGRATION_1_2,
                 Migration2To3(
-                    now = { PhysicalClock.nowMs() },
+                    now = { PhysicalClock.nowMs() }, // clock-ok:tap-physical
                     zone = { ZoneId.systemDefault().id },
                     newId = { UUID.randomUUID().toString() },
                     dev = { "" },

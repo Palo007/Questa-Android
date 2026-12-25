@@ -143,7 +143,7 @@ class LanternSyncTest {
             SyncDataStore(context), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
         )
         private val store = LanternStore(db)
-        private val saga = SagaRepository(db, core, BOOK, { UTC }, { 7L }, name) { connected }
+        private val saga = SagaRepository(db, core, BOOK, { UTC }, { 7L }, { name }) { connected }
         var mark: String? = null
         val lantern = LanternSync(store, this, { this }, { name }, { saga.takeIf { enabled } }, { text, damaged -> kept += if (damaged) "raw: $text" else text })
 
@@ -237,7 +237,8 @@ class LanternSyncTest {
 
         suspend fun disconnect() {
             connected = false
-            lantern.forget()
+            mark = "disconnected"
+            lantern.unlinkIfMarked()
         }
 
         suspend fun replace(copy: LanternGame) {
@@ -643,7 +644,7 @@ class LanternSyncTest {
             a.replace(fresh())
             a.local().pending!!.also { a.sync() }
         }
-        assertEquals(marks.reversed().take(10).joinToString(" "), w.replace())
+        assertEquals(marks.asReversed().take(10).joinToString(" "), w.replace())
     }
 
     @Test fun `force pull at the first contact is a normal step`() = pair { w, a, _ ->
@@ -727,6 +728,22 @@ class LanternSyncTest {
             assertEquals(what, link + 1, a.local().linkNo)
             assertNull(what, a.mark)
         }
+    }
+
+    @Test fun `a disconnect frees a game that waited for the update, without a login`() = pair { w, a, _ ->
+        a.walk(); a.sync()
+        w.put(GAME, changed(w.files.getValue(GAME).text, "v", 99))
+        a.sync()
+        assertTrue(a.local().newer)
+        a.lantern.unlinkIfMarked()
+        assertTrue("nothing without a mark", a.local().newer)
+        val requests = w.requests
+        a.mark = "disconnected"
+        a.lantern.unlinkIfMarked()
+        assertFalse(a.local().newer)
+        assertNull(a.local().known)
+        assertNull(a.mark)
+        assertEquals(requests, w.requests)
     }
 
     @Test fun `a mark set while a step runs stops its writes`() = pair { _, a, b ->
@@ -942,7 +959,7 @@ class LanternSyncGlueTest : Wp89TestBase() {
             val store = LanternStore(db)
             val game = newGame(START, "UTC", "dev-a", "own")
             store.write(Stored(), Stored(game.copy(story = game.story.copy(prologueWalked = 1))))
-            val saga = SagaRepository(db, d.repository, BOOK, { UTC }, { 7L }, "dev-a") { true }
+            val saga = SagaRepository(db, d.repository, BOOK, { UTC }, { 7L }, { "dev-a" }) { true }
             val lantern = LanternSync(store, d.syncDataStore, { DropboxLanternFiles(it) }, { "dev-a" }, { saga }, { _, _ -> })
             val manager = SyncManager(
                 context, d.repository, d.syncDataStore, d.tokens,

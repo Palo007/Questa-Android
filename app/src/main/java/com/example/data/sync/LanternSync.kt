@@ -143,20 +143,28 @@ class LanternSync(
     }
 
     /** Disconnect, another account or app key, reset: the next contact is a first one. */
-    suspend fun forget() = SagaWrites.lock.withLock {
+    private suspend fun forget() {
         val held = store.read()
         val local = held.local.copy(linkNo = held.local.linkNo + 1, known = null, pending = null, newer = false)
         store.write(held, held.copy(local = local))
+    }
+
+    /**
+     * Does the unlink that a disconnect or another login left to do; needs no login. The mark is read
+     * inside the lock, so that a mark another caller just handled does not clear the next link.
+     */
+    suspend fun unlinkIfMarked() = SagaWrites.lock.withLock {
+        marks.unlinkMark()?.let {
+            forget()
+            marks.clearUnlinkMark(it)
+        }
     }
 
     /** [first] runs also while the game is off. */
     private suspend fun guarded(token: String, first: suspend (linkNo: Long) -> Unit = {}, work: suspend (Job) -> Unit) {
         var linkNo: Long? = null
         try {
-            marks.unlinkMark()?.let {
-                forget()
-                marks.clearUnlinkMark(it)
-            }
+            unlinkIfMarked()
             linkNo = store.read().local.linkNo
             first(linkNo)
             val saga = game() ?: return

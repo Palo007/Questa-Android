@@ -534,7 +534,7 @@ class SagaRepositoryTest {
         assertEquals("an old character must not beat the newer one of the others", 5L, character().updatedAt)
 
         core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
-        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }
+        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
         assertTrue(synced.importSave(file))
         assertEquals("Warrior", character().cls)
         assertTrue(character().updatedAt > 5L)
@@ -561,7 +561,7 @@ class SagaRepositoryTest {
         val file = saga.exportSave()
         for (merge in listOf(true, false)) {
             LanternStore(sagaDb).clear()
-            val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }
+            val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
             assertTrue(synced.importSave(file, merge = merge))
             val held = LanternStore(sagaDb).read()
             assertEquals("no pending after Merge", merge, held.local.pending == null)
@@ -632,10 +632,25 @@ class SagaRepositoryTest {
     }
 
     @Test
+    fun `a device id renewed after the start counts at once`() = runBlocking {
+        throughPrologue()
+        var id = "old"
+        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { id }) { true }
+        synced.collectEmbers()
+        id = "new"
+        core.insertImportedLog(EventLogEntity(timestamp = start + 1, kind = "complete", taskId = "o", uid = "o1", dev = "old"))
+        core.insertImportedLog(EventLogEntity(timestamp = start + 2, kind = "complete", taskId = "n", uid = "n1", dev = "new"))
+        synced.collectEmbers()
+        val counted = LanternStore(sagaDb).read().game!!.strikes.map { it.task }
+        assertTrue("own", "n" in counted)
+        assertFalse("the old phone's", "o" in counted)
+    }
+
+    @Test
     fun `a connected device leaves the class to the sync step`() = runBlocking {
         throughPrologue()
         core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
-        SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, "me") { true }.collectEmbers()
+        SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }.collectEmbers()
         assertEquals("Mage", character().cls)
     }
 
