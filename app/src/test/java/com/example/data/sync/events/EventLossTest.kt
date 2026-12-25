@@ -49,6 +49,15 @@ class EventLossTest {
         assertTrue(remote.uploads.isEmpty())
     }
 
+    /** As in the web app (sync-open-findings.test.js): or they are counted for ever. */
+    @Test fun blockedMonthsPastTheAgeLimit_areForgotten() = runBlocking {
+        val mark = Json.parseToJsonElement("""{"at":1,"local":1,"known":2}""")
+        val cfg = InMemoryEvtCfgStore(EvtCfg(fullPushAt = now - 1000, pushBlocked = mapOf("dev-me-202301.json" to mark, "dev-c-$month.json" to mark)))
+        val r = pusher(FakeEventStore(listOf(ev(1))), cfg).push(FakeEventsRemote())
+        assertEquals(setOf("dev-c-$month.json"), cfg.cfg.pushBlocked.keys)
+        assertEquals(listOf("dev-c-$month.json"), r.blocked)
+    }
+
     /** F84. */
     @Test fun marksFromAClockThatWasAhead_stopNothing() = runBlocking {
         val ahead = now + 365 * day

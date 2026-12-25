@@ -105,6 +105,8 @@ class EventPusher(
         val now = clock()
         val finalMaxTs = EvtUploadPolicy.watermark(maxTs, now)
         val bounded: Map<String, JsonElement> = EvtPushGuard.boundFileCounts(fileCounts, now, ageLimitMs)
+        // As on the web: blocked months no device reads any more are not counted for ever.
+        val blocked = EvtPushGuard.boundFileCounts(pushBlocked, now, ageLimitMs)
         var newTs = if (anyBlocked) since else finalMaxTs
         // F101: a late tap lowered the mark during the upload: it stays low, so that tap goes up next.
         val current = w.get()
@@ -114,9 +116,9 @@ class EventPusher(
         if (newTs > current) w.advanceTo(newTs) else if (newTs < current) w.lowerTo(newTs)
         val t = clock()
         val fullPushAt = if (opts.forceFullPush || c.fullPushAt == 0L || fullPushDue) t else c.fullPushAt
-        cfg.savePush(fullPushAt, bounded, pushBlocked)
-        val toast = if (anyBlocked) blockedToast(pushBlocked.size) else null
-        return PushReport(uploaded, pushBlocked.keys.toList(), toast)
+        cfg.savePush(fullPushAt, bounded, blocked)
+        val toast = if (anyBlocked) blockedToast(blocked.size) else null
+        return PushReport(uploaded, blocked.keys.toList(), toast)
     }
 
     /**
