@@ -8,6 +8,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.datastore.preferences.core.Preferences
 import com.example.data.sync.SyncKeys
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.first
 
 data class ScrollPosition(val index: Int = 0, val offset: Int = 0)
@@ -56,6 +59,9 @@ internal const val EMPTY_ROW = "empty"
 /**
  * Puts [listState] back to the [saved] position once, then reports every later position to
  * [onScrolled]. It never moves a list that the user has moved already.
+ *
+ * A list at its end slides down when it gets taller. When it is as low as before within a second, it
+ * goes back: some phones (HyperOS) take the bottom bar away for a moment when dark mode changes.
  */
 @Composable
 internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPosition, onScrolled: (ScrollPosition) -> Unit) {
@@ -71,6 +77,28 @@ internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPos
             snapshotFlow { rowsAreThere() || listState.isScrollInProgress || position() != top }.first { it }
             if (!listState.isScrollInProgress && position() == top) listState.scrollToItem(at.index, at.offset)
         }
-        snapshotFlow { position() }.collect { report(it) }
+        var last: Seen? = null
+        var slid: Slid? = null
+        snapshotFlow { Seen(position(), listState.layoutInfo.viewportSize.height, listState.isScrollInProgress) }.collect { now ->
+            val before = last
+            val back = slid
+            last = now
+            when {
+                now.moving || back?.since?.let { it.elapsedNow() > 1.seconds } == true -> slid = null
+                back != null && now.height <= back.from.height -> {
+                    slid = null
+                    if (now.at == back.to && !listState.isScrollInProgress) listState.scrollToItem(back.from.at.index, back.from.at.offset)
+                }
+                before != null && now.height > before.height && now.at != before.at ->
+                    slid = Slid(back?.from ?: before, now.at, TimeSource.Monotonic.markNow())
+            }
+            if (before?.at != now.at) report(now.at)
+        }
     }
 }
+
+/** What [KeepScroll] last saw of its list. */
+private data class Seen(val at: ScrollPosition, val height: Int, val moving: Boolean)
+
+/** The list slid [to] another place because it got taller, not because someone moved it. */
+private class Slid(val from: Seen, val to: ScrollPosition, val since: TimeMark)

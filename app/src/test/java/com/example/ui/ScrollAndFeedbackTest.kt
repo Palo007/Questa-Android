@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
@@ -38,13 +39,14 @@ class ScrollAndFeedbackTest {
     private var visible by mutableStateOf(true)
     private var rows by mutableStateOf(50)
     private var header = false
+    private var height by mutableStateOf(200)
 
     private fun show(saved: suspend () -> ScrollPosition) = rule.setContent {
         if (visible) {
             val list = rememberLazyListState()
             state = list
             KeepScroll(list, saved) { kept = it }
-            LazyColumn(Modifier.height(200.dp).testTag("list"), state = list) {
+            LazyColumn(Modifier.height(height.dp).testTag("list"), state = list) {
                 if (header) items(4) { Box(Modifier.height(20.dp)) }
                 if (header && rows == 0) item(key = EMPTY_ROW) { Box(Modifier.height(20.dp)) }
                 items(rows) { Box(Modifier.fillMaxWidth().height(40.dp)) }
@@ -86,6 +88,31 @@ class ScrollAndFeedbackTest {
         val at = rule.runOnIdle { position() }
         assertTrue(at != ScrollPosition())
         rule.runOnIdle { read.complete(ScrollPosition(30, 0)) }
+        rule.runOnIdle { assertEquals(at, position()) }
+    }
+
+    private fun toTheEnd(): ScrollPosition {
+        kept = ScrollPosition()
+        show { kept }
+        repeat(20) { rule.onNodeWithTag("list").performTouchInput { swipeUp() } }
+        return rule.runOnIdle { assertTrue(!state.canScrollForward); position() }
+    }
+
+    @Test fun `a list at its end stays there when the phone takes its bottom bar away for a moment`() {
+        val end = toTheEnd() // HyperOS does this when it changes between light and dark mode
+        rule.runOnIdle { height = 247 }
+        rule.runOnIdle { assertTrue(position() != end) }
+        rule.runOnIdle { height = 200 }
+        rule.runOnIdle { assertEquals(end, position()) }
+        rule.runOnIdle { assertEquals(end, kept) }
+    }
+
+    @Test fun `a list the user moved in between is left alone`() {
+        toTheEnd()
+        rule.runOnIdle { height = 247 }
+        rule.onNodeWithTag("list").performTouchInput { swipeDown() }
+        val at = rule.runOnIdle { position() }
+        rule.runOnIdle { height = 200 }
         rule.runOnIdle { assertEquals(at, position()) }
     }
 
