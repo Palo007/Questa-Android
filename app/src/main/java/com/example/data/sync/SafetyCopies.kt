@@ -66,6 +66,16 @@ class SafetyCopies(private val dir: File, private val clock: () -> Long) {
         }
     }
 
+    /** For the reset: every copy, the damaged files and the game's own (a folder in this one) are deleted. False: some are left. */
+    @Synchronized
+    fun clear(): Boolean {
+        val gone = dir.deleteRecursively()
+        _kept.value = all()
+        _latest.value = _kept.value.firstOrNull()
+        _damaged.value = allDamaged().firstOrNull()
+        return gone
+    }
+
     /** Newest first. */
     fun all(): List<Copy> = files(NAME)
 

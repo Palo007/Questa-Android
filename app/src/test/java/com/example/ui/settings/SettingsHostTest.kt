@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.AppBootQuiesce
 import com.example.QuestaApplication
+import com.example.data.attachments.AttachmentRepositoryImpl
 import com.example.ui.freshMainDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -114,6 +115,21 @@ class ResetAvatarTest {
         AppSettingsBackend(app).resetEverything()
         assertEquals(null, avatar.image.value)
         assertFalse(file.exists())
+    }
+
+    /** As in the web app: what was erased must not stay on the device as a picture or a safety copy. */
+    @Test fun reset_removesThePicturesAndTheSafetyCopies() = runBlocking {
+        val picture = AttachmentRepositoryImpl.impl(app).fullFile("ab".repeat(32)).apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1)) }
+        app.safetyCopies.save(ofDropbox = false, "{}")
+        app.safetyCopies.saveDamaged("{")
+        val game = File(app.filesDir, "safety/game/1-device.json").apply { parentFile!!.mkdirs(); writeText("{}") }
+        AppSettingsBackend(app).resetEverything()
+        assertFalse(picture.exists())
+        assertFalse(game.exists())
+        assertTrue(app.safetyCopies.kept.value.isEmpty())
+        assertEquals(null, app.safetyCopies.latest.value)
+        assertEquals(null, app.safetyCopies.damaged.value)
+        assertTrue(app.safetyCopies.all().isEmpty())
     }
 }
 

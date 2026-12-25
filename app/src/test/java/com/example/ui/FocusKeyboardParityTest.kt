@@ -189,6 +189,26 @@ class FocusKeyboardParityTest {
         assertEquals(listOf(0.0), costs)
     }
 
+    // The web app refuses it as well (saveReward: "The cost must be a number"); it used to become 0, a free reward.
+    @Test fun `reward Create refuses a cost that is no number and keeps what was typed`() {
+        val costs = mutableListOf<Double>()
+        var closed = 0
+        rule.setContent { RewardCreatorDialog(onDismiss = { closed++ }, onCreate = { _, c, _ -> costs += c }) }
+        rule.onNodeWithTag("reward_cost_input").performTextClearance()
+        rule.onNodeWithTag("reward_cost_input").performTextInput("ten")
+        rule.onNodeWithTag("save_reward_button").performClick()
+        assertEquals(emptyList<Double>(), costs)
+        assertEquals(0, closed)
+        rule.onNodeWithText("The cost must be a number", useUnmergedTree = true).assertExists()
+
+        rule.onNodeWithTag("reward_cost_input").performTextClearance()
+        rule.onNodeWithTag("reward_cost_input").performTextInput("2,50")
+        rule.onNodeWithText("The cost must be a number", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("save_reward_button").performClick()
+        assertEquals(listOf(2.5), costs)
+        assertEquals(1, closed)
+    }
+
     @Test fun `reward Create trims the name`() {
         val made = mutableListOf<String>()
         rule.setContent { RewardCreatorDialog(onDismiss = {}, onCreate = { t, _, _ -> made += t }) }

@@ -138,6 +138,8 @@ class MainViewModel(
     private fun write(block: suspend () -> Unit): Job = viewModelScope.launch { saving(block) }
 
     fun setSelectedTab(index: Int) {
+        // The bar on the next tab would act on cards that are not in view.
+        if (index != _selectedTab.value) exitSelectionMode()
         _selectedTab.value = index
         write { syncDataStore.saveUiSelectedTab(index) }
     }

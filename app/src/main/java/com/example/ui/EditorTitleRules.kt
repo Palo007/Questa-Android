@@ -25,6 +25,10 @@ object EditorTitleRules {
         return if (v.isNaN() || v == 0.0) 0.0 else maxOf(0.0, v)
     }
 
+    /** saveReward: an empty cost is 0, text without a number at its start is refused ("The cost must be a number"). */
+    fun isRewardCost(raw: String): Boolean =
+        Js.jsTrim(raw).isEmpty() || Js.parseFloat(raw.replace(',', '.')).isFinite()
+
     /** saveTask, app.js:6057: drop rows whose text trims empty; kept rows keep their text as typed. */
     fun checklist(items: List<ChecklistItem>): List<ChecklistItem> =
         items.filter { Js.jsTrim(it.text).isNotEmpty() }

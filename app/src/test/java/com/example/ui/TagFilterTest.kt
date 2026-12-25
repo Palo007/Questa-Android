@@ -123,10 +123,11 @@ class TagFilterTest {
         assertTrue(taskMatchesTag(task(tagTokens = listOf("OLD")), "Old", nameById))
     }
 
+    /** As in the web app: only the task's own tags count. */
     @Test
-    fun filter_notesHashTagStillMatches() {
-        assertTrue(taskMatchesTag(task(notes = "read #Old books"), "Old", nameById))
-        assertTrue(taskMatchesTag(task(notes = "read #OLD books"), "old", nameById))
+    fun filter_hashTagInNotesDoesNotMatch() {
+        assertFalse(taskMatchesTag(task(notes = "read #Old books"), "Old", nameById))
+        assertFalse(taskMatchesTag(task(notes = "#art, later"), "art", nameById))
     }
 
     @Test
@@ -163,14 +164,5 @@ class TagFilterTest {
     fun filter_noneIncludesTasksWhoseOnlyTagWasDeleted() {
         assertTrue(taskMatchesTag(task(tagTokens = listOf("gone-id")), "None", nameById))
         assertFalse(taskMatchesTag(task(tagTokens = listOf("gone-id", "msyepixjvzfh8")), "None", nameById))
-    }
-
-    @Test
-    fun filter_hashTagInNotesCountsAsAWholeWordOnly() {
-        assertTrue(taskMatchesTag(task(notes = "read #Art books"), "art", nameById))
-        assertTrue(taskMatchesTag(task(notes = "#art, later"), "art", nameById))
-        assertTrue(taskMatchesTag(task(notes = "#artist and #art"), "art", nameById))
-        assertFalse(taskMatchesTag(task(notes = "#artist"), "art", nameById))
-        assertFalse(taskMatchesTag(task(notes = "#art-show"), "art", nameById))
     }
 }

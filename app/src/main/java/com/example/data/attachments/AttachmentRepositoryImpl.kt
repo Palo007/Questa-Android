@@ -144,6 +144,14 @@ class AttachmentRepositoryImpl internal constructor(
         stateOf(file).value = BlobState.Missing
     }
 
+    /** For the reset: the pictures of this device. Dropbox keeps its files. False: some are left. */
+    internal suspend fun clearLocal(): Boolean = withContext(io) {
+        editLock.withLock {
+            states.clear()
+            root.deleteRecursively()
+        }
+    }
+
     internal fun stateOf(file: File): MutableStateFlow<BlobState> =
         states.computeIfAbsent(file.name) { MutableStateFlow(BlobState.Loading) }
 

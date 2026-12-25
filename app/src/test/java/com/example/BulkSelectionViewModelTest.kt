@@ -104,6 +104,19 @@ class BulkSelectionViewModelTest {
     }
 
     @Test
+    fun `another tab ends the selection, the same tab does not`() {
+        viewModel.setSelectedTab(0)
+        viewModel.enterSelectionMode()
+        viewModel.toggleSelected("a")
+        viewModel.setSelectedTab(0)
+        assertEquals(setOf("a"), viewModel.selectedIds.value)
+
+        viewModel.setSelectedTab(1)
+        assertFalse(viewModel.selectionMode.value)
+        assertTrue(viewModel.selectedIds.value.isEmpty())
+    }
+
+    @Test
     fun `selectAll takes exactly the caller-supplied visible ids - never a DB-wide select`() = runBlocking {
         listOf("t1", "t2", "t3", "t4").forEach { db.taskDao().insertTask(task(it)) }
 

@@ -2392,6 +2392,7 @@ fun RewardCreatorDialog(
     var title by remember(existing?.id) { mutableStateOf(existing?.title ?: "") }
     // Opti `String(REDIT.cost)`: a whole-number cost shows without ".0".
     var costText by remember(existing?.id) { mutableStateOf(existing?.cost?.let { c -> if (c % 1.0 == 0.0) c.toLong().toString() else c.toString() } ?: "10") }
+    var costRefused by remember(existing?.id) { mutableStateOf(false) }
     var notes by remember(existing?.id) { mutableStateOf(existing?.notes ?: "") }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -2435,8 +2436,10 @@ fun RewardCreatorDialog(
 
                 OutlinedTextField(
                     value = costText,
-                    onValueChange = { costText = it },
+                    onValueChange = { costText = it; costRefused = false },
                     label = { Text("Gold Cost 🪙") },
+                    isError = costRefused,
+                    supportingText = if (costRefused) { { Text("The cost must be a number") } } else null,
                     singleLine = true,
                     keyboardOptions = OptiKeyboard.Decimal,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -2486,6 +2489,7 @@ fun RewardCreatorDialog(
                     }
                     Button(
                         onClick = {
+                            if (!EditorTitleRules.isRewardCost(costText)) { costRefused = true; return@Button }
                             val cost = EditorTitleRules.rewardCost(costText)
                             // WP-8.22-A: Opti saveReward stores `trim()||'Reward'` (app.js:6431).
                             onCreate(EditorTitleRules.reward(title), cost, notes)
