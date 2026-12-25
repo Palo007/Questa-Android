@@ -64,6 +64,7 @@ import com.example.ui.analytics.AnalyticsCalc
 import com.example.ui.analytics.CardK
 import com.example.ui.analytics.InputBg
 import com.example.ui.settings.FeedFilters
+import com.example.ui.KeepPlace
 import com.example.ui.theme.OptiRootTokens
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -298,6 +299,7 @@ fun ActivityScreen(
     if (page >= pages) page = pages - 1
     // Another page starts at its first row, not where the last page's button was.
     val listState = rememberLazyListState()
+    KeepPlace(listState)
     var shownPage by remember { mutableIntStateOf(page) }
     LaunchedEffect(page) {
         if (page != shownPage) {

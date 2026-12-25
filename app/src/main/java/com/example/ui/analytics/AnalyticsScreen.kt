@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +82,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entities.TaskEntity
+import com.example.ui.KeepPlace
 import com.example.ui.OptiKeyboard
 import com.example.ui.gestures.ModalKeys
 import com.example.ui.gestures.ReportModal
@@ -961,7 +963,9 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
                 }
             }
             val tip = LocalTip.current
-            LazyColumn(Modifier.fillMaxSize().testTag("an_list").pointerInput(Unit) { detectTapGestures { tip.owner = null } }, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 30.dp)) {
+            val listState = rememberLazyListState()
+            KeepPlace(listState)
+            LazyColumn(Modifier.fillMaxSize().testTag("an_list").pointerInput(Unit) { detectTapGestures { tip.owner = null } }, state = listState, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 30.dp)) {
                 item {
                     ViewsSection(vm, d, p, from, to, now, zone,
                         onExport = { exportLauncher.launch("questa-views.json") },

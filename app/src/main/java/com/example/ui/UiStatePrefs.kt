@@ -59,9 +59,6 @@ internal const val EMPTY_ROW = "empty"
 /**
  * Puts [listState] back to the [saved] position once, then reports every later position to
  * [onScrolled]. It never moves a list that the user has moved already.
- *
- * A list at its end slides down when it gets taller. When it is as low as before within a second, it
- * goes back: some phones (HyperOS) take the bottom bar away for a moment when dark mode changes.
  */
 @Composable
 internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPosition, onScrolled: (ScrollPosition) -> Unit) {
@@ -77,6 +74,19 @@ internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPos
             snapshotFlow { rowsAreThere() || listState.isScrollInProgress || position() != top }.first { it }
             if (!listState.isScrollInProgress && position() == top) listState.scrollToItem(at.index, at.offset)
         }
+        snapshotFlow { position() }.collect { report(it) }
+    }
+    KeepPlace(listState)
+}
+
+/**
+ * A list at its end slides down when it gets taller. When it is as low as before within a second, it
+ * goes back: some phones (HyperOS) take the bottom bar away for a moment when dark mode changes.
+ */
+@Composable
+internal fun KeepPlace(listState: LazyListState) {
+    LaunchedEffect(listState) {
+        fun position() = ScrollPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
         var last: Seen? = null
         var slid: Slid? = null
         snapshotFlow { Seen(position(), listState.layoutInfo.viewportSize.height, listState.isScrollInProgress) }.collect { now ->
@@ -92,12 +102,11 @@ internal fun KeepScroll(listState: LazyListState, saved: suspend () -> ScrollPos
                 before != null && now.height > before.height && now.at != before.at ->
                     slid = Slid(back?.from ?: before, now.at, TimeSource.Monotonic.markNow())
             }
-            if (before?.at != now.at) report(now.at)
         }
     }
 }
 
-/** What [KeepScroll] last saw of its list. */
+/** What [KeepPlace] last saw of its list. */
 private data class Seen(val at: ScrollPosition, val height: Int, val moving: Boolean)
 
 /** The list slid [to] another place because it got taller, not because someone moved it. */

@@ -218,4 +218,20 @@ class ActivityScreenTest {
         rule.waitForIdle()
         rule.onNodeWithTag("activity_row_26").assertExists()
     }
+
+    @Test fun `the end of the list stays in place when the phone takes its bottom bar away for a moment`() {
+        val many = (1..20).map { EventLogEntity(id = it.toLong(), timestamp = now - it * 1000L, kind = "habitTap", taskType = "habit", taskId = "h1", taskTitle = "Water", direction = 1) }
+        var height by mutableStateOf(800)
+        rule.setContent { Box(Modifier.requiredSize(400.dp, height.dp)) { ActivityScreen(many, FeedFilters(), ActivityNav(), {}, {}, zone, { now }) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("activity_list").performScrollToNode(hasTestTag("activity_row_20"))
+        fun place() = rule.runOnIdle { }.let {
+            rule.onNodeWithTag("activity_row_20").fetchSemanticsNode().positionInRoot.y - rule.onNodeWithTag("activity_list").fetchSemanticsNode().positionInRoot.y
+        }
+        val end = place()
+        height = 847 // HyperOS does this when it changes between light and dark mode
+        assertTrue(place() > end)
+        height = 800
+        assertEquals(end, place(), 0.5f)
+    }
 }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -298,5 +300,22 @@ class AnalyticsScreenTest {
         rule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
         rule.waitForIdle()
         rule.onNodeWithText(label(clock), substring = true).assertExists()
+    }
+
+    @Test
+    fun `the end of the page stays in place when the phone takes its bottom bar away for a moment`() {
+        var height by mutableStateOf(800)
+        rule.setContent { Box(Modifier.requiredSize(400.dp, height.dp)) { AnalyticsScreen(vm) } }
+        rule.waitUntil(10_000) { vm.data.value.loaded }
+        rule.waitForIdle()
+        rule.onNodeWithTag("an_list").performScrollToIndex(2)
+        fun place() = rule.runOnIdle { }.let {
+            rule.onNodeWithTag("an_see_activity").fetchSemanticsNode().positionInRoot.y - rule.onNodeWithTag("an_list").fetchSemanticsNode().positionInRoot.y
+        }
+        val end = place()
+        height = 847 // HyperOS does this when it changes between light and dark mode
+        assertTrue(place() > end)
+        height = 800
+        assertEquals(end, place(), 0.5f)
     }
 }
