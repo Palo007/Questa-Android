@@ -263,9 +263,12 @@ fun TaskEditSheet(
     // The keyboard is closed first, as Opti's closeSheet removes the focused input.
     // WP-8.22-A: a blank title saves as "Untitled" and blank subtasks are dropped (app.js:6049, 6057).
     // A subtask still in the "Add item" field is saved with the task, as Opti's typed row is.
+    val appContext = LocalContext.current.applicationContext
     val saveNow: () -> Unit = {
         addPendingSubtask()
         keyboard?.hide()
+        val nowMs = SystemReminderClock.nowMs()
+        val reminders = ReminderEditorRules.save(task?.reminders, reminderDraft, type, if (type == "daily") repeatDays else null, nowMs)
         onSave(
             type,
             EditorTitleRules.task(title),
@@ -277,11 +280,14 @@ fun TaskEditSheet(
             resetFreq,
             editedCUp,
             editedCDown,
-            ReminderEditorRules.save(task?.reminders, reminderDraft, type, if (type == "daily") repeatDays else null, SystemReminderClock.nowMs()),
+            reminders,
             quickLog,
             habitUp,
             habitDown
         )
+        if (ReminderEditorRules.savedTooLate(task?.reminders?.firstOrNull(), reminders.firstOrNull(), task?.done == true, nowMs)) {
+            Toast.makeText(appContext, ReminderEditorRules.PASSED_NOTICE, Toast.LENGTH_LONG).show()
+        }
     }
     val cancelNow: () -> Unit = { if (isDirtyNow()) showDiscardConfirm = true else onDismiss() }
     val isSaved = task != null && task.id.isNotEmpty()

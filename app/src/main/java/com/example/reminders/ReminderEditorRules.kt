@@ -92,6 +92,27 @@ object ReminderEditorRules {
         return r
     }
 
+    const val PASSED_NOTICE = "Saved, but the reminder time has already passed"
+    private val ISO_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+    /**
+     * True when the reminder just saved is for a time already past, so the user should be told.
+     * Only for a to-do's single date, and only when the save switched it on or moved it: another
+     * edit of an old to-do says nothing. Same rule: app.js `reminderSavedTooLate`.
+     */
+    fun savedTooLate(
+        prev: ReminderSpec?,
+        saved: ReminderSpec?,
+        done: Boolean,
+        nowMs: Long,
+        tz: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        if (done || saved == null || saved.kind != "once" || saved.date?.matches(ISO_DATE) != true) return false
+        if (prev != null && prev.enabled && prev.kind == "once" && prev.date == saved.date && prev.time == saved.time) return false
+        val now = LocalNow.of(nowMs, tz)
+        return "${saved.date} ${saved.time}" < "${now.dateDash} ${now.hhmm}"
+    }
+
     /**
      * app.js:6058-6086: the list to store on save. Disabled -> `[]`; enabled -> `[onSave(...)]`
      * with `prev = reminders[0]` (enabled or not) and, for a daily, `days = repeat`.

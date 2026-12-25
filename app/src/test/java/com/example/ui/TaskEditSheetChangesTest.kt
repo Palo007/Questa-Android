@@ -16,7 +16,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.example.data.clock.PhysicalClock
 import com.example.data.local.entities.ChecklistItem
+import com.example.data.local.entities.ReminderSpec
 import com.example.data.local.entities.TaskEntity
+import com.example.reminders.ReminderEditorRules
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 
 /** The task editor keeps what was typed: Back and Cancel ask, Save takes a subtask not added yet. */
 @RunWith(RobolectricTestRunner::class)
@@ -37,8 +40,8 @@ class TaskEditSheetChangesTest {
 
     private fun item(n: Int, id: String = "s$n") = ChecklistItem(id = id, text = "Step $n", done = false)
 
-    private fun show(checklist: List<ChecklistItem> = emptyList()) {
-        val task = TaskEntity(id = "t1", type = "todo", title = "Todo", checklist = checklist, createdAt = PhysicalClock.nowMs(), updatedAt = PhysicalClock.nowMs())
+    private fun show(checklist: List<ChecklistItem> = emptyList(), reminder: ReminderSpec? = null) {
+        val task = TaskEntity(id = "t1", type = "todo", title = "Todo", checklist = checklist, reminders = listOfNotNull(reminder), createdAt = PhysicalClock.nowMs(), updatedAt = PhysicalClock.nowMs())
         val open = mutableStateOf(true)
         rule.setContent {
             if (open.value) TaskEditSheet(
@@ -77,6 +80,23 @@ class TaskEditSheetChangesTest {
         rule.onNodeWithTag("save_task_button").performClick()
         rule.waitForIdle()
         assertEquals(listOf("Step 1", "Step 2"), saved?.map { it.text })
+    }
+
+    @Test fun `saving a reminder set to a past time says so`() {
+        // stored as a habit's weekly reminder: the save makes it a to-do's single date, in the past
+        show(reminder = ReminderSpec(id = "r", enabled = true, kind = "weekly", time = "09:00", date = "2020-01-01"))
+        rule.onNodeWithTag("save_task_button").performClick()
+        rule.waitForIdle()
+        assertEquals(ReminderEditorRules.PASSED_NOTICE, ShadowToast.getTextOfLatestToast())
+        assertEquals(emptyList<ChecklistItem>(), saved)
+    }
+
+    @Test fun `saving an old to-do with its reminder unchanged says nothing`() {
+        show(reminder = ReminderSpec(id = "r", enabled = true, kind = "once", time = "09:00", date = "2020-01-01"))
+        rule.onNodeWithTag("task_title_input").performTextReplacement("Changed")
+        rule.onNodeWithTag("save_task_button").performClick()
+        rule.waitForIdle()
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 
     @Test fun `cancel asks when only a subtask was typed`() {
