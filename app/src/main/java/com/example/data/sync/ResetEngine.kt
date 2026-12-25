@@ -124,10 +124,12 @@ class DefaultResetSteps(
      */
     override suspend fun wipeData() {
         withContext(Dispatchers.IO) { database.clearAllTables() }
-        wipeGame() // the class, the embers and the story belong to what was erased
         clearAnalyticsPrefs() // after the tables: a view that is still there marks the views as changed again
         syncDataStore.saveMonthlyBackups(emptyList())
         backupPrefs.resetToFresh()
         repository.stampLocalSaved()
+        // The class, the embers and the story belong to what was erased. Last: when the game cannot be
+        // erased the user is told, and the rest is done.
+        wipeGame()
     }
 }

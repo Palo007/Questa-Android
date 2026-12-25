@@ -8,16 +8,19 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.AppBootQuiesce
 import com.example.QuestaApplication
+import com.example.data.sync.SafetyCopies
 import com.example.saga.data.LanternDatabase
 import com.example.saga.ui.SagaViewModel
 import com.example.ui.freshMainDispatcher
 import com.example.ui.settings.OneFileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -79,6 +82,40 @@ class SagaViewModelTest {
             assertTrue(vm.drafts.isEmpty())
         } finally {
             db.close()
+        }
+    }
+
+    @Test fun goingBackToTheSafetyCopy_keepsACopyOfTheGameItReplaces() {
+        val dir = File(app.filesDir, "safety/game").apply { deleteRecursively() }
+        try {
+            vm.setEnabled(true)
+            waitFor { vm.book.value != null }
+            val game = SagaRepository(LanternDatabase.getDatabase(app), app.repository, vm.book.value!!)
+            val old = runBlocking { game.collectEmbers(); game.exportSave() }
+            SafetyCopies(dir) { 1_000L }.save(ofDropbox = false, old)
+            val present = runBlocking { game.linkTag("tag", "wit"); game.exportSave() }
+            assertNotEquals(old, present)
+
+            vm.viewModelScope.launch { vm.lastCopy.collect {} }
+            waitFor { vm.lastCopy.value != null }
+            var done: Boolean? = null
+            vm.goBackTo(vm.lastCopy.value!!) { done = it }
+            waitFor { done != null }
+
+            assertEquals(true, done)
+            assertEquals(old, runBlocking { game.exportSave() })
+            waitFor { vm.lastCopy.value?.savedAt != 1_000L }
+            assertEquals("the way back from the way back", present, vm.lastCopy.value!!.file.readText())
+        } finally {
+            vm.setEnabled(false)
+            vm.viewModelScope.cancel()
+            shadowOf(Looper.getMainLooper()).idle()
+            // The next test gets a new app folder, so it must not get this open database.
+            LanternDatabase::class.java.getDeclaredField("instance").apply { isAccessible = true }.let {
+                (it.get(null) as LanternDatabase?)?.close()
+                it.set(null, null)
+            }
+            dir.deleteRecursively()
         }
     }
 }

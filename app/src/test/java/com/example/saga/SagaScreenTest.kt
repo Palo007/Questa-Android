@@ -1,10 +1,14 @@
 package com.example.saga
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -17,7 +21,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
+import com.example.data.local.entities.TagEntity
+import com.example.data.sync.SafetyCopies
+import com.example.saga.ui.HeroPage
 import com.example.saga.ui.SagaActions
+import com.example.saga.ui.SagaCopyRow
 import com.example.saga.ui.SagaScreen
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.chipText
@@ -28,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -202,5 +211,39 @@ class SagaScreenTest {
         last = null
         rule.waitForIdle()
         assertEquals("the road is walked", listOf(0, 0), promises())
+    }
+
+    @Test fun `the virtues of a tag are there after a tap`() {
+        val picks = mutableListOf<Pair<String, String?>>()
+        val tags = listOf("a", "b").map { TagEntity(id = it, name = "Tag $it", color = "#fff", createdAt = 0L, updatedAt = 0L) }
+        rule.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                HeroPage(SagaView(ready = true, tagLinks = mapOf("b" to "wit")), book, tags, SagaActions(linkTag = { t, v -> picks += t to v }))
+            }
+        }
+        rule.onNodeWithTag("saga_link_a_wit").assertDoesNotExist()
+        rule.onNodeWithTag("saga_link_b_wit").assertDoesNotExist()
+        rule.onNodeWithText("Feeds ${Virtue.of("wit")!!.label}").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("saga_tag_a").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_link_b_wit").assertDoesNotExist()
+        rule.onNodeWithTag("saga_link_a_wit").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf<Pair<String, String?>>("a" to "wit"), picks)
+    }
+
+    @Test fun `going back to the safety copy asks first`() {
+        var back = 0
+        val copy = SafetyCopies.Copy(File("copy.json"), savedAt = 1_792_144_800_000L, ofDropbox = false)
+        rule.setContent { Column { SagaCopyRow(copy) { back++ } } }
+        rule.onNodeWithTag("lantern_copy").performClick()
+        rule.onNodeWithTag("confirm_no").performClick()
+        rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
+        assertEquals("Cancel changes nothing", 0, back)
+        rule.onNodeWithTag("lantern_copy").performClick()
+        assertEquals("only asked", 0, back)
+        rule.onNodeWithTag("confirm_yes").performClick()
+        rule.waitForIdle()
+        assertEquals(1, back)
+        rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
     }
 }

@@ -394,6 +394,9 @@ class RpgRepository(
     suspend fun getLogsSinceSync(since: Long): List<EventLogEntity> = eventLogDao.getLogsSinceSync(since)
     suspend fun getLogsInRangeSync(from: Long, to: Long): List<EventLogEntity> = eventLogDao.getLogsInRangeSync(from, to)
 
+    /** Only the rows The Lantern Road can count. */
+    suspend fun getCountableLogsSync(from: Long, to: Long): List<EventLogEntity> = eventLogDao.getCountableLogsSync(from, to)
+
     // Stage 4 / T4.3 (spec §3 addendum rule 18's "existingUidSet" half of the pull dedup).
     suspend fun getUidsInRangeSync(from: Long, to: Long): List<String> = eventLogDao.getUidsInRangeSync(from, to)
 

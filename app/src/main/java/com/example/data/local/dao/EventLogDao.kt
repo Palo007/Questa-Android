@@ -54,6 +54,14 @@ interface EventLogDao {
     @Query("SELECT * FROM event_logs WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp ASC")
     suspend fun getLogsInRangeSync(from: Long, to: Long): List<EventLogEntity>
 
+    // The Lantern Road reads its days again after every change of the log, so only the rows that can
+    // count there are loaded. Must stay equal to SagaEngine.counts (SagaRepositoryTest).
+    @Query(
+        "SELECT * FROM event_logs WHERE timestamp BETWEEN :from AND :to AND taskId != '' " +
+            "AND (kind = 'complete' OR (kind IN ('habitTap', 'habitReps') AND direction = 1)) ORDER BY timestamp ASC, id ASC"
+    )
+    suspend fun getCountableLogsSync(from: Long, to: Long): List<EventLogEntity>
+
     // Stage 4 / T4.3 (spec §3 addendum rule 18, the "existingUidSet" half of the two-layer pull
     // dedup: events already present locally for the pulled file's UTC month range).
     @Query("SELECT uid FROM event_logs WHERE timestamp BETWEEN :from AND :to AND uid IS NOT NULL")

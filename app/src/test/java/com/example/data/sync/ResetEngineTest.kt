@@ -150,6 +150,19 @@ class ResetEngineTest : Wp89TestBase() {
         assertEquals(0, fake.requests.size)
     }
 
+    @Test fun aGameThatCannotBeErased_isTold_andTheRestIsDone() = runBlocking {
+        val d = device89("dev-game")
+        d.repository.insertTask(TaskEntity(id = "t1", type = "habit", title = "T", updatedAt = 1L, createdAt = 1L))
+        d.syncDataStore.saveMonthlyBackups(listOf("2026-07"))
+        val steps = DefaultResetSteps(d.db, d.repository, d.syncDataStore, d.prefsStore, d.backupPrefs,
+            linked = { false }, disconnectFn = { }, wipeGame = { error("cannot be opened") })
+        val result = runCatching { ResetEngine(steps).resetEverything() }
+        assertEquals("cannot be opened", result.exceptionOrNull()?.message)
+        assertTrue(d.repository.getAllTasksSync().isEmpty())
+        assertTrue(d.syncDataStore.monthlyBackups.first().isEmpty())
+        assertTrue(d.syncDataStore.localSavedAt.first() > 0L)
+    }
+
     @Test fun backupPrefsResetToFresh_isAllOff() = runBlocking {
         val d = device89("dev-x")
         d.backupPrefs.setAutoBackupEnabled(AutoBackupEnabled(fourHour = true))

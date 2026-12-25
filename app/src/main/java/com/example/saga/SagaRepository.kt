@@ -106,7 +106,7 @@ class SagaRepository(
         val state = startStrikes(trackPause(ensureState(), pausedNow, pause?.pausedAt, z), z)
         val from = SagaEngine.date(state.startDay).atStartOfDay(z).toInstant().toEpochMilli()
         val tallies = tallyHabits()
-        val events = core.getLogsInRangeSync(from, Long.MAX_VALUE).map { it.toEvent(tallies) }
+        val events = core.getCountableLogsSync(from, Long.MAX_VALUE).map { it.toEvent(tallies) }
         val virtueByTask = virtueByTask(decodeMap(state.tagLinksJson)) + decodeMap(state.taskLinksJson)
         val existing = dao.credits().map { it.toCredit() }
         val result = SagaEngine.credit(
@@ -220,7 +220,7 @@ class SagaRepository(
         val firstDay = today.minusDays(SagaEngine.PACE_DAYS.toLong())
         fun millis(d: java.time.LocalDate) = d.atStartOfDay(z).toInstant().toEpochMilli()
         val tallies = tallyHabits()
-        val history = core.getLogsInRangeSync(millis(firstDay), millis(today) - 1).map { it.toEvent(tallies) }
+        val history = core.getCountableLogsSync(millis(firstDay), millis(today) - 1).map { it.toEvent(tallies) }
         return SagaEngine.shadeHealth(SagaEngine.strikes(history, emptyList(), SagaEngine.dayStamp(firstDay), z))
     }
 

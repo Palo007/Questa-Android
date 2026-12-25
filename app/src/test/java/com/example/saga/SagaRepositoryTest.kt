@@ -8,6 +8,7 @@ import com.example.data.RpgRepository
 import com.example.data.boot.BootGate
 import com.example.data.clock.DefaultHlcClock
 import com.example.data.local.AppDatabase
+import com.example.data.local.dao.EventLogDao
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
@@ -419,5 +420,35 @@ class SagaRepositoryTest {
         val failed = runCatching { saga.importSave(older) { throw java.io.IOException("no space") } }
         assertTrue(failed.isFailure)
         assertEquals(present, saga.exportSave())
+    }
+
+    @Test
+    fun `only rows that can count are read from the log`() = runBlocking {
+        val kinds = listOf("complete", "habitTap", "habitReps", "miss", "create", "purchase")
+        var n = 0
+        for (kind in kinds) for (direction in listOf(null, 1, -1)) for (taskId in listOf(null, "", "t")) for (at in listOf(start - 1, start, start + day, start + day + 1)) {
+            core.insertImportedLog(EventLogEntity(timestamp = at, kind = kind, direction = direction, taskId = taskId, uid = "k${n++}", dev = "other"))
+        }
+        val counting = core.getLogsInRangeSync(start, start + day).filter {
+            !it.taskId.isNullOrEmpty() && (it.kind == "complete" || (it.kind in setOf("habitTap", "habitReps") && it.direction == 1))
+        }
+        assertEquals("3 complete, 1 of each habit kind, at 2 times", 10, counting.size)
+        assertEquals(counting.toSet(), core.getCountableLogsSync(start, start + day).toSet())
+    }
+
+    @Test
+    fun `embers are counted without reading the whole log`() = runBlocking {
+        val noWholeLog = object : EventLogDao by coreDb.eventLogDao() {
+            override suspend fun getLogsInRangeSync(from: Long, to: Long): List<EventLogEntity> = error("reads the whole log")
+        }
+        val watched = RpgRepository(
+            coreDb.characterDao(), coreDb.taskDao(), coreDb.rewardDao(), noWholeLog,
+            coreDb.tagDao(), coreDb.deviceDao(), coreDb.charHistoryDao(), coreDb.tombstoneDao(),
+            coreDb.customViewDao(), coreDb.snapshotExtrasDao(), coreDb.metricsExtrasDao(),
+            SyncDataStore(ApplicationProvider.getApplicationContext()), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
+        )
+        log("new", "t1")
+        SagaRepository(sagaDb, watched, book, { ZoneId.of("UTC") }, { 42L }).collectEmbers()
+        assertEquals(SagaEngine.GIFT_EMBERS + 1, embers())
     }
 }

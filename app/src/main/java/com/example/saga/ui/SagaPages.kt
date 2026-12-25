@@ -113,22 +113,8 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     view.tasks.forEach { task ->
         key(task.id) {
             val open = openTask == task.id
-            SagaCard {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button, onClickLabel = if (open) "Close" else "Pick a virtue") {
-                            openTask = if (open) null else task.id
-                        }
-                        .testTag("saga_task_${task.id}"),
-                ) {
-                    Text(task.title, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-                    SagaNote(Virtue.of(view.taskLinks[task.id])?.let { "Feeds ${it.label}" } ?: "By its tags or your class")
-                }
-                if (open) {
-                    VirtuePicker(task.title, "saga_tasklink_${task.id}", view.taskLinks[task.id]) { actions.linkTask(task.id, it) }
-                }
+            LinkCard(task.title, "saga_task_${task.id}", view.taskLinks[task.id], "By its tags or your class", open, { openTask = if (open) null else task.id }) {
+                VirtuePicker(task.title, "saga_tasklink_${task.id}", view.taskLinks[task.id]) { actions.linkTask(task.id, it) }
             }
         }
     }
@@ -137,12 +123,13 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     if (tags.isEmpty()) {
         SagaNote("You have no tags yet. Linking tags to virtues is optional.")
     } else {
-        SagaNote("Optional: pick which virtue each tag feeds.")
+        SagaNote("Optional: tap a tag to pick the virtue it feeds.")
     }
+    var openTag by rememberSaveable { mutableStateOf<String?>(null) }
     tags.forEach { tag ->
         key(tag.id) {
-            SagaCard {
-                Text(tag.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            val open = openTag == tag.id
+            LinkCard(tag.name, "saga_tag_${tag.id}", view.tagLinks[tag.id], "Not linked", open, { openTag = if (open) null else tag.id }) {
                 VirtuePicker(tag.name, "saga_link_${tag.id}", view.tagLinks[tag.id]) { actions.linkTag(tag.id, it) }
             }
         }
@@ -160,6 +147,24 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
             Text(SagaContent.fill(item.name, view.words), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             SagaNote(SagaContent.fill(item.text, view.words))
         }
+    }
+}
+
+/** One task or tag and what it feeds. Its picker is only there after a tap, so a long list opens fast. */
+@Composable
+private fun LinkCard(name: String, tag: String, linked: String?, unlinked: String, open: Boolean, onTap: () -> Unit, picker: @Composable () -> Unit) {
+    SagaCard {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = if (open) "Close" else "Pick a virtue", onClick = onTap)
+                .testTag(tag),
+        ) {
+            Text(name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            SagaNote(Virtue.of(linked)?.let { "Feeds ${it.label}" } ?: unlinked)
+        }
+        if (open) picker()
     }
 }
 
