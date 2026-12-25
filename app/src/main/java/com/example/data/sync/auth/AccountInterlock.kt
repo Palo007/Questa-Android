@@ -26,7 +26,8 @@ fun interface DropboxInterlock {
 
 /**
  * D7 inputs. Defaults come from BuildConfig (`realAccountUnlocked` and `scratchAccountIds` in
- * local.properties). `internal var` only so JVM tests can set them; production never writes them.
+ * local.properties). The lock exists in test (debug) builds only: a release build is always
+ * unlocked (app/build.gradle.kts). `internal var` only so JVM tests can set them; production never writes them.
  */
 object InterlockPolicy {
     @Volatile internal var unlocked: Boolean = BuildConfig.REAL_ACCOUNT_UNLOCKED

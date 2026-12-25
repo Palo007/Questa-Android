@@ -195,11 +195,24 @@ app folder. Different keys means different folders, and the data never meets.
 on that device. Your local data stays; the next sync after reconnecting merges
 it with what is in the new app folder.
 
+### Test builds are locked
+
+The debug build ("Questa dev") refuses to connect to **any** Dropbox account
+until you allow it, so a test build cannot change real data by accident. The
+release build has no such lock.
+
+To let your own debug build sync, put `realAccountUnlocked=true` in
+`local.properties` and build again. Use a **separate** Dropbox app key for it:
+another key means another folder, so your real data stays out of reach. To allow
+only certain accounts, leave the lock on and list their account ids in
+`scratchAccountIds`.
+
 ### Troubleshooting
 
 | What you see | Cause and fix |
 |---|---|
 | Dropbox says "invalid redirect_uri" | The redirect URI from step 5 is not registered on your Dropbox app. Add the one the app shows (release and debug differ). |
+| "Not connected: this test build is locked" | You use the debug build. See [Test builds are locked](#test-builds-are-locked). |
 | The "Dropbox app key" row says "Set up" | No app key entered yet. Do step 7. |
 | Questa's files land outside an `Apps/` folder, or it can see all your files | The Dropbox app was created with "Full Dropbox". Create a new one with **App folder** and enter its key. |
 | Another device does not see your data | The devices use different app keys. Enter the same key on all of them. |

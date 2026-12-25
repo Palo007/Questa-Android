@@ -135,4 +135,22 @@ class InterlockCoversAllCallsTest {
                 "declaration reads: " + decl!!.value.trim(),
             decl.value.contains("""?: "false"""))
     }
+
+    /** The lock is for test builds: a release must work with any account, whatever local.properties says. */
+    @Test fun releaseBuild_isNeverLocked_debugKeepsTheDefault() {
+        val gradle = com.example.buildcheck.SourceFiles.read("build.gradle.kts").replace("\r\n", "\n")
+        val types = gradle.substringAfter("\n  buildTypes {\n").substringBefore("\n  }\n")
+        val release = types.substringAfter("    release {\n").substringBefore("\n    }")
+        val debug = types.substringAfter("    debug {\n").substringBefore("\n    }")
+        assertTrue(release, release.contains("""buildConfigField("boolean", "REAL_ACCOUNT_UNLOCKED", "true")"""))
+        assertTrue(debug, debug.contains("applicationIdSuffix") && !debug.contains("REAL_ACCOUNT_UNLOCKED"))
+    }
+
+    /** The user must be able to tell that the build is the cause, not Dropbox or the account. */
+    @Test fun lockedMessages_nameTheTestBuildAndTheReadme() {
+        for (m in listOf(SyncManager.INTERLOCK_REFUSED_MESSAGE, SyncManager.CONNECT_REFUSED_MESSAGE)) {
+            assertTrue(m, m.contains("test build") && m.contains("\"Test builds\" in the README"))
+        }
+        assertTrue(com.example.buildcheck.SourceFiles.readRoot("README.md").contains("### Test builds"))
+    }
 }

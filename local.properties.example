@@ -39,15 +39,15 @@
 # `build.bat release nokey` (or Gradle with -PnoKeySeed).
 #
 # ------------------------------------------------------------------------------
-# Optional: development-only account safety
+# Optional: the Dropbox account lock of the debug build ("Questa dev")
 # ------------------------------------------------------------------------------
-# REAL_ACCOUNT_UNLOCKED defaults to false and blocks all real Dropbox traffic.
-# Set it to true only on a machine you control, when you intend to sync a real
-# account. Do not ship it enabled.
+# A debug build refuses every Dropbox account, so a test cannot change real data.
+# Set this to true to let your debug build sync, and give it its own Dropbox app
+# key. The release build never has the lock and ignores this setting.
 #
 # realAccountUnlocked=false
 #
-# Comma-separated account ids excluded from the interlock's refuse-list.
+# Comma-separated account ids the locked debug build may use anyway.
 #
 # scratchAccountIds=
 #

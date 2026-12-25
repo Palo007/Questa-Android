@@ -66,6 +66,8 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+    // The Dropbox account lock: a TEST build (debug) refuses every Dropbox account unless
+    // local.properties says otherwise. The release build below never has the lock.
     buildConfigField("boolean", "REAL_ACCOUNT_UNLOCKED", localProp("realAccountUnlocked") ?: "false")
     buildConfigField("String", "SCRATCH_ACCOUNT_IDS", "\"${localProp("scratchAccountIds") ?: ""}\"")
     // Optional Dropbox app key seed. On the builder's own install it is stored once at first
@@ -97,6 +99,8 @@ android {
       signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
       manifestPlaceholders["oauthScheme"] = "questa"
       buildConfigField("String", "OAUTH_REDIRECT_URI", "\"questa://oauth\"")
+      // The account lock is for test builds only: a release must never refuse the user's account.
+      buildConfigField("boolean", "REAL_ACCOUNT_UNLOCKED", "true")
       // WP-8.12-T1: the debug app clock offset is inert in release.
       buildConfigField("boolean", "DEBUG_CLOCK_ENABLED", "false")
     }
