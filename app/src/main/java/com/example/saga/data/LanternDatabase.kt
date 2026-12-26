@@ -68,6 +68,8 @@ abstract class LanternDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS `game_strike` (`day` INTEGER NOT NULL, `task` TEXT NOT NULL, " +
                         "`hits` TEXT NOT NULL, PRIMARY KEY(`day`, `task`))",
                 )
+                // Set by an app that could read less than this one.
+                db.execSQL("UPDATE game_local SET newer = 0")
                 if (new == null) return
                 db.execSQL("UPDATE game_head SET text = ? WHERE id = 1", arrayOf<Any>(new.head))
                 for (r in new.strikes) db.add("game_strike (day, task, hits)", r.day, r.task, r.hits)

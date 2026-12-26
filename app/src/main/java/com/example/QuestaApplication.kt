@@ -50,7 +50,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -60,8 +62,11 @@ import com.example.data.sync.Section
 import java.io.File
 import com.example.data.sync.CanonicalJson
 import com.example.data.clock.PhysicalClock
+import com.example.saga.PackStore
 import com.example.saga.SagaRepository
 import com.example.saga.SharedSaga
+import com.example.saga.data.LanternDatabase
+import com.example.saga.data.LanternStore
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -107,7 +112,29 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
     }
     /** The one repository of The Lantern Road, for its screens, the sync and backups. */
     val saga: SharedSaga by lazy {
-        SharedSaga { SagaRepository.open(this, repository, { syncDataStore.getOrCreateDeviceId() }, { BootGate.configuredProvider() }) }
+        SharedSaga {
+            // The repository may only see a complete shelf of stories.
+            packStore.load()
+            SagaRepository.open(this, repository, { syncDataStore.getOrCreateDeviceId() }, { BootGate.configuredProvider() }, packStore)
+                .also { cleanPacks() }
+        }
+    }
+
+    /** The files of the story packages on this device. */
+    val packStore: PackStore by lazy { PackStore(this) { saga.get() } }
+
+    /** Deletes files nobody needs: once now, then whenever another pack is on, as after an uninstall that came by sync. */
+    private fun cleanPacks() = applicationScope.launch(Dispatchers.IO) {
+        try {
+            LanternStore(LanternDatabase.getDatabase(this@QuestaApplication)).watch()
+                .map { held -> held.game?.packs.orEmpty().filter { it.on }.map { it.id } }
+                .distinctUntilChanged()
+                .collect { packStore.clean() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("LanternRoad", "cleaning up story files failed", e)
+        }
     }
     lateinit var forceOps: ForceOpsEngine
         private set
@@ -257,7 +284,10 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 linked = { try { isConfiguredNow() } catch (e: Exception) { false } },
                 disconnectFn = { syncManager.disconnect() },
                 purge = wiring.purgeOwnEvents(token),
-                wipeGame = { wiring.lanternBackup.wipe() },
+                wipeGame = {
+                    wiring.lanternBackup.wipe()
+                    packStore.clean(afterReset = true)
+                },
                 clearAnalyticsPrefs = { com.example.ui.analytics.SharedPrefsAnPrefsStore.clear(this@QuestaApplication) },
             )
         )

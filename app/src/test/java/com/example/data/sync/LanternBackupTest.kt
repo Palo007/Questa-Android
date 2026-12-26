@@ -11,14 +11,26 @@ import com.example.data.boot.BootGate
 import com.example.data.local.AppDatabase
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.sync.backup.BackupPrefs
-import com.example.saga.SagaRepository
-import com.example.startup.StartupMigrations
 import com.example.data.sync.SerializationEngine
+import com.example.saga.OwnBook
+import com.example.saga.PackBook
+import com.example.saga.SagaBook
+import com.example.saga.SagaRepository
+import com.example.saga.Stage
 import com.example.saga.data.GameHeadEntity
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternParse
+import com.example.saga.shared.activate
 import com.example.saga.shared.canon
+import com.example.saga.shared.install
+import com.example.saga.shared.pack
+import com.example.saga.shared.parseLantern
+import com.example.saga.shared.uninstall
+import com.example.saga.shared.withPack
+import com.example.startup.StartupMigrations
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +69,7 @@ class LanternBackupTest {
     private lateinit var prefs: BackupPrefs
     private lateinit var lantern: StoredLanternBackup
     private lateinit var saga: SagaRepository
+    private lateinit var shelf: OwnBook
     private var syncAsked = 0
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var linked = false
@@ -87,8 +100,9 @@ class LanternBackupTest {
         val file = File(context.cacheDir, "lantern-backup-${System.nanoTime()}.preferences_pb")
         prefs = BackupPrefs(PreferenceDataStoreFactory.create(scope = scope) { file })
         runBlocking { core.insertCharacter(CharacterEntity(lvl = 5, cls = "Mage", updatedAt = 7L)) }
-        val book = SagaRepository.open(context, core).book
-        saga = SagaRepository(sagaDb, core, book, { ZoneId.of("Europe/Bratislava") }, { 1L }, connected = { linked })
+        val book = SagaRepository.ownBook(context)
+        shelf = OwnBook(book)
+        saga = SagaRepository(sagaDb, core, shelf, { ZoneId.of("Europe/Bratislava") }, { 1L }, connected = { linked })
         lantern = StoredLanternBackup(
             sagaDb, { saga }, connected = { linked }, gameOn = { false },
             keepCopy = { text, damaged -> kept += text to damaged }, askSync = { syncAsked++ },
@@ -112,6 +126,7 @@ class LanternBackupTest {
     private suspend fun load(file: JsonObject, mode: ImportMode = ImportMode.REPLACE, sections: Set<Section> = Section.entries.toSet()) =
         importer().importBackup(file, sections, mode)
     private suspend fun game(): LanternGame? = LanternStore(sagaDb).read().game
+    private val LanternGame.road get() = pack(LANTERN_ROAD)!!.story!!
     private suspend fun pending() = LanternStore(sagaDb).read().local.pending
     private fun meta(file: JsonObject) = file["_backup"]!!.jsonObject
     private fun withGame(game: JsonElement) = JsonObject(plain + ("lantern" to game))
@@ -181,7 +196,7 @@ class LanternBackupTest {
         assertNull(pending())
         val further = game()!!
         load(withGame(changed("story" to JsonObject(vector["lantern"]!!.jsonObject["story"]!!.jsonObject + ("walked" to JsonPrimitive(0))))), ImportMode.MERGE)
-        assertEquals(further.story.walked, game()!!.story.walked)
+        assertEquals(further.road.walked, game()!!.road.walked)
         assertNull(pending())
         assertTrue(kept.isEmpty())
     }
@@ -284,7 +299,6 @@ class LanternBackupTest {
             sagaDb.dao().clearDays()
             sagaDb.dao().clearDayTasks()
             sagaDb.dao().clearStrikes()
-            sagaDb.dao().clearFinds()
             assertNull(load(vector, ImportMode.MERGE).gameNote)
             assertEquals(20260301, game()!!.startDay)
             assertEquals(listOf(bad to true), kept)
@@ -304,5 +318,82 @@ class LanternBackupTest {
     @Test fun whereTheGameStands() = runBlocking {
         load(vector)
         assertEquals("stage 1, 1 scene", lantern.where(game()!!))
+    }
+
+    private val moss = PackBook(SagaBook(stages = listOf(Stage(1, "", listOf("m1", "m2", "m3")))), 1)
+
+    /** The game of the vector, with a second story that it plays. */
+    private fun withMoss(roadWalked: Long? = null): LanternGame {
+        val own = lanternPart(vector["lantern"]).game!!
+        val both = activate(install(own, "moss", 2, "Moss", "Ann", 1, now), "moss", now)
+        val road = both.pack(LANTERN_ROAD)!!
+        val pack = both.pack("moss")!!
+        return both.withPack(pack.copy(story = pack.story!!.copy(prologueWalked = 1, walked = 2)))
+            .withPack(road.copy(story = road.story!!.let { it.copy(walked = roadWalked ?: it.walked) }))
+    }
+
+    @Test fun storyPackages_areInTheFile_andTheMissingOnesAreNamed() = runBlocking {
+        val result = load(withGame(Json.parseToJsonElement(canon(withMoss()))))
+        assertTrue(Section.LANTERN in result.sections)
+        assertEquals("Install here: Moss", result.gameNote)
+        assertEquals("moss", game()!!.active.pack)
+        val file = export()
+        lantern.wipe()
+        shelf.books.value += "moss" to moss
+        val again = load(file)
+        assertNull("its files are here", again.gameNote)
+        assertEquals(2L, game()!!.pack("moss")!!.story!!.walked)
+        shelf.books.value -= "moss"
+        assertEquals("Install here: Moss", load(export(setOf(Section.LANTERN))).gameNote)
+        saga.uninstallPack("moss")
+        assertEquals("off: nothing is missing", emptyList<String>(), lantern.missing())
+    }
+
+    @Test fun whereSeveralStoriesStand() = runBlocking {
+        val road = "The Lantern Road: stage 1, 1 of ${SagaRepository.ownBook(ApplicationProvider.getApplicationContext()).road.size} scenes"
+        assertEquals("Moss: 2 scenes; $road", lantern.where(withMoss()))
+        shelf.books.value += "moss" to moss
+        assertEquals("Moss: stage 1, 2 of 3 scenes; $road", lantern.where(withMoss()))
+        assertEquals("1 scene", NoLanternBackup.where(lanternPart(vector["lantern"]).game!!))
+        val none = uninstall(uninstall(withMoss(), "moss", now + 1), LANTERN_ROAD, now + 1)
+        assertEquals("no story", lantern.where(none))
+    }
+
+    @Test fun theOwnGameIsFurther_onTheStoryThatTheFilePlays() = runBlocking {
+        val own = withMoss(roadWalked = 5)
+        assertTrue(lantern.import(own, false))
+        val behind = lanternPart(vector["lantern"]).game!!
+        assertTrue("on The Lantern Road", lantern.preview(behind).second)
+        val further = withMoss(roadWalked = 0).let { g -> g.withPack(g.pack("moss")!!.let { it.copy(story = it.story!!.copy(walked = 3)) }) }
+        assertFalse("the file plays Moss and is further there", lantern.preview(further).second)
+        assertTrue(lantern.preview(withMoss().let { g -> g.withPack(g.pack("moss")!!.let { it.copy(story = it.story!!.copy(walked = 1)) }) }).second)
+    }
+
+    @Test fun aForgottenStory_staysForgottenAfterMerge_andComesBackWithReplace() = runBlocking {
+        assertTrue(lantern.import(withMoss(), false))
+        val file = export(setOf(Section.LANTERN))
+        var copy = ""
+        assertTrue(saga.forgetPack("moss") { copy = it })
+        assertTrue("the safety copy has it", "\"moss\"" in copy)
+        load(file, ImportMode.MERGE)
+        assertNull(game()!!.pack("moss")!!.story)
+        assertFalse(game()!!.pack("moss")!!.on)
+        load(file)
+        assertEquals(2L, game()!!.pack("moss")!!.story!!.walked)
+        assertTrue(game()!!.pack("moss")!!.on)
+        saga.forgetPack("moss") {}
+        load(Json.parseToJsonElement(copy).jsonObject)
+        assertEquals("from the safety copy too", 2L, game()!!.pack("moss")!!.story!!.walked)
+    }
+
+    /** Such a number is fine in Dropbox, but a made-up file must not push the counters to their end. */
+    @Test fun aFileWithCountersNearTheirEnd_isDamaged() = runBlocking {
+        val high = withMoss().copy(epoch = 900_001)
+        assertTrue(parseLantern(canon(high)) is LanternParse.Ok)
+        val said = "The Lantern Road in this file is damaged and was skipped."
+        val value = Json.parseToJsonElement(canon(high))
+        assertEquals(said, lanternPart(value).problem)
+        val save = JsonObject(mapOf("format" to JsonPrimitive("lantern-road-save"), "version" to JsonPrimitive(3), "game" to value))
+        assertEquals(said, importer().read(save).game.problem)
     }
 }

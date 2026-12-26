@@ -19,6 +19,7 @@ import com.example.saga.shared.damage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,7 +55,7 @@ class LanternMigration3to4Test {
         if (text != null) rows(db)
         db.execSQL(
             "INSERT INTO game_local (id, known, linkNo, playSeq, sentSeq, continued, newer, deathNoted, comebackAt, pausedFrom, pausedTo) " +
-                "VALUES (1, 'g1', 2, 5, 4, 0, 0, 1, 0, 0, 0)",
+                "VALUES (1, 'g1', 2, 5, 4, 0, 1, 1, 0, 0, 0)",
         )
         db.execSQL("INSERT INTO strike_note (day, task, title, names) VALUES (20261223, 'a', 'Read', '[\"vow\"]')")
     }
@@ -105,6 +106,7 @@ class LanternMigration3to4Test {
         assertEquals("g1", stored.local.known)
         assertEquals(listOf(2L, 5L, 4L), stored.local.let { listOf(it.linkNo, it.playSeq, it.sentSeq) })
         assertTrue(stored.local.deathNoted)
+        assertFalse("this app can read what 1.11 could not", stored.local.newer)
         assertEquals(listOf("vow"), stored.notes.single().names)
     }
 

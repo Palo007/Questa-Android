@@ -13,7 +13,9 @@ import com.example.saga.shared.MergeMode
 import com.example.saga.shared.canon
 import com.example.saga.shared.hasRawControl
 import com.example.saga.shared.merge
+import com.example.saga.shared.pack
 import com.example.saga.shared.parseLantern
+import com.example.saga.shared.raise
 import com.example.saga.shared.same
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -293,17 +295,24 @@ class LanternSync(
 
     private fun join(held: Stored, theirs: LanternGame, marks: List<String>): Stored {
         val known = held.local.known
-        // With a pending replace, another id is only the file deleted and made again.
-        val first = known == null || known != theirs.gameId && held.local.pending == null
+        // Another id than the known one is only the file deleted and made again: a first contact
+        // would bring a forgotten story back.
+        val first = known == null
         // Its mark in the file: that upload had arrived, only its answer was lost.
         val pending = held.local.pending.takeIf { !first && it !in marks }
         val local = held.local.copy(known = theirs.gameId, pending = pending)
         val own = held.game ?: return held.copy(game = theirs, local = local)
-        val mine = if (pending == null) own else own.copy(epoch = maxOf(own.epoch, theirs.epoch) + 1)
+        val sameId = if (first) own else own.copy(gameId = theirs.gameId)
+        val mine = if (pending == null) sameId else raise(sameId, theirs)
         val merged = merge(mine, theirs, if (first) MergeMode.FIRST else MergeMode.SYNC)
-        val kept = own.story.choices == merged.story.choices.take(own.story.choices.size)
+        fun storyAfter(id: String) = merged.pack(id)?.story
+        val kept = mine.packs.all { p ->
+            val made = p.story?.choices.orEmpty()
+            made == storyAfter(p.id)?.choices.orEmpty().take(made.size)
+        }
         val dropped = local.playSeq > local.sentSeq && !kept
-        val sentSeq = if (same(own, own.copy(story = merged.story))) local.sentSeq else local.playSeq
+        val stories = mine.copy(packs = mine.packs.map { it.copy(story = storyAfter(it.id)) })
+        val sentSeq = if (same(mine, stories)) local.sentSeq else local.playSeq
         return held.copy(game = merged, local = local.copy(continued = local.continued || dropped, sentSeq = sentSeq))
     }
 
@@ -328,7 +337,7 @@ class LanternSync(
     }
 
     private suspend fun confirm(job: Job, out: Outgoing) = change(job) { held ->
-        held.game?.let { job.saga.giveClass(it.story) }
+        held.game?.let { job.saga.giveClass(it) }
         val pending = held.local.pending.takeIf { it != out.pending }
         held.copy(local = held.local.copy(sentSeq = out.playSeq, pending = pending, lastError = null, newer = false))
     }

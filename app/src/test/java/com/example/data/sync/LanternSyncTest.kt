@@ -14,6 +14,8 @@ import com.example.data.local.entities.CharacterEntity
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.sync.merge.FakeStableMerger
 import com.example.saga.FindInfo
+import com.example.saga.OwnBook
+import com.example.saga.PackBook
 import com.example.saga.SagaBook
 import com.example.saga.SagaEngine
 import com.example.saga.SagaRepository
@@ -23,16 +25,22 @@ import com.example.saga.Stage
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternChoice
+import com.example.saga.shared.LanternClass
 import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternHit
+import com.example.saga.shared.LanternPack
 import com.example.saga.shared.LanternParse
 import com.example.saga.shared.LanternRow
 import com.example.saga.shared.LanternStory
 import com.example.saga.shared.canon
 import com.example.saga.shared.newGame
+import com.example.saga.shared.pack
 import com.example.saga.shared.parseLantern
-import com.example.saga.shared.replaceWith
+import com.example.saga.shared.replaceGame
 import com.example.saga.shared.same
+import com.example.saga.shared.withPack
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -71,6 +79,13 @@ private val BOOK = SagaBook(
     shades = (1..3).map { ShadeInfo(stage = it, name = "S$it", arrives = "", falls = "") },
     finds = listOf("f1", "f2", "f3").map { FindInfo(it, "") },
 )
+
+private val MOSS = PackBook(SagaBook(stages = listOf(Stage(1, "", listOf("m1", "m2"))), shades = listOf(ShadeInfo(1, "M", arrives = "", falls = ""))), 1)
+
+private fun LanternGame.tale(pack: String = LANTERN_ROAD): LanternStory = pack(pack)!!.story!!
+
+private fun LanternGame.withTale(pack: String = LANTERN_ROAD, fn: (LanternStory) -> LanternStory): LanternGame =
+    withPack(pack(pack)!!.let { it.copy(story = fn(it.story!!)) })
 
 /** The same histories as the web app's tests/lantern-sync.test.js: devices over one fake Dropbox. */
 @RunWith(RobolectricTestRunner::class)
@@ -147,7 +162,8 @@ class LanternSyncTest {
             SyncDataStore(context), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
         )
         private val store = LanternStore(db)
-        private val saga = SagaRepository(db, core, BOOK, { UTC }, { 7L }, { name }) { connected }
+        val shelf = OwnBook(BOOK)
+        val saga = SagaRepository(db, core, shelf, { UTC }, { 7L }, { name }) { connected }
         var mark: String? = null
         val lantern = LanternSync(store, this, { this }, { name }, { saga.takeIf { enabled } }, { text, damaged -> kept += if (damaged) "raw: $text" else text }, { connected })
 
@@ -187,7 +203,8 @@ class LanternSyncTest {
 
         suspend fun read(): Stored = store.read()
         suspend fun game(): LanternGame = read().game!!
-        suspend fun story(): LanternStory = game().story
+        suspend fun story(pack: String = LANTERN_ROAD): LanternStory = game().tale(pack)
+        suspend fun moss(): LanternPack = game().pack("moss")!!
         suspend fun local() = read().local
 
         suspend fun change(fn: (Stored) -> Stored) = SagaWrites.lock.withLock {
@@ -214,16 +231,16 @@ class LanternSyncTest {
             act { it.copy(prologueWalked = 1) }
         }
 
-        suspend fun act(fn: (LanternStory) -> LanternStory) {
+        suspend fun act(pack: String = LANTERN_ROAD, fn: (LanternStory) -> LanternStory) {
             now += 1000
             change { held ->
                 val game = held.game ?: return@change held
-                val story = fn(game.story).copy(at = maxOf(now, game.story.at + 1), dev = name)
-                held.copy(game = game.copy(story = story), local = held.local.copy(playSeq = held.local.playSeq + 1))
+                val next = game.withTale(pack) { fn(it).copy(at = maxOf(now, it.at + 1), dev = name) }
+                held.copy(game = next, local = held.local.copy(playSeq = held.local.playSeq + 1))
             }
         }
 
-        suspend fun walk() = act {
+        suspend fun walk(pack: String = LANTERN_ROAD) = act(pack) {
             val walked = it.walked + 1
             it.copy(walked = walked, choices = it.choices + LanternChoice("s$walked", name + now, now))
         }
@@ -249,7 +266,7 @@ class LanternSyncTest {
             now += 1000
             change { held ->
                 val pending = if (connected || held.local.known != null) "p$now$name" else held.local.pending
-                held.copy(game = replaceWith(held.game, copy, now, "new", UTC), local = held.local.copy(pending = pending))
+                held.copy(game = replaceGame(held.game, copy, now, "new", UTC), local = held.local.copy(pending = pending))
             }
         }
 
@@ -264,17 +281,17 @@ class LanternSyncTest {
     }
 
     private fun taps(game: LanternGame, day: Int, task: String) =
-        game.strikes.filter { it.day == day && it.task == task }.maxOfOrNull { it.taps } ?: 0L
+        game.strikes.filter { it.day == day && it.task == task }.sumOf { it.hits.size.toLong() }
 
     private fun strikes(game: LanternGame, day: Int, task: String) =
-        game.strikes.filter { it.day == day && it.task == task }.sumOf { it.strikes }
+        game.strikes.filter { it.day == day && it.task == task }.sumOf { row -> row.hits.sumOf { it.strikes } }
 
     private suspend fun equal(vararg devices: Device): Boolean {
         val games = devices.map { it.game() }
         return games.all { same(it, games[0]) }
     }
 
-    private fun fresh() = newGame(START, "UTC", "a", "copy").let { it.copy(story = it.story.copy(prologueWalked = 1)) }
+    private fun fresh() = newGame(START, "UTC", "a", "copy").withTale { it.copy(prologueWalked = 1) }
 
     private fun changed(text: String, key: String, value: Int): String {
         val wrapper = Json.parseToJsonElement(text).jsonObject
@@ -387,7 +404,7 @@ class LanternSyncTest {
         assertEquals(before, w.uploads)
         a.onUpload = null
         a.sync()
-        assertEquals("the next step brings it", 2L, w.game().story.walked)
+        assertEquals("the next step brings it", 2L, w.game().tale().walked)
         assertNull(a.local().lastError)
     }
 
@@ -426,7 +443,7 @@ class LanternSyncTest {
         b.walk(); b.walk(); b.sync()
         a.tap("t")
         a.lantern.forcePush("token")
-        assertEquals("the story of a is in Dropbox though b was further", 0L, w.game().story.walked)
+        assertEquals("the story of a is in Dropbox though b was further", 0L, w.game().tale().walked)
         assertNull(a.local().pending)
         b.sync(); a.sync()
         assertEquals("b takes it", 0L, b.story().walked)
@@ -437,7 +454,7 @@ class LanternSyncTest {
         assertNotNull("offline: it waits", a.local().pending)
         a.offline = false
         b.walk(); b.sync(); a.sync()
-        assertEquals("and is done by the next step", 0L, w.game().story.walked)
+        assertEquals("and is done by the next step", 0L, w.game().tale().walked)
         val c = w.device("c")
         c.start(); c.tap("t")
         val from = c.game().strikeFrom
@@ -453,7 +470,7 @@ class LanternSyncTest {
         a.connected = true
         a.sync(); b.sync(); a.sync()
         for (game in listOf(a.game(), b.game(), w.game())) {
-            assertEquals(listOf(LanternRow(TODAY, "t", 1, 1, 1)), game.strikes)
+            assertEquals(listOf(LanternRow(TODAY, "t", listOf(LanternHit(1, "1", 0)))), game.strikes)
         }
     }
 
@@ -464,7 +481,7 @@ class LanternSyncTest {
         c.lantern.forcePush("token")
         repeat(2) { c.tap("t") }
         c.sync()
-        assertEquals(3L, c.game().strikes.filter { it.day == TODAY && it.task == "t" }.sumOf { it.strikes })
+        assertEquals(3L, c.game().strikes.filter { it.day == TODAY && it.task == "t" }.sumOf { row -> row.hits.sumOf { it.strikes } })
     }
 
     @Test fun `a step begun before a disconnect links nothing`() = pair { w, a, b ->
@@ -503,7 +520,7 @@ class LanternSyncTest {
         b.events()
         b.lantern.forcePull("token")
         val r = b.read()
-        assertEquals("own is what Dropbox has", 1L, r.game!!.story.walked)
+        assertEquals("own is what Dropbox has", 1L, r.game!!.tale().walked)
         assertEquals(canon(w.game()), canon(r.game!!))
         assertEquals("nothing is uploaded", uploads, w.uploads)
         assertTrue("a safety copy is kept", b.kept.single().endsWith("\"game\":$own}"))
@@ -512,7 +529,7 @@ class LanternSyncTest {
         assertNull(r.local.pending)
         assertFalse(r.local.continued)
         b.walk()
-        for (text in listOf("{\"format\":\"lantern-road\"", "{\"format\":\"lantern-road\",\"game\":{\"v\":2}}")) {
+        for (text in listOf("{\"format\":\"lantern-road\"", "{\"format\":\"lantern-road\",\"game\":{\"v\":2}}", "{\"format\":\"lantern-road\",\"game\":{\"v\":3}}")) {
             w.put(GAME, text)
             b.lantern.forcePull("token")
             assertEquals("own stays", 2L, b.story().walked)
@@ -576,8 +593,7 @@ class LanternSyncTest {
     @Test fun `newer file`() = pair { w, a, _ ->
         a.walk()
         val good = w.files.getValue(GAME).text
-        for ((task, key, value) in listOf(Triple("t2", "v", 2), Triple("t3", "content", 99))) {
-            val text = changed(good, key, value)
+        for ((task, text) in listOf("t2" to changed(good, "v", 3), "t3" to changed(changed(good, "v", 1), "content", 99))) {
             w.put(GAME, text)
             val uploads = w.uploads
             a.tap("t"); a.sync()
@@ -593,7 +609,7 @@ class LanternSyncTest {
             assertEquals(1L, a.story().walked)
             assertEquals("and it is counted then", 1L, taps(a.game(), TODAY, task))
         }
-        w.put(GAME, changed(good, "v", 2))
+        w.put(GAME, changed(good, "v", 3))
         a.sync()
         assertTrue(a.local().newer)
         a.disconnect()
@@ -622,11 +638,11 @@ class LanternSyncTest {
         a.failEvents = true
         a.lantern.step("token")
         assertNotNull("no events: an error", a.local().lastError)
-        assertEquals("and no upload", 0L, w.game().story.walked)
+        assertEquals("and no upload", 0L, w.game().tale().walked)
     }
 
     @Test fun `the class goes to the character`() = pair { _, a, b ->
-        a.act { it.copy(classId = "Mage") }
+        a.change { it.copy(game = it.game!!.copy(heroClass = LanternClass("Mage", 0, 0))) }
         a.sync(); b.sync()
         val character = b.core.getCharacterSync()
         assertEquals("Mage", character.cls)
@@ -644,7 +660,7 @@ class LanternSyncTest {
         val id = w.game().gameId
         assertNotEquals("the file has a new id", id, a.local().known)
         a.sync()
-        assertEquals("the replace wins", 0L, w.game().story.walked)
+        assertEquals("the replace wins", 0L, w.game().tale().walked)
         assertTrue(w.game().epoch > epoch)
         assertEquals("the id of the file stays", id, w.game().gameId)
         assertEquals(id, a.local().known)
@@ -654,7 +670,7 @@ class LanternSyncTest {
         assertTrue(equal(a, b))
     }
 
-    @Test fun `without a replace a file that was made again is a first contact`() = pair { w, a, b ->
+    @Test fun `without a replace a file that was made again is merged as usual`() = pair { w, a, b ->
         a.walk(); a.sync()
         w.files.clear()
         b.walk(); b.walk(); b.walk(); b.sync()
@@ -697,7 +713,7 @@ class LanternSyncTest {
         val c = w.device("c")
         c.start(); c.walk(); c.walk()
         c.lantern.forcePull("token")
-        assertEquals("the further game wins", 2L, w.game().story.walked)
+        assertEquals("the further game wins", 2L, w.game().tale().walked)
         assertEquals(w.game().gameId, c.local().known)
         assertTrue("nothing was replaced", c.kept.isEmpty())
     }
@@ -809,7 +825,7 @@ class LanternSyncTest {
         assertEquals("off: no request", requests, w.requests)
         a.enabled = true
         a.sync()
-        assertEquals("the story of a wins", 0L, w.game().story.walked)
+        assertEquals("the story of a wins", 0L, w.game().tale().walked)
         assertNull(a.local().pending)
     }
 
@@ -820,7 +836,7 @@ class LanternSyncTest {
         assertNotNull("not connected now, but the file is known", a.local().pending)
         a.connected = true
         a.sync()
-        assertEquals(0L, w.game().story.walked)
+        assertEquals(0L, w.game().tale().walked)
         val c = w.device("c")
         c.import(fresh())
         assertNotNull("connected", c.local().pending)
@@ -839,6 +855,133 @@ class LanternSyncTest {
         a.sync()
         assertNull(a.local().lastError)
         assertNull(a.read().game)
+    }
+
+    private fun v1(change: Map<String, JsonPrimitive> = emptyMap()): JsonObject {
+        val file = javaClass.getResourceAsStream("/lantern/backup-with-game.json")!!.readBytes().toString(Charsets.UTF_8)
+        val game = Json.parseToJsonElement(file).jsonObject.getValue("lantern").jsonObject
+        assertEquals("1", game.getValue("v").jsonPrimitive.content)
+        return JsonObject(game + ("story" to JsonObject(game.getValue("story").jsonObject + change)))
+    }
+
+    private fun wrapped(game: JsonObject) = "{\"format\":\"lantern-road\",\"savedAt\":1,\"deviceId\":\"old\",\"replace\":null,\"game\":$game}"
+
+    private fun gameOf(v1: JsonObject) = (parseLantern(v1) as LanternParse.Ok).game
+
+    @Test fun `a file of version 1 meets a game of version 2`() = alone { w ->
+        val old = gameOf(v1())
+        val a = w.device("a")
+        w.put(GAME, wrapped(v1()))
+        a.start(); a.tap("t"); a.sync()
+        assertEquals("first contact: the further story of the file", old.tale().walked, a.story().walked)
+        assertEquals("the file is version 2 now", "2", w.wrapper()["game"]!!.jsonObject["v"]!!.jsonPrimitive.content)
+        assertTrue(same(w.game(), a.game()))
+        assertEquals("the own tap stays", 1L, taps(a.game(), TODAY, "t"))
+        // Somebody deleted the file and a device with 1.11 made it again, further on the road.
+        w.put(GAME, wrapped(v1(mapOf("walked" to JsonPrimitive(old.tale().walked + 1)))))
+        a.sync()
+        assertEquals(old.tale().walked + 1, a.story().walked)
+        assertEquals("days and strikes of both", 1L, taps(a.game(), TODAY, "t"))
+        assertTrue(old.strikes.all { row -> a.game().strikes.any { it.day == row.day && it.task == row.task } })
+    }
+
+    @Test fun `a file of version 2 meets a game that was version 1`() = alone { w ->
+        val a = w.device("a")
+        val b = w.device("b")
+        val old = gameOf(v1())
+        // Both had the same game in 1.11; a was updated first and has played on.
+        for (d in listOf(a, b)) d.change { it.copy(game = old, local = it.local.copy(known = old.gameId)) }
+        a.saga.installPack("moss", 1, "Moss", "Ann", 1)
+        a.walk(); a.tap("t"); a.sync()
+        b.tap("u"); b.sync(); a.sync()
+        assertTrue(equal(a, b))
+        assertEquals(old.tale().walked + 1, b.story().walked)
+        assertTrue(b.moss().on)
+        assertEquals(1L, taps(a.game(), TODAY, "t"))
+        assertEquals(1L, taps(a.game(), TODAY, "u"))
+        assertFalse("nothing was dropped at b", b.local().continued)
+    }
+
+    /** a has the files of the package, b does not. */
+    private fun mossPair(body: suspend (w: World, a: Device, b: Device) -> Unit) = pair { w, a, b ->
+        a.shelf.books.value += "moss" to MOSS
+        assertTrue(a.saga.installPack("moss", 1, "Moss", "Ann", 1))
+        assertTrue(a.saga.activatePack("moss"))
+        a.act("moss") { it.copy(prologueWalked = 1) }
+        a.walk("moss"); a.sync(); b.sync()
+        body(w, a, b)
+    }
+
+    @Test fun `a package on two devices`() = mossPair { _, a, b ->
+        assertTrue(equal(a, b))
+        assertEquals(1L, b.story("moss").walked)
+        assertFalse("b only received", b.local().continued)
+        b.tap("t"); b.sync(); a.sync()
+        assertEquals("without the files it strikes too", 1L, taps(a.game(), TODAY, "t"))
+        assertTrue(equal(a, b))
+        a.offline = true; b.offline = true
+        a.walk("moss"); b.walk("moss"); b.walk("moss")
+        a.offline = false; b.offline = false
+        b.sync(); a.sync(); b.sync()
+        assertEquals("the further story of the package wins", 3L, a.story("moss").walked)
+        assertTrue(equal(a, b))
+        assertTrue("told where one was dropped", a.local().continued)
+        assertFalse(b.local().continued)
+        assertEquals("The Lantern Road is untouched", 0L, a.story().walked)
+    }
+
+    @Test fun `a story of any package that came by sync counts as sent`() = mossPair { _, a, b ->
+        b.connected = false
+        b.walk("moss")
+        a.walk("moss"); a.walk("moss"); a.sync()
+        b.connected = true
+        b.onUpload = { throw IOException("offline") }
+        b.sync()
+        assertTrue("told once", b.local().continued)
+        assertEquals(b.local().playSeq, b.local().sentSeq)
+    }
+
+    @Test fun `an uninstall arrives by sync`() = mossPair { _, a, b ->
+        assertTrue(a.saga.uninstallPack("moss"))
+        a.sync(); b.sync()
+        assertFalse(b.moss().on)
+        assertEquals("the memory stays", 1L, b.story("moss").walked)
+        assertTrue(equal(a, b))
+        a.saga.installPack("moss", 1, "Moss", "Ann", 1)
+        a.sync(); b.sync()
+        assertTrue(b.moss().on)
+        assertEquals("installed again it goes on", 1L, b.story("moss").walked)
+    }
+
+    @Test fun `a forgotten story does not come back, a force push brings all packages`() = mossPair { w, a, b ->
+        b.offline = true
+        assertTrue(a.saga.forgetPack("moss") {})
+        a.sync()
+        w.files.clear() // b makes the file again, still with the story
+        b.offline = false
+        b.sync()
+        assertNotNull(w.game().pack("moss")!!.story)
+        a.sync(); b.sync()
+        assertNull(a.moss().story)
+        assertNull(b.moss().story)
+        assertTrue(equal(a, b))
+        b.saga.installPack("moss", 1, "Moss", "Ann", 1)
+        b.sync(); a.sync()
+        assertEquals("a new install starts at the beginning", 0L, a.story("moss").walked)
+        b.lantern.forcePush("token")
+        a.sync(); b.sync()
+        assertTrue(a.moss().on)
+        assertTrue(equal(a, b))
+    }
+
+    @Test fun `a waiting push wins over a side that forgot the story`() = mossPair { w, a, b ->
+        a.saga.forgetPack("moss") {}
+        a.sync()
+        b.lantern.forcePush("token")
+        assertEquals(1L, w.game().tale("moss").walked)
+        a.sync(); b.sync()
+        assertEquals(1L, a.story("moss").walked)
+        assertTrue(equal(a, b))
     }
 
     /** The web test does 200 runs; here every device has two real databases, so it is slow. */
@@ -899,15 +1042,14 @@ class LanternSyncTest {
         val game = all[0].game()
         assertTrue("run $run: all devices and the file end the same", equal(*all.toTypedArray()) && same(game, w.game()))
         if (replaced) return 0
-        assertTrue("run $run: no progress is lost", game.story.walked >= best)
+        assertTrue("run $run: no progress is lost", game.tale().walked >= best)
         val events = all.flatMap { it.own }
         for ((key, group) in events.groupBy { SagaEngine.dayOf(it.timestamp, UTC) to it.taskId!! }) {
             val (day, task) = key
             val want = minOf(3L, group.size.toLong())
             assertEquals("run $run: no tap is lost", want, taps(game, day, task))
-            val most = game.strikes.filter { it.day == day && it.task == task }.maxOf { it.strikes }
             if (online) assertEquals("run $run: every tap counts once", want, strikes(game, day, task))
-            else assertTrue("run $run: no tap counts twice", most <= want)
+            else assertTrue("run $run: no tap counts twice", strikes(game, day, task) <= want)
         }
         return events.size
     }
@@ -1035,8 +1177,8 @@ class LanternSyncGlueTest : Wp89TestBase() {
         try {
             val store = LanternStore(db)
             val game = newGame(START, "UTC", "dev-a", "own")
-            store.write(Stored(), Stored(game.copy(story = game.story.copy(prologueWalked = 1))))
-            val saga = SagaRepository(db, d.repository, BOOK, { UTC }, { 7L }, { "dev-a" }) { true }
+            store.write(Stored(), Stored(game.withTale { it.copy(prologueWalked = 1) }))
+            val saga = SagaRepository(db, d.repository, OwnBook(BOOK), { UTC }, { 7L }, { "dev-a" }) { true }
             val lantern = LanternSync(store, d.syncDataStore, { DropboxLanternFiles(it) }, { "dev-a" }, { saga }, { _, _ -> }, { true })
             val manager = SyncManager(
                 context, d.repository, d.syncDataStore, d.tokens,

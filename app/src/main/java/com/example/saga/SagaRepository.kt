@@ -875,7 +875,7 @@ class SagaRepository(
         val file = strictJson(text) as? JsonObject ?: return null
         if ((file["format"] as? JsonPrimitive)?.content != SAVE_FORMAT) return null
         if ((file["version"] as? JsonPrimitive)?.content == SAVE_VERSION.toString()) {
-            return file["game"]?.let { (parseLantern(it) as? LanternParse.Ok)?.game }
+            return file["game"]?.let { (parseLantern(it, fromFile = true) as? LanternParse.Ok)?.game }
         }
         if (listOf("credits", "strikes").any { !uniqueKeys(file[it]) }) return null
         val rows = LanternLegacy.parse(text)?.takeIf { isValidRows(it) } ?: return null

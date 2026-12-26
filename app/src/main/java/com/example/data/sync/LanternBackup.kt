@@ -7,12 +7,17 @@ import com.example.saga.SagaWrites
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import com.example.saga.data.started
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGame
 import com.example.saga.shared.LanternLegacy
 import com.example.saga.shared.LanternParse
+import com.example.saga.shared.LanternStage
+import com.example.saga.shared.activePack
 import com.example.saga.shared.canon
+import com.example.saga.shared.pack
 import com.example.saga.shared.parseLantern
 import com.example.saga.shared.progress
+import com.example.saga.shared.progressRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -39,10 +44,30 @@ interface LanternBackup {
 
     suspend fun wipe()
 
-    /** "stage 2, 7 scenes"; without the story files only the scenes. */
-    suspend fun where(game: LanternGame): String = scenes(game.story.walked)
+    /** [standing] with the stories on this device. */
+    suspend fun where(game: LanternGame): String = standing(game) { null }
 
-    fun scenes(walked: Long): String = "$walked" + if (walked == 1L) " scene" else " scenes"
+    /** The titles of the packs that are on in the own game but whose files are not on this device. */
+    suspend fun missing(): List<String> = emptyList()
+}
+
+/**
+ * "stage 2, 7 scenes"; without the story files only the scenes. With story packages each story has its name:
+ * "Moss: stage 1, 2 of 5 scenes; The Lantern Road: stage 2, 7 of 12 scenes".
+ */
+internal fun standing(game: LanternGame, stages: (pack: String) -> List<LanternStage>?): String {
+    fun stage(number: Long?) = if (number == null || number == 0L) "" else "stage $number, "
+    fun scenes(count: Long) = "$count" + if (count == 1L) " scene" else " scenes"
+    val rows = progressRows(game, stages)
+    if (rows.isEmpty()) {
+        if (game.pack(LANTERN_ROAD)?.on != true) return "no story"
+        return stage(stages(LANTERN_ROAD)?.firstOrNull()?.number) + scenes(0)
+    }
+    rows.singleOrNull()?.takeIf { it.pack == LANTERN_ROAD }?.let { return stage(it.stage) + scenes(it.walked) }
+    return rows.joinToString("; ") {
+        "${it.title.ifEmpty { it.pack }}: " + stage(it.stage) +
+            if (it.scenes == 0L) scenes(it.walked) else "${it.walked} of ${scenes(it.scenes)}"
+    }
 }
 
 /** Where there is no game (tests, importers that never see one). */
@@ -62,7 +87,7 @@ internal fun skipped(newer: Boolean) = "The Lantern Road in this file " +
 
 fun lanternPart(value: JsonElement?): LanternPart {
     if (value == null || value is JsonNull) return LanternPart()
-    return when (val parsed = parseLantern(value)) {
+    return when (val parsed = parseLantern(value, fromFile = true)) {
         is LanternParse.Ok -> LanternPart(parsed.game)
         LanternParse.Newer -> LanternPart(problem = skipped(newer = true))
         LanternParse.Damaged -> LanternPart(problem = skipped(newer = false))
@@ -80,7 +105,10 @@ suspend fun LanternBackup.preview(game: LanternGame): Pair<String, Boolean> {
         own != null -> "Here: ${where(own)}. "
         else -> ""
     }
-    return (here + "In the file: ${where(game)}.") to (newer == true || (own != null && progress(own, game) > 0))
+    // Compared on the story the file plays.
+    val played = game.activePack()?.id ?: LANTERN_ROAD
+    val further = own != null && progress(own.pack(played)?.story, game.pack(played)?.story) > 0
+    return (here + "In the file: ${where(game)}.") to (newer == true || further)
 }
 
 /** An old "lantern-road-save" file; null when [file] is none. */
@@ -92,7 +120,7 @@ fun oldSavePart(file: JsonObject, zone: String, now: Long, dev: String, gameId: 
         ?: LanternPart(problem = skipped(newer = false))
     // The result goes through the parser once more: it refuses what a game may not hold.
     val game = runCatching { LanternLegacy.toGame(file.toString(), zone, now, dev, gameId) }.getOrNull()
-    val checked = game?.let { (parseLantern(canon(it)) as? LanternParse.Ok)?.game }
+    val checked = game?.let { (parseLantern(canon(it), fromFile = true) as? LanternParse.Ok)?.game }
     return if (checked != null) LanternPart(checked) else LanternPart(problem = skipped(newer = false))
 }
 
@@ -159,22 +187,28 @@ class StoredLanternBackup(
         }
     }
 
+    /** Null when the stories can't be read. */
+    private suspend fun repository(): SagaRepository? = try {
+        saga()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     override suspend fun where(game: LanternGame): String {
-        val book = try {
-            saga().book
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
+        val repo = repository()
+        return standing(game) { id ->
+            val book = repo?.book(id)
+            book?.stages?.map { LanternStage(it.number.toLong(), it.scenes, book.shade(it.number) != null) }
         }
-        var left = game.story.walked
-        var stage: Int? = null
-        for (s in book?.stages.orEmpty()) {
-            stage = s.number
-            if (left < s.scenes.size) break
-            left -= s.scenes.size
-        }
-        return (stage?.let { "stage $it, " } ?: "") + scenes(game.story.walked)
+    }
+
+    override suspend fun missing(): List<String> {
+        val repo = repository() ?: return emptyList()
+        // The Lantern Road comes with the app.
+        return store.read().game?.packs.orEmpty().filter { it.on && it.id != LANTERN_ROAD && repo.book(it.id) == null }
+            .map { it.name.title.ifEmpty { it.id } }
     }
 
     companion object {

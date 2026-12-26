@@ -41,7 +41,7 @@ data class ImportResult(
     val summary: ImportSummary = ImportSummary.EMPTY,
     /** New events that could not be written (Opti bulkAddEvents `failed`); > 0 = "Import incomplete". */
     val eventsFailed: Int = 0,
-    /** What went wrong with the game of the file; shown after the message about the rest. */
+    /** What went wrong with the game of the file, or which stories to install here; shown after the message about the rest. */
     val gameNote: String? = null,
 )
 
@@ -437,7 +437,10 @@ class SectionImporter(
             if (wantGame) {
                 note = importGame(game, mode)
                 stored = note == null
-                if (stored) logImport("Imported The Lantern Road")
+                if (stored) {
+                    logImport("Imported The Lantern Road")
+                    note = missingStories()
+                }
             }
             return ImportResult(if (stored) listOf(Section.LANTERN) else emptyList(), false, mode, stored, 0, 0, gameNote = note)
         }
@@ -475,8 +478,10 @@ class SectionImporter(
         else "Imported sections: " + keys.joinToString("+") { it.key } + " (" + (if (replacing) "replace" else "merge") + ")"
         logImport(note)
         // After the rest: the imported events count, and the file's class wins over the file's character.
-        val gameNote = if (wantGame) importGame(game!!, mode) else read.game.problem
-        val done = if (wantGame && gameNote == null) keys + Section.LANTERN else keys
+        val problem = if (wantGame) importGame(game!!, mode) else read.game.problem
+        val stored = wantGame && problem == null
+        val done = if (stored) keys + Section.LANTERN else keys
+        val gameNote = if (stored) missingStories() else problem
         return ImportResult(done, full, mode, changed, eventsAdded, eventsSkipped, summary, eventsFailed, gameNote)
     }
 
@@ -489,6 +494,16 @@ class SectionImporter(
     } catch (e: Exception) {
         android.util.Log.w("LanternRoad", "importing the game failed", e)
         "The Lantern Road could not be saved on this device."
+    }
+
+    /** Names the stories that came with a game but whose files are not on this device; null = none. */
+    private suspend fun missingStories(): String? = try {
+        lantern.missing().joinToString("\n") { "Install here: $it" }.ifEmpty { null }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("LanternRoad", "looking for missing stories failed", e) // the game is stored
+        null
     }
 
     private suspend fun logImport(note: String) = repository.insertLog(EventLogEntity(
