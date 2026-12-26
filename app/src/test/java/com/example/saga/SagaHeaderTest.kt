@@ -38,4 +38,12 @@ class SagaHeaderTest {
         compose.onNodeWithContentDescription("Open The Lantern Road, 2 embers waiting").performClick()
         assertEquals(1, opened)
     }
+
+    @Test
+    fun theLabelUsesTheWordOfTheStoryBeingPlayed() {
+        compose.setContent {
+            OptiHeader(CharacterEntity(updatedAt = 0L), onGear = {}, avatar = null, animate = false, onAvatarClick = {}, embers = 8, emberWord = "spore")
+        }
+        compose.onNodeWithContentDescription("Open The Lantern Road, 8 spores waiting").assertIsDisplayed()
+    }
 }

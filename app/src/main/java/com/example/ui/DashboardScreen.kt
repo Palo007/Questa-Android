@@ -73,6 +73,7 @@ import com.example.saga.ui.SagaSettingsBlock
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.SagaViewModel
 import com.example.saga.ui.rememberSagaFiles
+import com.example.saga.ui.sagaWords
 import com.example.data.local.entities.QuickLogMode
 import com.example.launcher.QuickLogShortcutEditor
 import com.example.ui.gestures.SheetBackHandler
@@ -357,6 +358,7 @@ fun DashboardScreen(
                         // guarded manual sync (Settings "Sync now", incl. the Pull/Push choice); G-39.
                         val lanternOn by sagaViewModel.enabled.collectAsStateWithLifecycle()
                         val embers by sagaViewModel.emberCount.collectAsStateWithLifecycle()
+                        val lanternStrip by sagaViewModel.stripView.collectAsStateWithLifecycle()
                         LaunchedEffect(character.needsDeathAcknowledge, lanternOn) {
                             sagaViewModel.onCharacter(character.needsDeathAcknowledge)
                         }
@@ -364,6 +366,7 @@ fun DashboardScreen(
                             character = character,
                             onAvatarClick = if (lanternOn) sagaViewModel::open else null,
                             embers = embers,
+                            emberWord = sagaWords(lanternStrip.pack).ember,
                             onGear = { viewModel.openSettings(SettingsRoute.Root) },
                             onRefresh = { settingsViewModel.syncNow() },
                             paused = settingsUi.paused,

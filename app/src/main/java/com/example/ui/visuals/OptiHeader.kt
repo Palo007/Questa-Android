@@ -92,6 +92,8 @@ fun OptiHeader(
     // The Lantern Road: null (switched off) leaves the header exactly as it is without the game.
     onAvatarClick: (() -> Unit)? = null,
     embers: Int = 0,
+    /** What the story being played calls one of them. */
+    emberWord: String = "ember",
 ) {
     val low = isLowHp(character.hp, character.maxHp)
     // Read while drawing only, so the pulse does not recompose the header.
@@ -120,7 +122,7 @@ fun OptiHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OptiDims.AVATAR_GAP.dp)) {
             if (onAvatarClick == null) Avatar(character.face, avatar, paused, animate)
-            else LanternAvatar(embers, onAvatarClick) { Avatar(character.face, avatar, paused, animate) }
+            else LanternAvatar(embers, emberWord, onAvatarClick) { Avatar(character.face, avatar, paused, animate) }
             Column(Modifier.weight(1f)) {
                 Text(character.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("char_name"))
                 Text(
@@ -173,8 +175,8 @@ fun OptiHeader(
  * Compose widens the touch target of a clickable to 48 dp, so the header does not move.
  */
 @Composable
-private fun LanternAvatar(embers: Int, onClick: () -> Unit, avatar: @Composable () -> Unit) {
-    val waiting = if (embers == 1) "1 ember" else "$embers embers"
+private fun LanternAvatar(embers: Int, word: String, onClick: () -> Unit, avatar: @Composable () -> Unit) {
+    val waiting = "$embers " + if (embers == 1) word else "${word}s"
     Box(
         Modifier
             .clickable(onClick = onClick)

@@ -30,6 +30,7 @@ import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaCopyRow
 import com.example.saga.ui.SagaLoadButton
 import com.example.saga.ui.SagaScreen
+import com.example.saga.ui.targetWord
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.chipText
 import com.example.ui.freshMainDispatcher
@@ -108,6 +109,14 @@ class SagaScreenTest {
         })
         rule.onNodeWithText("Wit +3 (gear +1)").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("Wit +3 (gear +1). Target 9", substring = true).assertExists()
+    }
+
+    @Test fun `a target without a word of its own shows only the number`() {
+        assertEquals("Fair", targetWord(9))
+        for (target in listOf(8, 10, 12)) assertEquals(null, targetWord(target))
+        val roll = rollChoice.copy(roll = Roll("wit", 8))
+        show(view().let { v -> v.copy(scene = v.scene!!.copy(choices = listOf(ChoiceView(roll, locked = false, bonus = 0, odds = odds)))) })
+        rule.onNodeWithText("Target 8").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `a roll without gear says nothing of it`() {

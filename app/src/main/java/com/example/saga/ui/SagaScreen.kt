@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -101,6 +103,8 @@ fun SagaHost(viewModel: SagaViewModel) {
     LaunchedEffect(Unit) { HeroArtFile.load(assets) }
     // Read in the ACTIVITY composition, as SettingsHost does: inside a Dialog window the insets can be 0.
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // The larger of the two, not both: where the Dialog has its own inset the page would end too early.
+    val insets = WindowInsets.safeDrawing.union(WindowInsets(bottom = navBottom))
     val actions = SagaActions(
         openNext = viewModel::openNext,
         choose = viewModel::choose,
@@ -133,7 +137,7 @@ fun SagaHost(viewModel: SagaViewModel) {
         onDismissRequest = viewModel::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).safeDrawingPadding().padding(bottom = navBottom)) {
+        Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).windowInsetsPadding(insets)) {
             SagaScreen(
                 view, view.book ?: SagaBook(), actions, viewModel::close, tags,
                 paying = paying, stories = stories, packWork = packWork, storyActions = storyActions,

@@ -98,12 +98,13 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
     }
 }
 
-internal fun targetWord(target: Int): String = when (target) {
+/** Null for the targets between: a story may use any. */
+internal fun targetWord(target: Int): String? = when (target) {
     7 -> "Easy"
     9 -> "Fair"
     11 -> "Hard"
     13 -> "Perilous"
-    else -> ""
+    else -> null
 }
 
 internal fun oddsText(o: Odds): String = "Triumph ${o.triumph}%, at a cost ${o.cost}%, setback ${o.setback}%"
@@ -134,8 +135,9 @@ private fun ChoiceCard(
     val bonus = c.bonus + (if (useSkill) SagaEngine.SKILL_BONUS else 0) + if (useAlly) SagaEngine.ALLY_BONUS else 0
     val odds = if (roll != null && useAlly) SagaEngine.odds(roll.target, bonus) else if (useSkill) c.oddsWithSkill else c.odds
     val sum = "${virtueLabel(roll?.virtue)} +$bonus" + if (c.gear > 0) " (gear +${c.gear})" else ""
+    val word = roll?.let { targetWord(it.target) }
     val facts = if (roll != null && odds != null) {
-        "$sum. Target ${roll.target}, ${targetWord(roll.target)}. ${oddsText(odds)}"
+        "$sum. Target ${roll.target}${word?.let { ", $it" }.orEmpty()}. ${oddsText(odds)}"
     } else {
         null
     }
@@ -151,7 +153,7 @@ private fun ChoiceCard(
         Text(choice.text, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         if (roll != null && odds != null) {
             SagaNote(sum)
-            SagaNote("Target ${roll.target} (${targetWord(roll.target)})")
+            SagaNote("Target ${roll.target}" + word?.let { " ($it)" }.orEmpty())
             OddsBar(odds)
             SagaNote(oddsText(odds))
         }
