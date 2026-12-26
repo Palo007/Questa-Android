@@ -91,11 +91,13 @@ class GroupDragTest {
         assertFalse(drag.active)
     }
 
+    // A tall screen: the shop's own items stand above the reward card, which must be on the screen.
+    @Config(qualifiers = "w400dp-h900dp")
     @Test fun `a list that leaves the screen during a drag ends the drag`() {
         var onScreen by mutableStateOf(true)
         rule.setContent {
             CardTestHost(drag = drag) {
-                if (onScreen) Box(Modifier.height(600.dp)) {
+                if (onScreen) Box(Modifier.height(800.dp)) {
                     RewardsTabContent(
                         rewards = listOf(RewardEntity(id = "r1", title = "r1", cost = 1.0, createdAt = 1L, updatedAt = 1L)),
                         onBuy = {}, onBuyPotion = {}, onEdit = {}, onPersistOrder = { orders += it },
