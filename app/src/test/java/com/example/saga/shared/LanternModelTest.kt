@@ -9,22 +9,47 @@ import kotlin.random.Random
 class LanternModelTest {
 
     private val virtues = listOf("", "grit", "heart", "might", "wit")
+    private val classes = listOf("", "Warrior", "Mage", "Ranger", "Bard")
 
     private fun <T> some(count: Int, one: () -> T): List<T> = List(count) { one() }
 
-    private fun Random.story(): LanternStory {
+    private fun Random.story(gen: Long, epoch: Long): LanternStory {
         val walked = nextInt(4)
         return LanternStory(
-            dev = "d${nextInt(3)}",
+            epoch = epoch,
+            run = gen * RUNS_PER_GEN + nextInt(2),
+            content = 1,
             at = nextInt(4).toLong(),
-            classId = if (nextBoolean()) "Mage" else null,
+            dev = "d${nextInt(3)}",
             prologueWalked = nextInt(4).toLong(),
             walked = walked.toLong(),
+            spent = nextInt(3).toLong(),
             open = if (nextBoolean()) LanternOpen("s", "road", "${nextInt(9)}", nextBoolean()) else null,
             choices = some(walked + nextInt(3)) { LanternChoice("s", "c", 0) },
             shades = some(nextInt(3)) { LanternShade(nextInt(3) + 1L, 20, fellBy = if (nextBoolean()) "t" else null) }
                 .distinctBy { it.stage },
         )
+    }
+
+    private fun Random.pack(id: String, epoch: Long): LanternPack {
+        val gen = nextInt(5) / 4L
+        return LanternPack(
+            id = id,
+            gen = gen,
+            burnt = nextInt(3).toLong(),
+            on = nextBoolean(),
+            onAt = nextInt(4).toLong(),
+            name = LanternName(nextInt(3).toLong(), "T${nextInt(2)}"),
+            gear = some(4) { GearRow("i${nextInt(4)}", virtues[nextInt(5)], 1L + nextInt(2), nextInt(3).toLong(), nextInt(3).toLong()) }
+                .distinctBy { it.item },
+            finds = some(3) { 20260101 + nextInt(5) to "f${nextInt(9)}" }.distinctBy { it.first },
+            story = if (nextInt(6) == 0) null else story(gen, epoch),
+        )
+    }
+
+    private fun Random.hit(): LanternHit {
+        val pack = if (nextBoolean()) LANTERN_ROAD else "moss"
+        return LanternHit(1L + nextInt(6), ref(pack, nextInt(4).toLong()), nextInt(3) - 1L)
     }
 
     private fun Random.links() = some(3) { LanternLink("g${nextInt(4)}", virtues[nextInt(5)], nextInt(5).toLong()) }
@@ -41,38 +66,42 @@ class LanternModelTest {
             zone = if (nextBoolean()) "Europe/Bratislava" else "Asia/Tokyo",
             startDay = start,
             strikeFrom = nextInt(5).toLong(),
-            story = story(),
+            packs = listOf(LANTERN_ROAD, "moss", "fen").filter { nextInt(4) > 0 }.map { pack(it, epoch) },
             epoch = epoch,
             saved = nextInt(5).toLong(),
             comeback = nextInt(3).toLong() to nextInt(3).toLong(),
             days = days,
-            strikes = some(8) {
-                LanternRow(20260101 + nextInt(5), "t${nextInt(5)}", nextInt(4).toLong(), 1L + nextInt(6), 1L + nextInt(3))
-            }.distinctBy { Triple(it.day, it.task, it.stage) },
-            finds = some(3) { 20260101 + nextInt(5) to "f${nextInt(9)}" }.distinctBy { it.first },
+            heroClass = LanternClass(classes[nextInt(5)], nextInt(3).toLong(), nextInt(4).toLong()),
+            active = LanternActive(listOf("", LANTERN_ROAD, "moss")[nextInt(3)], nextInt(3).toLong()),
+            strikes = some(8) { LanternRow(20260101 + nextInt(5), "t${nextInt(5)}", some(nextInt(4)) { hit() }) }
+                .distinctBy { it.day to it.task },
             links = links(),
             taskLinks = links(),
-            gear = some(4) { GearRow("i${nextInt(4)}", virtues[nextInt(5)], 1L + nextInt(2), nextInt(3).toLong(), nextInt(3).toLong()) }
-                .distinctBy { it.item },
             hero = links(),
         ).sorted()
     }
 
-    private fun damage(g: LanternGame) = g.strikes.filter { it.stage == g.story.walked }.sumOf { it.strikes }
-
+    /** FIRST is a single act: only the order of the two is free. The other's epoch and gameId are taken. */
     @Test
-    fun syncMerge() = rounds(MergeMode.SYNC, seed = 1) { if (nextInt(4) == 0) 1L + nextInt(2) else 0L }
-
-    /** FIRST takes the other's epoch, so the order is only free with one epoch. */
-    @Test
-    fun firstContactMerge() = rounds(MergeMode.FIRST, seed = 2) { 0L }
-
-    private fun rounds(mode: MergeMode, seed: Int, epoch: Random.() -> Long) {
-        val random = Random(seed)
+    fun firstContactMerge() {
+        val random = Random(2)
         repeat(3000) { round ->
-            val a = random.game(random.epoch())
-            val b = random.game(random.epoch())
-            val c = random.game(random.epoch())
+            val a = random.game(0)
+            val b = random.game(0).copy(gameId = if (round % 2 == 0) "g" else "h")
+            val swapped = merge(b, a, MergeMode.FIRST).copy(gameId = b.gameId)
+            assertEquals("commute round $round", canon(merge(a, b, MergeMode.FIRST)), canon(swapped))
+        }
+    }
+
+    @Test
+    fun syncMerge() {
+        val mode = MergeMode.SYNC
+        val random = Random(1)
+        fun epoch() = if (random.nextInt(4) == 0) 1L + random.nextInt(2) else 0L
+        repeat(3000) { round ->
+            val a = random.game(epoch())
+            val b = random.game(epoch())
+            val c = random.game(epoch())
             val ab = merge(a, b, mode)
             val at = "round $round"
             assertEquals("commute $at", canon(ab), canon(merge(b, a, mode)))
@@ -80,45 +109,40 @@ class LanternModelTest {
             assertEquals("twice $at", canon(ab), canon(merge(ab, a, mode)))
             assertEquals("itself $at", canon(a), canon(merge(a, a, mode)))
             if (a.epoch == b.epoch) assertTrue("embers $at", earned(ab) >= maxOf(earned(a), earned(b)))
-            for (g in listOf(a, b)) {
-                if (g.epoch == ab.epoch && canonStory(g.story) == canonStory(ab.story)) {
-                    assertTrue("strikes $at", damage(ab) >= damage(g))
-                }
-            }
+            if (a.epoch == b.epoch) checkHits(at, a, ab)
+            assertEquals("parse $at", canon(ab), canon((parseLantern(canon(ab)) as LanternParse.Ok).game))
+        }
+    }
+
+    /** Every tap stays covered and strikes at least as hard, in whichever story. */
+    private fun checkHits(at: String, before: LanternGame, merged: LanternGame) {
+        for (row in before.strikes) {
+            val hits = merged.strikes.first { it.day == row.day && it.task == row.task }.hits
+            row.hits.forEachIndexed { i, hit -> assertTrue("tap $at", hits[i].strikes >= hit.strikes) }
         }
     }
 
     @Test
-    fun `rebirths merge the same in any order`() {
-        val random = Random(3)
-        val classes = listOf("Warrior", "Mage", "Ranger", "Bard")
-        fun game(at: Long): LanternGame {
-            val g = random.game(0)
-            val cls = classes[random.nextInt(4)]
-            val reborn = if (random.nextBoolean()) random.nextInt(4).toLong() to cls else null
-            return g.copy(story = g.story.copy(at = at, classId = cls, reborn = reborn))
-        }
-        for (mode in listOf(MergeMode.SYNC, MergeMode.FIRST)) repeat(1000) { round ->
-            val (a, b, c) = listOf(game(1), game(2), game(3))
-            val ab = merge(a, b, mode)
-            assertEquals("commute $round", canon(ab), canon(merge(b, a, mode)))
-            assertEquals("order of three $round", canon(merge(ab, c, mode)), canon(merge(a, merge(b, c, mode), mode)))
-            val last = listOfNotNull(a.story.reborn, b.story.reborn).maxWithOrNull(compareBy({ it.first }, { it.second }))
-            if (last != null) assertEquals("class $round", last.second, ab.story.classId)
-        }
-    }
-
-    @Test
-    fun `the story takes only a later rebirth`() {
-        val game = Random(4).game(0).let { it.copy(story = it.story.copy(classId = "Mage")) }
+    fun `the game takes only a later rebirth`() {
+        val game = Random(4).game(0).copy(heroClass = LanternClass("Mage", 0, 3))
         val once = rebirth(game, "Bard", 500)
+        assertEquals(LanternClass("Bard", 500, 0), once.heroClass)
         assertEquals("known already", once, rebirth(once, "Mage", 500))
         val twice = rebirth(once, "Mage", 501)
-        assertEquals(500L to "Bard", once.story.reborn)
-        assertEquals(501L to "Mage", twice.story.reborn)
-        assertEquals("Mage", twice.story.classId)
-        assertEquals("the rest stays", game, twice.copy(story = twice.story.copy(reborn = null)))
-        val fresh = game.copy(story = game.story.copy(classId = null))
+        assertEquals(LanternClass("Mage", 501, 0), twice.heroClass)
+        assertEquals("the rest stays", game, twice.copy(heroClass = game.heroClass))
+        val fresh = game.copy(heroClass = LanternClass())
         assertEquals("no class yet: chosen at the end of the prologue", fresh, rebirth(fresh, "Bard", 500))
+    }
+
+    @Test
+    fun `the later rebirth wins a merge`() {
+        val game = Random(5).game(0)
+        val early = game.copy(heroClass = LanternClass("Warrior", 1, 9))
+        val late = game.copy(heroClass = LanternClass("Bard", 2, 0))
+        for (mode in MergeMode.entries) {
+            assertEquals(late.heroClass, merge(early, late, mode).heroClass)
+            assertEquals(late.heroClass, merge(late, early, mode).heroClass)
+        }
     }
 }

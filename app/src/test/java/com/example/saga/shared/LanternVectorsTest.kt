@@ -18,7 +18,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.ZoneId
 
-/** Every case of the vector files that the web app runs too. */
+/**
+ * Every case of the version 1 vector files that the web app runs too. All games go through [up]; the version 2 rules
+ * have their own files, see [PacksVectorsTest].
+ */
 class LanternVectorsTest {
 
     private fun JsonObject.at(key: String): JsonElement = getValue(key)
@@ -52,30 +55,53 @@ class LanternVectorsTest {
             LanternParse.Newer -> "newer"
             LanternParse.Damaged -> "damaged"
         }
-        assertEquals(out.jsonObject.str("result"), result)
-        assertEquals(out.jsonObject.at("canon").orNull?.content, (parsed as? LanternParse.Ok)?.let { canon(it.game) })
+        // Version 2 is known by now, but these cases hold a version 1 game under that number.
+        val isTwo = (input["game"] as? JsonObject)?.get("v") == JsonPrimitive(2)
+        assertEquals(if (isTwo) "damaged" else out.jsonObject.str("result"), result)
+        val expected = out.jsonObject.at("canon").orNull?.let { parseLantern(it.content) as LanternParse.Ok }
+        assertEquals(expected?.let { canon(it.game) }, (parsed as? LanternParse.Ok)?.let { canon(it.game) })
     }
+
+    /**
+     * What a version 1 result still says about version 2: not the class (now merged by itself), the times and counters that
+     * are new, and where the damage of a Shade stands.
+     */
+    private fun common(g: LanternGame): String = canon(
+        g.copy(
+            heroClass = LanternClass(),
+            active = LanternActive(LANTERN_ROAD, 0),
+            packs = g.packs.map { p -> p.copy(onAt = 0, story = p.story?.let { folded(g, p.id, it).copy(epoch = 0, run = 0) }) },
+        ),
+    )
+
+    /** Rules that version 2 changed; packs-*.json has the new ones. */
+    private val changedMerges = setOf(
+        "story order, step 4: class chosen decides alone",
+        "same day, task and stage: the higher strikes and the higher taps, each on its own",
+    )
 
     @Test
     fun mergeCases() = run("merge") { case, input, out ->
+        if (case.str("name") in changedMerges) return@run
         val a = game(input.at("a"))
         val b = game(input.at("b"))
         val mode = MergeMode.valueOf(input.str("mode"))
-        assertEquals(canon(game(out)), canon(merge(a, b, mode)))
-        if (case["both"]?.jsonPrimitive?.boolean == true) assertEquals("swapped", canon(game(out)), canon(merge(b, a, mode)))
+        assertEquals(common(game(out)), common(merge(a, b, mode)))
+        if (case["both"]?.jsonPrimitive?.boolean == true) assertEquals("swapped", common(game(out)), common(merge(b, a, mode)))
     }
 
     @Test
     fun progressCases() = run("progress") { _, input, out ->
-        assertEquals(out.jsonPrimitive.int, progress(game(input.at("a")), game(input.at("b"))))
+        fun story(key: String) = game(input.at(key)).pack(LANTERN_ROAD)?.story
+        assertEquals(out.jsonPrimitive.int, progress(story("a"), story("b")))
     }
 
     @Test
     fun replaceCases() = run("replace") { _, input, out ->
         val own = input.at("own").takeIf { it !is JsonNull }?.let { game(it) }
         val copy = game(input.at("copy"))
-        val result = replaceWith(own, copy, input.long("now"), "NEW", ZoneId.of("UTC"))
-        assertEquals(canon(game(out)), canon(result))
+        val result = replaceGame(own, copy, input.long("now"), "NEW", ZoneId.of("UTC"))
+        assertEquals(common(game(out)), common(result))
     }
 
     @Test

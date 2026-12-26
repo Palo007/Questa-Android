@@ -12,45 +12,80 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 /**
- * The game object that phone and web share. Pure Kotlin. Lists stay in the order of the
+ * The game object that phone and web share, version 2. Pure Kotlin. Lists stay in the order of the
  * canonical text (see [sorted]). The extra maps hold keys a later version added.
  */
 
-/** Number of the story text this app knows. */
+/** Number of the Lantern Road's text this app knows. */
 const val LANTERN_CONTENT = 1L
+
+/** The pack that comes with the app. */
+const val LANTERN_ROAD = "lantern-road"
+
+/** The runs of a pack start at gen * this. */
+const val RUNS_PER_GEN = 1_000_000L
+
+/** One task gives at most this many hits a day. */
+const val MAX_HITS = 3
 
 data class LanternGame(
     val gameId: String,
     val zone: String,
     val startDay: Int,
     val strikeFrom: Long,
-    val story: LanternStory,
-    val content: Long = LANTERN_CONTENT,
+    val packs: List<LanternPack>,
     val epoch: Long = 0,
     val saved: Long = 0,
     /** Time of the last fall to 0 HP, and of the fall whose scene was played. */
     val comeback: Pair<Long, Long> = 0L to 0L,
+    val heroClass: LanternClass = LanternClass(),
+    val active: LanternActive = LanternActive(LANTERN_ROAD, 0),
     val days: List<LanternDay> = emptyList(),
     val strikes: List<LanternRow> = emptyList(),
-    /** Day and find id. */
-    val finds: List<Pair<Int, String>> = emptyList(),
     val links: List<LanternLink> = emptyList(),
     val taskLinks: List<LanternLink> = emptyList(),
-    val gear: List<GearRow> = emptyList(),
-    /** Slot and worn item id ("" = taken off), or a look and its number. */
+    /** Slot and [ref] of the worn item ("" = taken off), or a look and its number. */
     val hero: List<LanternLink> = emptyList(),
     val extra: JsonObject = NO_EXTRA,
 )
 
+/** The class in all stories, "" = none yet. [steps] = road scenes finished since it was taken. */
+data class LanternClass(val id: String = "", val rebornAt: Long = 0, val steps: Long = 0)
+
+/** The chosen story, "" = none. It counts only while its pack is on, see [activePack]. */
+data class LanternActive(val pack: String, val at: Long)
+
+/** One story package. The row stays when it is uninstalled or forgotten. */
+data class LanternPack(
+    val id: String,
+    /** How often it was forgotten. */
+    val gen: Long = 0,
+    /** Embers spent in forgotten stories. */
+    val burnt: Long = 0,
+    val on: Boolean = true,
+    val onAt: Long = 0,
+    val name: LanternName = LanternName(),
+    val gear: List<GearRow> = emptyList(),
+    /** Day and find id. */
+    val finds: List<Pair<Int, String>> = emptyList(),
+    val story: LanternStory? = null,
+    val extra: JsonObject = NO_EXTRA,
+)
+
+data class LanternName(val version: Long = 0, val title: String = "", val author: String = "")
+
 data class LanternStory(
-    val dev: String,
+    val epoch: Long,
+    /** One more after each restart; strikes of other runs are dead. */
+    val run: Long,
+    val content: Long,
     val at: Long = 0,
-    val classId: String? = null,
-    /** Time and class of the last rebirth; null = never. */
-    val reborn: Pair<Long, String>? = null,
+    val dev: String = "",
     val prologueWalked: Long = 0,
     val walked: Long = 0,
     val spent: Long = 0,
+    /** Embers spent before the restarts. */
+    val burnt: Long = 0,
     val skillUsedStage: Long = 0,
     val allyUsedStage: Long = 0,
     val welcome: Boolean = false,
@@ -99,7 +134,11 @@ data class LanternShade(
 /** One active day. [tasks] = task id and virtue ("" = the class virtue). */
 data class LanternDay(val day: Int, val back: Boolean, val tasks: List<Pair<String, String>>)
 
-data class LanternRow(val day: Int, val task: String, val stage: Long, val strikes: Long, val taps: Long)
+/** The taps of one task on one day, "" = the full lantern: hit i is what tap i + 1 did. */
+data class LanternRow(val day: Int, val task: String, val hits: List<LanternHit>)
+
+/** [target] = [ref] of the pack and stage. Run -1 is always dead. */
+data class LanternHit(val strikes: Long, val target: String, val run: Long)
 
 data class LanternLink(val key: String, val virtue: String, val at: Long)
 
@@ -127,18 +166,22 @@ fun startOfDay(day: Int, zone: ZoneId): Long = SagaEngine.date(day).atStartOfDay
 fun newGame(now: Long, zone: String, dev: String, gameId: String): LanternGame {
     val id = ZoneId.of(zone)
     val day = SagaEngine.dayOf(now, id)
-    return LanternGame(gameId = gameId, zone = zone, startDay = day, strikeFrom = startOfDay(day, id), story = LanternStory(dev = dev))
+    return up(LanternGameV1(gameId, zone, day, startOfDay(day, id), LanternStoryV1(dev = dev)))
 }
 
 fun LanternGame.sorted(): LanternGame = copy(
-    story = story.copy(shades = story.shades.sortedBy { it.stage }, words = story.words.sortedBy { it.first }),
     days = days.sortedBy { it.day }.map { d -> d.copy(tasks = d.tasks.sortedBy { it.first }) },
-    strikes = strikes.sortedWith(compareBy<LanternRow> { it.day }.thenBy { it.task }.thenBy { it.stage }),
-    finds = finds.sortedBy { it.first },
+    strikes = strikes.sortedWith(compareBy({ it.day }, { it.task })),
     links = links.sortedBy { it.key },
     taskLinks = taskLinks.sortedBy { it.key },
-    gear = gear.sortedBy { it.item },
+    packs = packs.sortedBy { it.id }.map { it.sorted() },
     hero = hero.sortedBy { it.key },
+)
+
+private fun LanternPack.sorted(): LanternPack = copy(
+    gear = gear.sortedBy { it.item },
+    finds = finds.sortedBy { it.first },
+    story = story?.let { s -> s.copy(shades = s.shades.sortedBy { it.stage }, words = s.words.sortedBy { it.first }) },
 )
 
 /** Equal apart from the time of saving. */
@@ -155,42 +198,51 @@ fun canonValue(value: JsonElement): String = canonText(ordered(value))
 
 fun toJson(g: LanternGame): JsonObject = obj(
     g.extra,
-    "v" to num(1),
-    "content" to num(g.content),
+    "v" to num(2),
     "gameId" to str(g.gameId),
     "epoch" to num(g.epoch),
     "saved" to num(g.saved),
     "zone" to str(g.zone),
     "startDay" to num(g.startDay),
     "comeback" to arr(num(g.comeback.first), num(g.comeback.second)),
-    "story" to storyJson(g.story),
+    "class" to arr(str(g.heroClass.id), num(g.heroClass.rebornAt), num(g.heroClass.steps)),
+    "active" to arr(str(g.active.pack), num(g.active.at)),
     "days" to list(g.days) { d ->
         arr(num(d.day), num(if (d.back) 1 else 0), list(d.tasks) { arr(str(it.first), str(it.second)) })
     },
     "strikeFrom" to num(g.strikeFrom),
-    "strikes" to list(g.strikes) { arr(num(it.day), str(it.task), num(it.stage), num(it.strikes), num(it.taps)) },
-    "finds" to list(g.finds) { arr(num(it.first), str(it.second)) },
+    "strikes" to list(g.strikes) { r ->
+        arr(num(r.day), str(r.task), list(r.hits) { arr(num(it.strikes), str(it.target), num(it.run)) })
+    },
     "links" to list(g.links, ::linkJson),
     "taskLinks" to list(g.taskLinks, ::linkJson),
-    // Left out when empty: the text of a game without them stays as it was.
-    *listOfNotNull(
-        g.gear.takeIf { it.isNotEmpty() }?.let { rows ->
-            "gear" to list(rows) { arr(str(it.item), str(it.virtue), num(it.level), num(it.at), num(it.stage)) }
-        },
-        g.hero.takeIf { it.isNotEmpty() }?.let { "hero" to list(it, ::linkJson) },
-    ).toTypedArray(),
+    "packs" to list(g.packs) { arr(str(it.id), packJson(it)) },
+    // Left out when empty.
+    *listOfNotNull(g.hero.takeIf { it.isNotEmpty() }?.let { "hero" to list(it, ::linkJson) }).toTypedArray(),
+)
+
+private fun packJson(p: LanternPack): JsonObject = obj(
+    p.extra,
+    "gen" to num(p.gen),
+    "burnt" to num(p.burnt),
+    "on" to arr(num(if (p.on) 1 else 0), num(p.onAt)),
+    "name" to arr(num(p.name.version), str(p.name.title), str(p.name.author)),
+    "gear" to list(p.gear) { arr(str(it.item), str(it.virtue), num(it.level), num(it.at), num(it.stage)) },
+    "finds" to list(p.finds) { arr(num(it.first), str(it.second)) },
+    "story" to (p.story?.let { storyJson(it) } ?: JsonNull),
 )
 
 private fun storyJson(s: LanternStory): JsonObject = obj(
     s.extra,
+    "epoch" to num(s.epoch),
+    "run" to num(s.run),
+    "content" to num(s.content),
     "at" to num(s.at),
     "dev" to str(s.dev),
-    "classId" to str(s.classId),
-    // Only there after a rebirth.
-    *listOfNotNull(s.reborn?.let { "reborn" to arr(num(it.first), str(it.second)) }).toTypedArray(),
     "prologueWalked" to num(s.prologueWalked),
     "walked" to num(s.walked),
     "spent" to num(s.spent),
+    "burnt" to num(s.burnt),
     "skillUsedStage" to num(s.skillUsedStage),
     "allyUsedStage" to num(s.allyUsedStage),
     "welcome" to JsonPrimitive(s.welcome),
@@ -309,7 +361,25 @@ private fun isLoneSurrogate(s: String, i: Int): Boolean {
 private const val MAX_NUMBER = 9007199254740991L
 private const val MAX_TIME = 8640000000000000L
 private val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+private const val MAX_GEN = 1_000_000L
+
+/** A made-up file must not push the counters to their end. */
+private const val MAX_FROM_FILE = 900_000L
+
+/** The only story text that version 1 of the game knew. */
+private const val V1_CONTENT = 1L
+private val PACK_ID = Regex("[a-z0-9][a-z0-9-]{1,38}[a-z0-9]")
 private val SEED = Regex("0|-?[1-9][0-9]*")
+
+internal val GAME_KEYS = arrayOf(
+    "v", "gameId", "epoch", "saved", "zone", "startDay", "comeback", "class", "active", "days", "strikeFrom", "strikes",
+    "links", "taskLinks", "packs", "hero",
+)
+private val PACK_KEYS = arrayOf("gen", "burnt", "on", "name", "gear", "finds", "story")
+internal val STORY_KEYS = arrayOf(
+    "epoch", "run", "content", "at", "dev", "prologueWalked", "walked", "spent", "burnt", "skillUsedStage", "allyUsedStage",
+    "welcome", "open", "choices", "shades", "memories", "items", "words",
+)
 
 private class Broken : Exception()
 
@@ -352,29 +422,99 @@ internal fun hasRawControl(text: String): Boolean {
     return false
 }
 
-fun parseLantern(text: String): LanternParse {
+/** [fromFile]: a backup, save or safety copy, where high counters are damage. */
+fun parseLantern(text: String, fromFile: Boolean = false): LanternParse {
     if (hasRawControl(text)) return LanternParse.Damaged
     val value = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return LanternParse.Damaged
-    return parseLantern(value)
+    return parseLantern(value, fromFile)
 }
 
-fun parseLantern(value: JsonElement): LanternParse {
+/** Also reads version 1; the result is always version 2. */
+fun parseLantern(value: JsonElement, fromFile: Boolean = false): LanternParse {
     if (value !is JsonObject) return LanternParse.Damaged
-    if (above(value["v"], 1) || above(value["content"], LANTERN_CONTENT)) return LanternParse.Newer
+    if (above(value["v"], 2)) return LanternParse.Newer
     return try {
-        LanternParse.Ok(readGame(value).sorted())
+        val game = if (value.count("v") == 1L) {
+            if (above(value["content"], V1_CONTENT)) return LanternParse.Newer
+            up(readGameV1(value))
+        } else {
+            readGame(value).sorted()
+        }
+        if (fromFile && isTooHigh(game)) LanternParse.Damaged else LanternParse.Ok(game)
     } catch (_: Broken) {
         LanternParse.Damaged
     }
 }
 
+private fun isTooHigh(g: LanternGame): Boolean = epochs(g) > MAX_FROM_FILE ||
+    g.packs.any { it.gen > MAX_FROM_FILE || (it.story?.run ?: 0L) % RUNS_PER_GEN > MAX_FROM_FILE }
+
 private fun above(e: JsonElement?, limit: Long): Boolean =
     e is JsonPrimitive && !e.isString && NUMBER.matches(e.content) && e.content.toDouble() > limit
 
 private fun readGame(o: JsonObject): LanternGame {
-    if (o.count("v") != 1L) broken()
+    if (o.count("v") != 2L) broken()
     val comeback = o.value("comeback").tuple(2)
+    val heroClass = o.value("class").tuple(3)
+    val active = o.value("active").tuple(2)
     return LanternGame(
+        gameId = o.text("gameId"),
+        epoch = o.count("epoch"),
+        saved = o.value("saved").time(),
+        zone = o.text("zone"),
+        startDay = o.value("startDay").day(),
+        comeback = comeback[0].time() to comeback[1].time(),
+        heroClass = LanternClass(heroClass[0].text(), heroClass[1].time(), heroClass[2].count()),
+        active = LanternActive(active[0].text(), active[1].time()),
+        days = o.each("days") { readDay(it) }.unique { it.day },
+        strikeFrom = o.value("strikeFrom").time(),
+        strikes = o.each("strikes") { readRow(it) }.unique { it.day to it.task },
+        links = o.each("links") { readLink(it) }.unique { it.key },
+        taskLinks = o.each("taskLinks") { readLink(it) }.unique { it.key },
+        packs = o.each("packs") { it.tuple(2).let { p -> readPack(p[0].text(), p[1].obj()) } }.unique { it.id },
+        hero = o.eachIfAny("hero") { readLink(it) }.unique { it.key },
+        extra = o.without(*GAME_KEYS),
+    )
+}
+
+private fun readRow(e: JsonElement): LanternRow {
+    val r = e.tuple(3)
+    val hits = r[2].list().map { hit ->
+        val h = hit.tuple(3)
+        LanternHit(h[0].count(), h[1].text(), wholeNumber(h[2])?.takeIf { it >= -1 } ?: broken())
+    }
+    if (hits.size > MAX_HITS) broken()
+    return LanternRow(r[0].day(), r[1].text(), hits)
+}
+
+private fun readPack(id: String, o: JsonObject): LanternPack {
+    if (!PACK_ID.matches(id)) broken()
+    val gen = o.count("gen")
+    if (gen > MAX_GEN) broken()
+    val on = o.value("on").tuple(2)
+    val flag = on[0].count()
+    if (flag > 1) broken()
+    val name = o.value("name").tuple(3)
+    return LanternPack(
+        id = id,
+        gen = gen,
+        burnt = o.count("burnt"),
+        on = flag == 1L,
+        onAt = on[1].time(),
+        name = LanternName(name[0].count(), name[1].text(), name[2].text()),
+        gear = o.each("gear") { readGear(it) }.unique { it.item },
+        finds = readFinds(o),
+        story = o.value("story").let { if (it is JsonNull) null else readStory(it.obj(), gen) },
+        extra = o.without(*PACK_KEYS),
+    )
+}
+
+private fun readFinds(o: JsonObject): List<Pair<Int, String>> =
+    o.each("finds") { it.tuple(2).let { f -> f[0].day() to f[1].text() } }.unique { it.first }
+
+private fun readGameV1(o: JsonObject): LanternGameV1 {
+    val comeback = o.value("comeback").tuple(2)
+    return LanternGameV1(
         content = o.count("content"),
         gameId = o.text("gameId"),
         epoch = o.count("epoch"),
@@ -382,14 +522,14 @@ private fun readGame(o: JsonObject): LanternGame {
         zone = o.text("zone"),
         startDay = o.value("startDay").day(),
         comeback = comeback[0].time() to comeback[1].time(),
-        story = readStory(o.value("story").obj()),
+        story = readStoryV1(o.value("story").obj()),
         days = o.each("days") { readDay(it) }.unique { it.day },
         strikeFrom = o.value("strikeFrom").time(),
         strikes = o.each("strikes") {
             val r = it.tuple(5)
-            LanternRow(r[0].day(), r[1].text(), r[2].count(), r[3].count(), r[4].count())
+            LanternRowV1(r[0].day(), r[1].text(), r[2].count(), r[3].count(), r[4].count())
         }.unique { Triple(it.day, it.task, it.stage) },
-        finds = o.each("finds") { it.tuple(2).let { f -> f[0].day() to f[1].text() } }.unique { it.first },
+        finds = readFinds(o),
         links = o.each("links") { readLink(it) }.unique { it.key },
         taskLinks = o.each("taskLinks") { readLink(it) }.unique { it.key },
         gear = o.eachIfAny("gear") { readGear(it) }.unique { it.item },
@@ -419,7 +559,29 @@ private fun readGear(e: JsonElement): GearRow {
     return GearRow(r[0].text(), r[1].text(), level, r[3].time(), r[4].count())
 }
 
-private fun readStory(o: JsonObject) = LanternStory(
+private fun readStory(o: JsonObject, gen: Long) = LanternStory(
+    epoch = o.count("epoch"),
+    run = o.count("run").also { if (it / RUNS_PER_GEN != gen) broken() },
+    content = o.count("content"),
+    at = o.value("at").time(),
+    dev = o.text("dev"),
+    prologueWalked = o.count("prologueWalked"),
+    walked = o.count("walked"),
+    spent = o.count("spent"),
+    burnt = o.count("burnt"),
+    skillUsedStage = o.count("skillUsedStage"),
+    allyUsedStage = o.count("allyUsedStage"),
+    welcome = o.flag("welcome"),
+    open = o.value("open").let { if (it is JsonNull) null else readOpen(it.obj()) },
+    choices = o.each("choices") { readChoice(it.obj()) },
+    shades = o.each("shades") { readShade(it.obj()) }.unique { it.stage },
+    memories = o.each("memories") { it.text() }.distinct(),
+    items = o.each("items") { it.text() }.distinct(),
+    words = o.each("words") { readPair(it) }.unique { it.first },
+    extra = o.without(*STORY_KEYS),
+)
+
+private fun readStoryV1(o: JsonObject) = LanternStoryV1(
     at = o.value("at").time(),
     dev = o.text("dev"),
     classId = o.textOrNull("classId"),
