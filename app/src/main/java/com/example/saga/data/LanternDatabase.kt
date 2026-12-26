@@ -9,7 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.clock.PhysicalClock
 import com.example.saga.SagaEngine
-import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternGameV1
 import com.example.saga.shared.LanternLegacy
 import java.time.ZoneId
 import java.util.UUID
@@ -21,11 +21,10 @@ import java.util.UUID
         GameDayEntity::class,
         GameDayTaskEntity::class,
         GameStrikeEntity::class,
-        GameFindEntity::class,
         GameLocalEntity::class,
         StrikeNoteEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class LanternDatabase : RoomDatabase() {
@@ -55,6 +54,37 @@ abstract class LanternDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * The game becomes version 2: a strike row holds its hits, the finds stand in the head.
+         * Room runs this in a transaction: when it throws, the old game stays.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val head = db.rows("SELECT text FROM game_head WHERE id = 1") { text("text") }.firstOrNull()
+                val new = head?.let { upgrade(it, rowsV1(db)) }
+                db.execSQL("DROP TABLE `game_strike`")
+                db.execSQL("DROP TABLE `game_find`")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `game_strike` (`day` INTEGER NOT NULL, `task` TEXT NOT NULL, " +
+                        "`hits` TEXT NOT NULL, PRIMARY KEY(`day`, `task`))",
+                )
+                if (new == null) return
+                db.execSQL("UPDATE game_head SET text = ? WHERE id = 1", arrayOf<Any>(new.head))
+                for (r in new.strikes) db.add("game_strike (day, task, hits)", r.day, r.task, r.hits)
+            }
+
+            private fun rowsV1(db: SupportSQLiteDatabase) = RowsV1(
+                days = db.rows("SELECT * FROM game_day ORDER BY day") { GameDayEntity(int("day"), int("back") != 0) },
+                tasks = db.rows("SELECT * FROM game_day_task ORDER BY day, task") {
+                    GameDayTaskEntity(int("day"), text("task"), text("virtue"))
+                },
+                strikes = db.rows("SELECT * FROM game_strike ORDER BY day, task, stage") {
+                    listOf(int("day"), text("task"), long("stage"), long("strikes"), long("taps"))
+                },
+                finds = db.rows("SELECT * FROM game_find ORDER BY day") { listOf(int("day"), text("find")) },
+            )
+        }
+
         @Volatile private var instance: LanternDatabase? = null
 
         fun getDatabase(context: Context): LanternDatabase = instance ?: synchronized(this) {
@@ -70,6 +100,7 @@ abstract class LanternDatabase : RoomDatabase() {
                     newId = { UUID.randomUUID().toString() },
                     dev = { "" },
                 ),
+                MIGRATION_3_4,
             ).build().also { instance = it }
         }
     }
@@ -79,7 +110,7 @@ abstract class LanternDatabase : RoomDatabase() {
  * Events counted before the update never strike again, also after travel: strikes start after the latest old one,
  * and the rows of its day and the day before (in any zone) cover no tap. The full lantern (task "") keeps its taps.
  */
-internal fun afterUpdate(game: LanternGame, lastStrikeAt: Long?, now: Long): LanternGame {
+internal fun afterUpdate(game: LanternGameV1, lastStrikeAt: Long?, now: Long): LanternGameV1 {
     if (lastStrikeAt == null) return game.copy(strikeFrom = minOf(game.strikeFrom, now))
     // Never later than now: a clock that was ahead must not stop all strikes.
     val from = minOf(lastStrikeAt + 1, now)
@@ -92,7 +123,7 @@ internal fun afterUpdate(game: LanternGame, lastStrikeAt: Long?, now: Long): Lan
 }
 
 /**
- * The game of the old tables becomes the shared game, converted like an old save file.
+ * The game of the old tables becomes the shared game (version 1), converted like an old save file.
  * Room runs this in a transaction: when it throws, the old game stays.
  */
 class Migration2To3(
@@ -108,7 +139,7 @@ class Migration2To3(
             val at = now()
             val zoneId = zone()
             val rows = oldRows(db, state)
-            val game = LanternLegacy.toGame(rows, zoneId, at, dev(), newId())
+            val game = LanternLegacy.toGameV1(rows, zoneId, at, dev(), newId())
             insertGame(db, afterUpdate(game, rows.strikes.maxOfOrNull { it.at }, at))
             insertLocal(db)
             insertNotes(db, SagaEngine.dayOf(at, ZoneId.of(zoneId)))
@@ -197,12 +228,14 @@ class Migration2To3(
         finds = db.rows("SELECT * FROM road_find ORDER BY localDay") { LanternLegacy.Find(int("localDay"), text("findId")) },
     )
 
-    private fun insertGame(db: SupportSQLiteDatabase, game: LanternGame) {
-        db.add("game_head (id, text)", 1, headText(game))
-        for (r in game.dayRows()) db.add("game_day (day, back)", r.day, if (r.back) 1 else 0)
-        for (r in game.dayTaskRows()) db.add("game_day_task (day, task, virtue)", r.day, r.task, r.virtue)
-        for (r in game.strikeRows()) db.add("game_strike (day, task, stage, strikes, taps)", r.day, r.task, r.stage, r.strikes, r.taps)
-        for (r in game.findRows()) db.add("game_find (day, find)", r.day, r.find)
+    private fun insertGame(db: SupportSQLiteDatabase, game: LanternGameV1) {
+        db.add("game_head (id, text)", 1, headTextV1(game))
+        for (d in game.days) {
+            db.add("game_day (day, back)", d.day, if (d.back) 1 else 0)
+            for ((task, virtue) in d.tasks) db.add("game_day_task (day, task, virtue)", d.day, task, virtue)
+        }
+        for (r in game.strikes) db.add("game_strike (day, task, stage, strikes, taps)", r.day, r.task, r.stage, r.strikes, r.taps)
+        for ((day, find) in game.finds) db.add("game_find (day, find)", day, find)
     }
 
     /** What the old state row knows of this device. */
@@ -224,24 +257,26 @@ class Migration2To3(
         }
     }
 
-    private fun SupportSQLiteDatabase.add(into: String, vararg values: Any) =
-        execSQL("INSERT INTO $into VALUES (${values.joinToString { "?" }})", values)
-
-    private fun <T> SupportSQLiteDatabase.rows(sql: String, one: Cursor.() -> T): List<T> = query(sql).use { c ->
-        buildList { while (c.moveToNext()) add(c.one()) }
-    }
-
-    private fun Cursor.column(name: String) = getColumnIndexOrThrow(name)
-
-    private fun Cursor.int(name: String) = getInt(column(name))
-
-    private fun Cursor.long(name: String) = getLong(column(name))
-
-    private fun Cursor.text(name: String) = getString(column(name))
-
-    private fun Cursor.textOrNull(name: String): String? = column(name).let { if (isNull(it)) null else getString(it) }
-
     private companion object {
         val OLD_TABLES = listOf("saga_state", "ember_credit", "saga_choice", "saga_memory", "saga_item", "strike", "shade", "road_find")
     }
 }
+
+// ------------------------------------------------------------ plain SQL for the migrations
+
+private fun SupportSQLiteDatabase.add(into: String, vararg values: Any) =
+    execSQL("INSERT INTO $into VALUES (${values.joinToString { "?" }})", values)
+
+private fun <T> SupportSQLiteDatabase.rows(sql: String, one: Cursor.() -> T): List<T> = query(sql).use { c ->
+    buildList { while (c.moveToNext()) add(c.one()) }
+}
+
+private fun Cursor.column(name: String) = getColumnIndexOrThrow(name)
+
+private fun Cursor.int(name: String) = getInt(column(name))
+
+private fun Cursor.long(name: String) = getLong(column(name))
+
+private fun Cursor.text(name: String) = getString(column(name))
+
+private fun Cursor.textOrNull(name: String): String? = column(name).let { if (isNull(it)) null else getString(it) }

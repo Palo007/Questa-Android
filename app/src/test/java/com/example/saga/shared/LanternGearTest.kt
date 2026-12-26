@@ -20,10 +20,14 @@ import org.junit.Test
 import java.io.File
 import java.time.ZoneId
 
-/** The rules of gear: the cases of `gear.json` that the web app runs too, and some of its own. */
+/**
+ * The rules of gear: the cases of `gear.json` that the web app runs too, and some of its own.
+ * That file holds games of version 1, so all is in the Lantern Road; packs-gear.json has several packs.
+ */
 class LanternGearTest {
 
     private val book: SagaBook = SagaContent.parsePart(File("src/main/assets/${SagaContent.DIR}/gear.json").readText())
+    private val books = mapOf(LANTERN_ROAD to book)
 
     private fun JsonObject.at(key: String): JsonElement = getValue(key)
     private fun JsonObject.str(key: String) = at(key).jsonPrimitive.content
@@ -43,7 +47,10 @@ class LanternGearTest {
         hero: List<LanternLink> = emptyList(),
         shades: List<LanternShade> = emptyList(),
         gameId: String = "g",
-    ) = LanternGame(gameId, "UTC", 20260101, 0, LanternStory("d", shades = shades), gear = gear, hero = hero).sorted()
+    ) = up(LanternGameV1(gameId, "UTC", 20260101, 0, LanternStoryV1("d", shades = shades), gear = gear, hero = hero))
+
+    private val LanternGame.road: LanternPack get() = pack(LANTERN_ROAD)!!
+    private val LanternGame.gear: List<GearRow> get() = road.gear
 
     private fun fallen(vararg stages: Long) = stages.map { LanternShade(it, 20, fellBy = "Run") }
 
@@ -79,18 +86,18 @@ class LanternGearTest {
     @Test
     fun offerCases() = run("offer") { case ->
         val owned = case.texts("owned").map { GearRow(it, "might", 1, 0, 0) }
-        val offer = LanternGear.offer(game(owned, gameId = case.str("gameId")), book, case.long("stage"))
+        val offer = LanternGear.offer(game(owned, gameId = case.str("gameId")), book, LANTERN_ROAD, case.long("stage"))
         assertEquals(case.texts("expect"), offer.map { it.id })
     }
 
     @Test
     fun bonusCases() = run("bonus") {
-        assertEquals(it.at("expect").jsonPrimitive.int, LanternGear.bonus(small(it), book, it.str("virtue")))
+        assertEquals(it.at("expect").jsonPrimitive.int, LanternGear.bonus(small(it), books, it.str("virtue")))
     }
 
     @Test
     fun waitingCases() = run("waiting") { case ->
-        val waiting = LanternGear.waiting(small(case), book)
+        val waiting = LanternGear.waiting(small(case), books)
         val expect = case.at("expect").orNull
         assertEquals(expect?.let { it.long("stage") to it.texts("offer") }, waiting?.let { w -> w.stage to w.offer.map { it.id } })
     }
@@ -101,16 +108,16 @@ class LanternGearTest {
         val args = case.texts("args")
         val now = case.long("now")
         val after = when (val op = case.str("op")) {
-            "pick" -> LanternGear.pick(before, book, args[0], now)
-            "buy" -> LanternGear.buy(before, book, args[0], now)
-            "attune" -> LanternGear.attune(before, args[0], args[1], now)
-            "temper" -> LanternGear.temper(before, args[0], now)
-            "wear" -> LanternGear.wear(before, book, args[0], args[1], now)
+            "pick" -> LanternGear.pick(before, books, args[0], now)
+            "buy" -> LanternGear.buy(before, books, LANTERN_ROAD, args[0], now)
+            "attune" -> LanternGear.attune(before, books, args[0], args[1], now)
+            "temper" -> LanternGear.temper(before, books, args[0], now)
+            "wear" -> LanternGear.wear(before, books, args[0], args[1], now)
             "look" -> LanternGear.look(before, args[0], args[1], now)
             else -> error("unknown op $op")
         }
         val expect = case.at("expect").orNull?.let {
-            before.copy(gear = gearRows(it.at("gear")), hero = heroRows(it.at("hero")), saved = now).sorted()
+            before.withPack(before.road.copy(gear = gearRows(it.at("gear")))).copy(hero = heroRows(it.at("hero")), saved = now).sorted()
         }
         assertEquals(expect?.let(::canon), after?.let(::canon))
     }
@@ -118,20 +125,22 @@ class LanternGearTest {
     @Test
     fun mergeCases() = run("merge") {
         val merged = merge(parsed(it.at("own")), parsed(it.at("other")), MergeMode.valueOf(it.str("mode")))
-        assertEquals(canon(parsed(it.at("expect"))), canon(merged))
+        assertEquals(common(parsed(it.at("expect"))), common(merged))
     }
 
     @Test
     fun replaceCases() = run("replace") {
         val own = it.at("own").orNull?.let(::parsed)
-        val result = replaceWith(own, parsed(it.at("copy")), it.long("now"), "NEW", ZoneId.of("UTC"))
-        assertEquals(canon(parsed(it.at("expect"))), canon(result))
+        val result = replaceGame(own, parsed(it.at("copy")), it.long("now"), "NEW", ZoneId.of("UTC"))
+        assertEquals(common(parsed(it.at("expect"))), common(result))
     }
 
     @Test
     fun canonCases() = run("canon") {
-        assertEquals(it.str("text"), canon(parsed(it.at("game"))))
-        assertEquals("read again", it.str("text"), canon((parseLantern(it.str("text")) as LanternParse.Ok).game))
+        // The texts are of version 1: they must say the same game.
+        val game = parsed(it.at("game"))
+        assertEquals(canon((parseLantern(it.str("text")) as LanternParse.Ok).game), canon(game))
+        assertEquals("read again", canon(game), canon((parseLantern(canon(game)) as LanternParse.Ok).game))
     }
 
     @Test
@@ -156,7 +165,7 @@ class LanternGearTest {
             listOf("", "a", "\u00e9\u20ac").map { hex(LanternGear.rank(it)) },
         )
         fun offer(id: String, stage: Long, owned: List<String> = emptyList()) =
-            LanternGear.offer(game(owned.map { GearRow(it, "wit", 1, 0, 0) }, gameId = id), book, stage).map { it.id }
+            LanternGear.offer(game(owned.map { GearRow(it, "wit", 1, 0, 0) }, gameId = id), book, LANTERN_ROAD, stage).map { it.id }
         assertEquals(listOf("patched_cloak", "field_wreath", "porch_lute"), offer("g", 1))
         assertEquals("every fourth stage", listOf("small_hours_crown", "ferry_rope", "long_mile_bow"), offer("g", 4))
         assertEquals("a lucky stage", listOf("moon_mirror", "neighbour_shawl", "question_staff"), offer("h", 3))
@@ -173,48 +182,48 @@ class LanternGearTest {
     fun picksComeOneAfterTheOther() {
         val shades = fallen(2, 1) + LanternShade(3, 20)
         val game = game(shades = shades)
-        assertNull("not in the offer", LanternGear.pick(game, book, "map_cloak", 5))
-        val first = LanternGear.pick(game, book, "patched_cloak", 5)!!
+        assertNull("not in the offer", LanternGear.pick(game, books, "map_cloak", 5))
+        val first = LanternGear.pick(game, books, "patched_cloak", 5)!!
         assertEquals(listOf(GearRow("patched_cloak", "grit", 1, 5, 1)), first.gear)
         assertEquals("the empty slot takes it", listOf(LanternLink("cloak", "patched_cloak", 5)), first.hero)
-        assertEquals(2L, LanternGear.waiting(first, book)!!.stage)
-        assertNull("a second tap", LanternGear.pick(first, book, "patched_cloak", 6))
-        val second = LanternGear.pick(first, book, LanternGear.waiting(first, book)!!.offer[0].id, 6)!!
-        assertNull("the third Shade stands", LanternGear.waiting(second, book))
-        assertEquals("the story does not move", game.story, second.story)
+        assertEquals(2L, LanternGear.waiting(first, books)!!.stage)
+        assertNull("a second tap", LanternGear.pick(first, books, "patched_cloak", 6))
+        val second = LanternGear.pick(first, books, LanternGear.waiting(first, books)!!.offer[0].id, 6)!!
+        assertNull("the third Shade stands", LanternGear.waiting(second, books))
+        assertEquals("the story does not move", game.road.story, second.road.story)
     }
 
     @Test
     fun aRareItemCountsTwoAndIsNotForSale() {
         val game = game(shades = fallen(4))
-        val got = LanternGear.pick(game, book, "small_hours_crown", 5)!!
-        assertEquals(2, LanternGear.bonus(got, book, "heart"))
-        assertNull(LanternGear.temper(got, "small_hours_crown", 6))
-        assertNull(LanternGear.buy(game, book, "moon_mirror", 5))
+        val got = LanternGear.pick(game, books, "small_hours_crown", 5)!!
+        assertEquals(2, LanternGear.bonus(got, books, "heart"))
+        assertNull(LanternGear.temper(got, books, "small_hours_crown", 6))
+        assertNull(LanternGear.buy(game, books, LANTERN_ROAD, "moon_mirror", 5))
     }
 
     @Test
     fun theBonusEndsAtTwoAndNeedsAnOwnedItemInItsSlot() {
         val gear = listOf("kettle_hammer", "barn_door_shield", "soup_pot_helm").map { GearRow(it, "might", 1, 0, 0) } + GearRow("gone", "might", 9, 0, 0)
         val all = game(gear, listOf("hand" to "kettle_hammer", "off" to "barn_door_shield", "head" to "soup_pot_helm").map { LanternLink(it.first, it.second, 0) })
-        assertEquals(2, LanternGear.bonus(all, book, "might"))
-        assertEquals(0, LanternGear.bonus(all, book, "wit"))
+        assertEquals(2, LanternGear.bonus(all, books, "might"))
+        assertEquals(0, LanternGear.bonus(all, books, "wit"))
         for (value in listOf("", "gone", "map_cloak", "soup_pot_helm")) {
-            assertEquals("'$value' in the hand", 0, LanternGear.bonus(all.copy(hero = listOf(LanternLink("hand", value, 0))), book, "might"))
+            assertEquals("'$value' in the hand", 0, LanternGear.bonus(all.copy(hero = listOf(LanternLink("hand", value, 0))), books, "might"))
         }
     }
 
     @Test
     fun changesNeverGoBackInTime() {
         val game = game(listOf(GearRow("star_hat", "wit", 1, 100, 0)), listOf(LanternLink("head", "star_hat", 200)))
-        assertEquals(GearRow("star_hat", "grit", 1, 101, 0), LanternGear.attune(game, "star_hat", "grit", 5)!!.gear.single())
-        assertEquals(GearRow("star_hat", "wit", 2, 101, 0), LanternGear.temper(game, "star_hat", 5)!!.gear.single())
-        assertEquals(LanternLink("head", "", 201), LanternGear.wear(game, book, "head", "", 5)!!.hero.single())
-        assertNull(LanternGear.attune(game, "star_hat", "wit", 5))
-        assertNull(LanternGear.attune(game, "star_hat", "luck", 5))
-        assertNull("wrong slot", LanternGear.wear(game, book, "hand", "star_hat", 5))
-        assertNull("not owned", LanternGear.wear(game, book, "hand", "porch_lute", 5))
-        assertNull(LanternGear.wear(game, book, "skin", "", 5))
+        assertEquals(GearRow("star_hat", "grit", 1, 101, 0), LanternGear.attune(game, books, "star_hat", "grit", 5)!!.gear.single())
+        assertEquals(GearRow("star_hat", "wit", 2, 101, 0), LanternGear.temper(game, books, "star_hat", 5)!!.gear.single())
+        assertEquals(LanternLink("head", "", 201), LanternGear.wear(game, books, "head", "", 5)!!.hero.single())
+        assertNull(LanternGear.attune(game, books, "star_hat", "wit", 5))
+        assertNull(LanternGear.attune(game, books, "star_hat", "luck", 5))
+        assertNull("wrong slot", LanternGear.wear(game, books, "hand", "star_hat", 5))
+        assertNull("not owned", LanternGear.wear(game, books, "hand", "porch_lute", 5))
+        assertNull(LanternGear.wear(game, books, "skin", "", 5))
     }
 
     @Test
@@ -228,26 +237,57 @@ class LanternGearTest {
     }
 
     @Test
-    fun theTextHasGearOnlyWhenThereIsSome() {
+    fun theTextHasHeroRowsOnlyWhenThereAreSome() {
         val plain = canon(game())
-        assertTrue(plain.endsWith("\"taskLinks\":[]}"))
+        assertTrue(plain.contains("\"gear\":[]") && !plain.contains("\"hero\""))
         val row = """["star_hat","wit",1,5,0]"""
-        val text = plain.dropLast(1) + ""","gear":[$row],"hero":[["hair","0",6]]}"""
+        val text = plain.replace("\"gear\":[]", "\"gear\":[$row]").dropLast(1) + ""","hero":[["hair","0",6]]}"""
         assertEquals(text, canon((parseLantern(text) as LanternParse.Ok).game))
-        assertEquals("empty lists go", plain, canon((parseLantern(plain.dropLast(1) + ""","gear":[],"hero":[]}""") as LanternParse.Ok).game))
+        assertEquals("an empty list goes", plain, canon((parseLantern(plain.dropLast(1) + ""","hero":[]}""") as LanternParse.Ok).game))
         for (bad in listOf("null", "{}", "[$row,$row]", """[["star_hat","wit",0,5,0]]""", """[["star_hat","wit",1,-1,0]]""", """[["star_hat","wit",1,5]]""")) {
-            assertEquals(bad, LanternParse.Damaged, parseLantern(plain.dropLast(1) + ""","gear":$bad}"""))
+            assertEquals(bad, LanternParse.Damaged, parseLantern(plain.replace("\"gear\":[]", "\"gear\":$bad")))
         }
+    }
+
+    /** Items of a pack beside the Lantern Road: named by [ref], and only while the pack is on. */
+    @Test
+    fun itemsOfAnotherPack() {
+        val hat = book.gearInfo("star_hat")!!
+        val all = books + ("moss" to SagaBook(gear = listOf(hat, hat.copy(id = "rare_hat", rare = true))))
+        val base = game(listOf(GearRow("rain_hood", "grit", 1, 0, 0)), listOf(LanternLink("head", "rain_hood", 0)))
+        val game = install(base, "moss", 1, "Moss", "Ann", 1, 5)
+        assertEquals(listOf("star_hat"), LanternGear.shop(game, all, "moss").map { it.id })
+        assertEquals("no files here", emptyList<Any>(), LanternGear.shop(game, books, "moss"))
+        assertEquals("not installed", emptyList<Any>(), LanternGear.shop(base, all, "moss"))
+        val got = LanternGear.buy(game, all, "moss", "star_hat", 6)!!
+        assertEquals("the head is taken", base.hero, got.hero)
+        assertEquals("the same id in two packs", base.gear, got.gear)
+        assertTrue(LanternGear.shop(got, all, LANTERN_ROAD).any { it.id == "star_hat" })
+        assertNull(LanternGear.buy(got, all, "moss", "star_hat", 7))
+        assertNull("a bare id is of the Lantern Road", LanternGear.wear(got, all, "head", "star_hat", 7))
+        val worn = LanternGear.wear(got, all, "head", "moss:star_hat", 7)!!
+        assertEquals(1, LanternGear.bonus(worn, all, "wit"))
+        assertNull(LanternGear.temper(worn, all, "star_hat", 8))
+        val better = LanternGear.attune(LanternGear.temper(worn, all, "moss:star_hat", 8)!!, all, "moss:star_hat", "grit", 9)!!
+        assertEquals(listOf(GearRow("star_hat", "grit", 2, 9, 0)), better.pack("moss")!!.gear)
+        assertEquals(base.gear, better.gear)
+        val off = uninstall(better, "moss", 10)
+        assertNull(LanternGear.attune(off, all, "moss:star_hat", "wit", 11))
+        assertNull("no files here", LanternGear.attune(better, books, "moss:star_hat", "wit", 11))
+        assertNull("no files here", LanternGear.temper(got, books, "moss:star_hat", 11))
+        assertNull(LanternGear.wear(off, all, "head", "moss:star_hat", 11))
+        assertNull(LanternGear.buy(off, all, "moss", "star_hat", 11))
+        assertEquals(listOf(LANTERN_ROAD to "rain_hood"), LanternGear.owned(off, all).map { it.pack to it.info.id })
     }
 
     @Test
     fun gearStaysWhicheverStoryWins() {
         val mine = game(listOf(GearRow("star_hat", "wit", 1, 5, 0), GearRow("rain_hood", "grit", 2, 5, 0)))
         val theirs = game(listOf(GearRow("star_hat", "grit", 1, 6, 0), GearRow("rain_hood", "grit", 1, 5, 3)), listOf(LanternLink("head", "star_hat", 5)))
-            .copy(epoch = 1)
+            .let { g -> g.copy(epoch = 1, packs = listOf(g.road.copy(story = g.road.story!!.copy(epoch = 1)))) }
         // The paid level of one and the Shade of the other stay.
         val both = listOf(GearRow("rain_hood", "grit", 2, 5, 3), GearRow("star_hat", "grit", 1, 6, 0))
         for (mode in MergeMode.entries) assertEquals(mode.name, both to theirs.hero, merge(mine, theirs, mode).let { it.gear to it.hero })
-        assertEquals("replace", both to theirs.hero, replaceWith(mine, theirs, 9, "NEW", ZoneId.of("UTC")).let { it.gear to it.hero })
+        assertEquals("replace", both to theirs.hero, replaceGame(mine, theirs, 9, "NEW", ZoneId.of("UTC")).let { it.gear to it.hero })
     }
 }

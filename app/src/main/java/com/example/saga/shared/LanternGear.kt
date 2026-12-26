@@ -7,7 +7,10 @@ import com.example.saga.Virtue
 
 /**
  * What the hero wears and how he looks. Pure: no clock. The same rules run in the web app; both are
- * checked by the vector file `gear.json`. The changes return null when they are not allowed.
+ * checked by the vector files `gear.json` and `packs-gear.json`. The changes return null when they are not allowed.
+ *
+ * Items lie in the pack they come from; outside of it an item is named by its [ref]. `books` = pack id to book, only of the
+ * packs whose files are on this device. A pack that is off or has no book here shows, gives and sells nothing.
  */
 object LanternGear {
     /** In the order of the screens. */
@@ -33,25 +36,39 @@ object LanternGear {
         "face" to Look(1..3, 1),
     )
 
-    /** What the Shade of [stage] left behind: the hero takes one. */
-    data class Waiting(val stage: Long, val offer: List<GearInfo>)
+    /** What the Shade of [stage] in [pack] left behind: the hero takes one. */
+    data class Waiting(val pack: String, val stage: Long, val offer: List<GearInfo>)
+
+    data class Owned(val pack: String, val info: GearInfo, val row: GearRow) {
+        val ref: String get() = ref(pack, info.id)
+    }
 
     // ------------------------------------------------------------ reading
 
+    /** The packs that are on and have a book here, by id. */
+    private fun shown(game: LanternGame, books: Map<String, SagaBook>): List<Pair<LanternPack, SagaBook>> =
+        game.packs.filter { it.on }.mapNotNull { pack -> books[pack.id]?.let { pack to it } }
+
+    /** Without items the book does not know. */
+    fun owned(game: LanternGame, books: Map<String, SagaBook>): List<Owned> = shown(game, books).flatMap { (pack, book) ->
+        pack.gear.mapNotNull { row -> book.gearInfo(row.item)?.let { Owned(pack.id, it, row) } }
+    }
+
     /** The worn item of each slot that has one. */
-    fun worn(game: LanternGame, book: SagaBook): Map<String, GearRow> {
-        val worn = LinkedHashMap<String, GearRow>()
+    fun worn(game: LanternGame, books: Map<String, SagaBook>): Map<String, Owned> {
+        val owned = owned(game, books)
+        val worn = LinkedHashMap<String, Owned>()
         for (slot in SLOTS) {
-            val id = game.hero.firstOrNull { it.key == slot }?.virtue ?: continue
-            val row = game.owned(id) ?: continue
-            if (book.gearInfo(id)?.slot == slot) worn[slot] = row
+            val ref = game.hero.firstOrNull { it.key == slot }?.virtue ?: continue
+            worn[slot] = owned.firstOrNull { it.ref == ref && it.info.slot == slot } ?: continue
         }
         return worn
     }
 
-    fun bonus(game: LanternGame, book: SagaBook, virtue: String): Int {
+    /** At most [MAX] for all packs together. */
+    fun bonus(game: LanternGame, books: Map<String, SagaBook>, virtue: String): Int {
         if (Virtue.of(virtue) == null) return 0
-        return worn(game, book).values.filter { it.virtue == virtue }.sumOf { it.level }.coerceAtMost(MAX.toLong()).toInt()
+        return worn(game, books).values.filter { it.row.virtue == virtue }.sumOf { it.row.level }.coerceAtMost(MAX.toLong()).toInt()
     }
 
     /** Every look, at its default when nothing valid was chosen. */
@@ -60,21 +77,29 @@ object LanternGear {
         look.values.firstOrNull { it.toString() == chosen } ?: look.default
     }
 
-    fun waiting(game: LanternGame, book: SagaBook): Waiting? {
-        val picked = game.gear.mapTo(HashSet()) { it.stage }
-        val stage = game.story.shades.filter { it.fellBy != null && it.stage !in picked }.minOfOrNull { it.stage } ?: return null
-        return offer(game, book, stage).takeIf { it.isNotEmpty() }?.let { Waiting(stage, it) }
+    /** One at a time: the active story first, then by pack id, then by stage. */
+    fun waiting(game: LanternGame, books: Map<String, SagaBook>): Waiting? {
+        val active = game.activePack()?.id
+        for ((pack, book) in shown(game, books).sortedWith(compareBy({ it.first.id != active }, { it.first.id }))) {
+            val picked = pack.gear.mapTo(HashSet()) { it.stage }
+            val fallen = pack.story?.shades.orEmpty().filter { it.fellBy != null && it.stage !in picked }
+            val stage = fallen.minOfOrNull { it.stage } ?: continue
+            // Empty for one stage = empty for all: everything is owned.
+            val offer = offer(game, book, pack.id, stage)
+            if (offer.isNotEmpty()) return Waiting(pack.id, stage, offer)
+        }
+        return null
     }
 
-    /** The same on every device: it depends only on the game's id, the stage and what is owned. */
-    fun offer(game: LanternGame, book: SagaBook, stage: Long): List<GearInfo> {
+    /** The same on every device: it depends only on the game's id, the stage and what is owned of this pack. */
+    fun offer(game: LanternGame, book: SagaBook, pack: String, stage: Long): List<GearInfo> {
         val start = "${game.gameId}:$stage:"
-        val (rares, commons) = book.gear.filter { game.owned(it.id) == null }
-            .map { it to rank(start + it.id) }
+        val (rares, commons) = notOwned(game, book, pack)
+            .map { it to rank(start + ref(pack, it.id)) }
             .sortedWith(compareBy({ it.second }, { it.first.id }))
             .map { it.first }
             .partition { it.rare }
-        val withRare = stage % RARE_STAGES == 0L || rank(start + "rare") % RARE_ONE_IN == 0uL
+        val withRare = stage % RARE_STAGES == 0L || rank(start + ref(pack, "rare")) % RARE_ONE_IN == 0uL
         val offer = mutableListOf<GearInfo>()
         if (withRare) rares.firstOrNull()?.let { offer += it }
         for (item in commons) if (offer.size < OFFERED && offer.none { it.slot == item.slot }) offer += item
@@ -91,37 +116,42 @@ object LanternGear {
 
     // ------------------------------------------------------------ changes
 
-    /** Takes one of the items the first waiting Shade left. */
-    fun pick(game: LanternGame, book: SagaBook, itemId: String, now: Long): LanternGame? {
-        val waiting = waiting(game, book) ?: return null
+    /** Takes one of the items the first waiting Shade left. [itemId] = the bare id in its pack. */
+    fun pick(game: LanternGame, books: Map<String, SagaBook>, itemId: String, now: Long): LanternGame? {
+        val waiting = waiting(game, books) ?: return null
         val item = waiting.offer.firstOrNull { it.id == itemId } ?: return null
-        return gained(game, book, item, if (item.rare) 2 else 1, waiting.stage, now)
+        return gained(game, books, waiting.pack, item, if (item.rare) 2 else 1, waiting.stage, now)
     }
 
-    fun buy(game: LanternGame, book: SagaBook, itemId: String, now: Long): LanternGame? {
-        val item = shop(game, book).firstOrNull { it.id == itemId } ?: return null
-        return gained(game, book, item, 1, 0, now)
+    /** [itemId] = the bare id in [pack]. */
+    fun buy(game: LanternGame, books: Map<String, SagaBook>, pack: String, itemId: String, now: Long): LanternGame? {
+        val item = shop(game, books, pack).firstOrNull { it.id == itemId } ?: return null
+        return gained(game, books, pack, item, 1, 0, now)
     }
 
-    /** Rare items are never sold. */
-    fun shop(game: LanternGame, book: SagaBook): List<GearInfo> = book.gear.filter { !it.rare && game.owned(it.id) == null }
+    /** What [pack] sells. Rare items are never sold. */
+    fun shop(game: LanternGame, books: Map<String, SagaBook>, pack: String): List<GearInfo> {
+        val book = books[pack]
+        if (book == null || game.pack(pack)?.on != true) return emptyList()
+        return notOwned(game, book, pack).filter { !it.rare }
+    }
 
-    fun attune(game: LanternGame, itemId: String, virtue: String, now: Long): LanternGame? {
-        val row = game.owned(itemId) ?: return null
+    fun attune(game: LanternGame, books: Map<String, SagaBook>, ref: String, virtue: String, now: Long): LanternGame? {
+        val (pack, row) = find(game, books, ref) ?: return null
         if (Virtue.of(virtue) == null || row.virtue == virtue) return null
-        return withRow(game, row.copy(virtue = virtue), now)
+        return withRow(game, pack, row.copy(virtue = virtue), now)
     }
 
-    fun temper(game: LanternGame, itemId: String, now: Long): LanternGame? {
-        val row = game.owned(itemId) ?: return null
-        return if (row.level == 1L) withRow(game, row.copy(level = 2), now) else null
+    fun temper(game: LanternGame, books: Map<String, SagaBook>, ref: String, now: Long): LanternGame? {
+        val (pack, row) = find(game, books, ref) ?: return null
+        return if (row.level == 1L) withRow(game, pack, row.copy(level = 2), now) else null
     }
 
-    /** [itemId] "" = take off. */
-    fun wear(game: LanternGame, book: SagaBook, slot: String, itemId: String, now: Long): LanternGame? {
+    /** [ref] "" = take off. */
+    fun wear(game: LanternGame, books: Map<String, SagaBook>, slot: String, ref: String, now: Long): LanternGame? {
         if (slot !in SLOTS) return null
-        if (itemId.isNotEmpty() && (game.owned(itemId) == null || book.gearInfo(itemId)?.slot != slot)) return null
-        return withHero(game, slot, itemId, now)
+        if (ref.isNotEmpty() && owned(game, books).none { it.ref == ref && it.info.slot == slot }) return null
+        return withHero(game, slot, ref, now)
     }
 
     fun look(game: LanternGame, key: String, value: String, now: Long): LanternGame? {
@@ -129,17 +159,38 @@ object LanternGear {
         return if (look.values.any { it.toString() == value }) withHero(game, key, value, now) else null
     }
 
-    private fun LanternGame.owned(itemId: String): GearRow? = gear.firstOrNull { it.item == itemId }
-
-    /** A new item is put on when its slot is empty. */
-    private fun gained(game: LanternGame, book: SagaBook, item: GearInfo, level: Long, stage: Long, now: Long): LanternGame {
-        val got = withRow(game, GearRow(item.id, item.virtue, level, now, stage), now)
-        return if (item.slot in worn(game, book)) got else withHero(got, item.slot, item.id, now)
+    private fun notOwned(game: LanternGame, book: SagaBook, pack: String): List<GearInfo> {
+        val had = game.pack(pack)?.gear.orEmpty().mapTo(HashSet()) { it.item }
+        return book.gear.filter { it.id !in had }
     }
 
-    private fun withRow(game: LanternGame, row: GearRow, now: Long): LanternGame {
-        val stamped = row.copy(at = later(now, game.owned(row.item)?.at))
-        return game.copy(gear = game.gear.filter { it.item != row.item } + stamped, saved = now).sorted()
+    /** The owned item in a pack that is on and has a book here, also when the book does not know the item. */
+    private fun find(game: LanternGame, books: Map<String, SagaBook>, ref: String): Pair<LanternPack, GearRow>? {
+        for ((pack, _) in shown(game, books)) {
+            pack.gear.firstOrNull { ref(pack.id, it.item) == ref }?.let { return pack to it }
+        }
+        return null
+    }
+
+    /** A new item is put on when its slot is empty. */
+    private fun gained(
+        game: LanternGame,
+        books: Map<String, SagaBook>,
+        packId: String,
+        item: GearInfo,
+        level: Long,
+        stage: Long,
+        now: Long,
+    ): LanternGame? {
+        val pack = game.pack(packId) ?: return null
+        val got = withRow(game, pack, GearRow(item.id, item.virtue, level, now, stage), now)
+        return if (item.slot in worn(game, books)) got else withHero(got, item.slot, ref(packId, item.id), now)
+    }
+
+    private fun withRow(game: LanternGame, pack: LanternPack, row: GearRow, now: Long): LanternGame {
+        val stamped = row.copy(at = later(now, pack.gear.firstOrNull { it.item == row.item }?.at))
+        val gear = pack.gear.filter { it.item != row.item } + stamped
+        return game.withPack(pack.copy(gear = gear)).copy(saved = now).sorted()
     }
 
     private fun withHero(game: LanternGame, key: String, value: String, now: Long): LanternGame {

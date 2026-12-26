@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 import java.time.ZoneId
 
 /**
- * The phone's old save files (version 1 and 2) and database rows as the shared game.
+ * The phone's old save files (version 1 and 2) and database rows as the shared game: first its version 1, then [up].
  * The classes mirror the old tables, so the migration can fill them from rows.
  */
 object LanternLegacy {
@@ -109,11 +109,14 @@ object LanternLegacy {
         return runCatching { toGame(rows, zone, now, dev, gameId) }.getOrNull()
     }
 
-    fun toGame(rows: Rows, zone: String, now: Long, dev: String, gameId: String): LanternGame {
+    fun toGame(rows: Rows, zone: String, now: Long, dev: String, gameId: String): LanternGame =
+        up(toGameV1(rows, zone, now, dev, gameId))
+
+    fun toGameV1(rows: Rows, zone: String, now: Long, dev: String, gameId: String): LanternGameV1 {
         val s = rows.state
         val id = ZoneId.of(zone)
         val strikeDay = if (s.strikeDay != 0) s.strikeDay else SagaEngine.dayOf(now, id)
-        return LanternGame(
+        return LanternGameV1(
             gameId = gameId,
             zone = zone,
             startDay = s.startDay,
@@ -126,13 +129,13 @@ object LanternLegacy {
             finds = rows.finds.map { it.localDay to it.findId }.distinctBy { it.first },
             links = links(s.tagLinksJson),
             taskLinks = links(s.taskLinksJson),
-        ).sorted()
+        )
     }
 
-    private fun story(rows: Rows, dev: String): LanternStory {
+    private fun story(rows: Rows, dev: String): LanternStoryV1 {
         val s = rows.state
         val choices = rows.choices.sortedBy { it.seq }.map { choice(it) }
-        return LanternStory(
+        return LanternStoryV1(
             at = choices.lastOrNull()?.at ?: 0L,
             dev = dev,
             classId = s.classId,
@@ -187,16 +190,16 @@ object LanternLegacy {
     }
 
     /** One row per day, task and stage. Taps = the running number of that day and task. */
-    private fun strikeRows(strikes: List<StrikeRecord>, shades: List<Shade>, zone: ZoneId): List<LanternRow> {
+    private fun strikeRows(strikes: List<StrikeRecord>, shades: List<Shade>, zone: ZoneId): List<LanternRowV1> {
         val vows = shades.associate { it.stage to it.vowTaskId }
         val taps = HashMap<Pair<Int, String>, Long>()
-        val rows = LinkedHashMap<Triple<Int, String, Int>, LanternRow>()
+        val rows = LinkedHashMap<Triple<Int, String, Int>, LanternRowV1>()
         for (s in strikes.map { movedLate(it, vows, zone) }.sortedBy { it.at }) {
             val n = (taps[s.localDay to s.taskId] ?: 0L) + 1
             taps[s.localDay to s.taskId] = n
             val key = Triple(s.localDay, s.taskId, s.stage)
             val sum = (rows[key]?.strikes ?: 0L) + s.strikes
-            rows[key] = LanternRow(s.localDay, s.taskId, s.stage.toLong(), sum, n)
+            rows[key] = LanternRowV1(s.localDay, s.taskId, s.stage.toLong(), sum, n)
         }
         return rows.values.toList()
     }

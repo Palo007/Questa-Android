@@ -42,7 +42,7 @@ interface LanternDao {
     @Query("DELETE FROM game_day_task")
     suspend fun clearDayTasks()
 
-    @Query("SELECT * FROM game_strike ORDER BY day, task, stage")
+    @Query("SELECT * FROM game_strike ORDER BY day, task")
     suspend fun strikes(): List<GameStrikeEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -53,18 +53,6 @@ interface LanternDao {
 
     @Query("DELETE FROM game_strike")
     suspend fun clearStrikes()
-
-    @Query("SELECT * FROM game_find ORDER BY day")
-    suspend fun finds(): List<GameFindEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putFinds(rows: List<GameFindEntity>)
-
-    @Delete
-    suspend fun deleteFinds(rows: List<GameFindEntity>)
-
-    @Query("DELETE FROM game_find")
-    suspend fun clearFinds()
 
     @Query("SELECT * FROM game_local WHERE id = 1")
     suspend fun local(): GameLocalEntity?

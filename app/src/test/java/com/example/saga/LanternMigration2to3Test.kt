@@ -15,8 +15,11 @@ import com.example.saga.data.StrikeNote
 import com.example.saga.data.Stored
 import com.example.saga.shared.CountContext
 import com.example.saga.shared.LanternDay
+import com.example.saga.shared.LanternHit
 import com.example.saga.shared.LanternRow
 import com.example.saga.shared.count
+import com.example.saga.shared.damage
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.startOfDay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -28,7 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.ZoneId
 
-/** A game of version 2 becomes the shared game. */
+/** A game of version 2 becomes the shared game of version 3, and with the next migration that of version 4. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LanternMigration2to3Test {
@@ -47,13 +50,21 @@ class LanternMigration2to3Test {
 
     @After fun tearDown() { context.deleteDatabase(name) }
 
+    /** The strike rows of version 3: day, task, stage, strikes, taps. */
+    private var strikesOf3 = emptyList<List<Any>>()
+
     private fun migrated(fill: SupportSQLiteDatabase.() -> Unit): Stored = runBlocking {
         helper.createDatabase(path, 2).apply {
             fill()
             close()
         }
-        helper.runMigrationsAndValidate(path, 3, true, migration).close()
-        val db = Room.databaseBuilder(context, LanternDatabase::class.java, name).addMigrations(migration).build()
+        helper.runMigrationsAndValidate(path, 3, true, migration).use { db ->
+            strikesOf3 = db.query("SELECT day, task, stage, strikes, taps FROM game_strike ORDER BY day, task, stage").use { c ->
+                buildList { while (c.moveToNext()) add(listOf(c.getInt(0), c.getString(1), c.getLong(2), c.getLong(3), c.getLong(4))) }
+            }
+        }
+        val db = Room.databaseBuilder(context, LanternDatabase::class.java, name)
+            .addMigrations(migration, LanternDatabase.MIGRATION_3_4).build()
         try {
             LanternStore(db).read()
         } finally {
@@ -89,18 +100,25 @@ class LanternMigration2to3Test {
         }
         val game = stored.game!!
         assertEquals("new-id", game.gameId)
-        assertEquals("Bard", game.story.classId)
-        assertEquals(2L, game.story.walked)
-        assertEquals(9L, game.story.at)
-        assertEquals(listOf("rope"), game.story.items)
-        assertEquals(listOf("nemesis" to "Soon"), game.story.words)
-        assertEquals(9L, game.story.shades.single().health)
+        val pack = game.packs.single()
+        val story = pack.story!!
+        assertEquals("Bard", game.heroClass.id)
+        assertEquals(2L, story.walked)
+        assertEquals(9L, story.at)
+        assertEquals(listOf("rope"), story.items)
+        assertEquals(listOf("nemesis" to "Soon"), story.words)
+        assertEquals(9L, story.shades.single().health)
         assertEquals(now to 0L, game.comeback)
         assertEquals(at(24, 0, 20) + 1, game.strikeFrom)
         assertEquals(listOf(LanternDay(20261223, true, listOf("t" to ""))), game.days)
-        val rows = listOf(LanternRow(20261220, "t", 1, 2, 1), LanternRow(20261223, "t", 1, 1, 0), LanternRow(20261224, "t", 1, 3, 0))
-        assertEquals(rows, game.strikes)
-        assertEquals(listOf(20261223 to "feather"), game.finds)
+        val rows = listOf(listOf(20261220, "t", 1L, 2L, 1L), listOf(20261223, "t", 1L, 1L, 0L), listOf(20261224, "t", 1L, 3L, 0L))
+        assertEquals(rows, strikesOf3)
+        val hits = listOf(LanternRow(20261220, "t", listOf(LanternHit(2, "1", 0))), LanternRow(20261223, "t", emptyList()), LanternRow(20261224, "t", emptyList()))
+        assertEquals(hits, game.strikes)
+        // Strikes without a tap to cover stay as damage of the Shade.
+        assertEquals(4L, story.shades.single().carried)
+        assertEquals(6L, damage(game, LANTERN_ROAD, 1))
+        assertEquals(listOf(20261223 to "feather"), pack.finds)
         assertEquals("wit", game.taskLinks.single().virtue)
         assertEquals(true, stored.local.deathNoted)
         assertEquals(20261201 to 20261205, stored.local.pausedFrom to stored.local.pausedTo)
@@ -162,7 +180,7 @@ class LanternMigration2to3Test {
         val again = count(third.game, context(more, phoneZone, at(24, 10, 2), at(24, 10, 0)))
         assertEquals(0L, again.report.strikes)
         assertEquals(false, again.report.fullLantern)
-        assertEquals(1L, again.game.strikes.single { it.task == "" }.taps)
+        assertEquals(1L, again.game.strikes.single { it.task == "" }.hits.size.toLong())
     }
 
     private fun at(day: Int, hour: Int, minute: Int) =

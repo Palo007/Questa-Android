@@ -1,6 +1,7 @@
 package com.example.saga.shared
 
 import com.example.saga.EmberEvent
+import com.example.saga.SagaBook
 import com.example.saga.SagaEngine
 import com.example.saga.Strike
 import java.time.ZoneId
@@ -20,9 +21,10 @@ class CountContext(
     val pausedNow: Boolean,
     /** See [virtueFor]; "" = none. */
     val virtueOf: (taskId: String) -> String,
-    val stages: List<LanternStage>,
-    /** Find ids in book order. */
-    val finds: List<String>,
+    /** From the book of the game's active story; null = no active story, or no book on this device. */
+    val stages: List<LanternStage>?,
+    /** Find ids in book order, null like [stages]. */
+    val finds: List<String>?,
     val random: () -> Long,
     /** When all dailies due today were done, or null. */
     val fullLantern: Long?,
@@ -50,6 +52,23 @@ fun virtueFor(game: LanternGame, taskId: String, tagIds: List<String>): String {
     return tagIds.firstNotNullOfOrNull { tag -> game.links.firstOrNull { it.key == tag && it.virtue.isNotEmpty() }?.virtue }.orEmpty()
 }
 
+// ------------------------------------------------------------ playing
+
+/** [id] = its name in the shared test files. */
+enum class CanPlay(val id: String) { OK("ok"), OFF("off"), NO_FILES("noFiles"), UPDATE("update") }
+
+/** [book] and its [content] number are those of the pack on this device; no book = no files. */
+fun canPlay(game: LanternGame, pack: String, book: SagaBook?, content: Long): CanPlay {
+    val row = game.pack(pack)
+    if (row == null || !row.on) return CanPlay.OFF
+    // On without a story: the install of its files gives it one.
+    val story = row.story
+    if (book == null || story == null) return CanPlay.NO_FILES
+    val known = content >= story.content && story.walked <= book.road.size &&
+        (story.open == null || book.scene(story.open.scene) != null)
+    return if (known) CanPlay.OK else CanPlay.UPDATE
+}
+
 // ------------------------------------------------------------ embers
 
 fun embersOf(day: LanternDay): Int {
@@ -66,7 +85,7 @@ private fun countedDays(game: LanternGame): List<LanternDay> = game.days.filter 
 
 fun earned(game: LanternGame): Int = SagaEngine.GIFT_EMBERS + countedDays(game).sumOf { embersOf(it) }
 
-fun balance(game: LanternGame): Long = maxOf(0L, earned(game) - game.story.spent)
+fun balance(game: LanternGame): Long = maxOf(0L, earned(game) - spent(game))
 
 /** Number of tasks per virtue; "" = the class virtue. */
 fun virtueCounts(game: LanternGame): Map<String, Int> =
@@ -74,47 +93,56 @@ fun virtueCounts(game: LanternGame): Map<String, Int> =
 
 // ------------------------------------------------------------ count
 
+/** What the strikes of one count hit: a Shade of the active story, or nothing. */
+private class Aim(val target: String, val run: Long, val vow: String?)
+
+/** Hits of this run count for no story, so a later install does not get old strikes. */
+private const val DEAD_RUN = -1L
+
+/** Only the active story takes strikes and finds; days and embers count always. */
 fun count(game: LanternGame, ctx: CountContext): CountResult {
     val zone = lanternZone(game.zone, ctx.zone)
     val events = prepared(ctx.events)
     val days = countDays(game, events, ctx, zone)
 
-    val shade = currentShade(game, ctx, zone)
-    var shades = game.story.shades
-    if (shade != null) shades = shades.filter { it.stage != shade.stage } + shade
+    val pack = game.activePack()
+    val story = pack?.story
+    val shade = if (pack == null || story == null) null else currentShade(game, pack.id, story, ctx, zone)
     val stage = shade?.stage ?: 0L
+    val aim = if (pack == null || story == null) Aim("0", DEAD_RUN, null) else Aim(ref(pack.id, stage), story.run, shade?.vow?.first)
 
-    val struck = newStrikes(
-        events.filter { it.timestamp >= game.strikeFrom && !it.logOnly },
-        game.strikes, shade?.vow?.first, stage, zone,
-    )
+    val struck = newStrikes(events.filter { it.timestamp >= game.strikeFrom && !it.logOnly }, game.strikes, aim, zone)
     var rows = struck.rows
     var added = struck.added
 
     val lantern = fullLantern(game, ctx.fullLantern, rows, zone)
     if (lantern != null) {
-        rows = addRow(rows, lantern.localDay, "", stage, lantern.strikes.toLong(), 1)
+        rows = rows.filter { it.day != lantern.localDay || it.task != "" } +
+            LanternRow(lantern.localDay, "", listOf(LanternHit(lantern.strikes.toLong(), aim.target, aim.run)))
         added = added + lantern
     }
 
-    val finds = newFinds(game, days.days, ctx, zone)
-
     var fell = false
-    if (shade != null && shade.fellBy == null) {
-        val total = shade.carried + rows.filter { it.stage == shade.stage }.sumOf { it.strikes }
-        if (total >= shade.health) {
-            val title = fellingTitle(shade, total, added, rows, events)
-            shades = shades.map { if (it.stage == shade.stage) it.copy(fellBy = title) else it }
-            fell = true
+    var finds = emptyList<Pair<Int, String>>()
+    var counted = game.copy(days = days.days, strikes = rows)
+    if (pack != null && story != null) {
+        var shades = story.shades
+        if (shade != null) shades = shades.filter { it.stage != shade.stage } + shade
+        counted = counted.withPack(pack.copy(story = story.copy(shades = shades)))
+        if (shade != null && shade.fellBy == null) {
+            val total = damage(counted, pack.id, stage)
+            if (total >= shade.health) {
+                val title = fellingTitle(shade, total, added, rows, aim, events)
+                shades = shades.map { if (it.stage == stage) it.copy(fellBy = title) else it }
+                fell = true
+            }
         }
+        finds = newFinds(game, pack, days.days, ctx, zone)
+        val played = story.copy(shades = shades, welcome = story.welcome || days.welcome)
+        counted = counted.withPack(pack.copy(finds = pack.finds + finds, story = played))
     }
 
-    val counted = game.copy(
-        story = game.story.copy(shades = shades, welcome = game.story.welcome || days.welcome),
-        days = days.days,
-        strikes = rows,
-        finds = game.finds + finds,
-    ).sorted()
+    counted = counted.sorted()
     val result = if (same(game, counted)) game else counted.copy(saved = ctx.now)
     val report = CountReport(
         embers = earned(counted) - earned(game),
@@ -156,7 +184,7 @@ private fun countDays(game: LanternGame, events: List<EmberEvent>, ctx: CountCon
             val missed = if (previous == null || ctx.pausedNow) 0 else SagaEngine.missedDays(previous, day, ctx.pausedDays)
             back = back || missed > 0
             val returned = active.none { it.day > day }
-            if (returned && missed >= SagaEngine.WELCOME_BACK_AFTER && game.story.classId != null) welcome = true
+            if (returned && missed >= SagaEngine.WELCOME_BACK_AFTER && game.heroClass.id.isNotEmpty()) welcome = true
         }
         byDay[day] = LanternDay(day, back, had?.tasks.orEmpty() + (task to ctx.virtueOf(task)))
         newestAt = maxOf(newestAt, e.timestamp)
@@ -166,25 +194,27 @@ private fun countDays(game: LanternGame, events: List<EmberEvent>, ctx: CountCon
 
 // ------------------------------------------------------------ Shades
 
-/** The Shade of the stage the hero is in, new or measured again where that is allowed. */
-private fun currentShade(game: LanternGame, ctx: CountContext, zone: ZoneId): LanternShade? {
-    val story = game.story
-    val road = ctx.stages.flatMap { it.scenes }
+/**
+ * The Shade of the stage the hero is in, new or measured again where that is allowed.
+ * Without the book: the last one this story met.
+ */
+private fun currentShade(game: LanternGame, pack: String, story: LanternStory, ctx: CountContext, zone: ZoneId): LanternShade? {
+    val stages = ctx.stages ?: return story.shades.maxByOrNull { it.stage }
+    val road = stages.flatMap { it.scenes }
     val roadId = road.getOrNull(story.walked.coerceAtMost(road.size.toLong()).toInt()) ?: return null
-    val stage = ctx.stages.firstOrNull { roadId in it.scenes } ?: return null
+    val stage = stages.firstOrNull { roadId in it.scenes } ?: return null
     if (!stage.shade) return null
     val known = story.shades.firstOrNull { it.stage == stage.number }
     if (known != null) {
-        val untouched = known.fellBy == null && known.carried == 0L && game.strikes.none { it.stage == known.stage }
+        val target = ref(pack, stage.number)
+        val untouched = known.fellBy == null && known.carried == 0L &&
+            game.strikes.none { row -> row.hits.any { it.target == target && it.run == story.run } }
         return if (ctx.fitShade && untouched) known.copy(health = usualHealth(ctx, zone)) else known
     }
     if (story.open?.kind == "road" && roadId == stage.scenes.last()) return null
     val health = usualHealth(ctx, zone)
     val before = story.shades.filter { it.stage < stage.number }.maxByOrNull { it.stage }
-    var excess = 0L
-    if (before != null) {
-        excess = before.carried + game.strikes.filter { it.stage == before.stage }.sumOf { it.strikes } - before.health
-    }
+    val excess = if (before == null) 0L else damage(game, pack, before.stage) - before.health
     val carried = SagaEngine.carryOver(excess.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(), health.toInt())
     return LanternShade(stage = stage.number, health = health, carried = carried.toLong())
 }
@@ -194,7 +224,7 @@ private fun usualHealth(ctx: CountContext, zone: ZoneId): Long {
     val today = SagaEngine.date(SagaEngine.dayOf(ctx.now, zone))
     val firstDay = SagaEngine.dayStamp(today.minusDays(SagaEngine.PACE_DAYS.toLong()))
     val history = prepared(ctx.history).filter { !it.logOnly }
-    val strikes = newStrikes(history, emptyList(), null, 0, zone).added.filter { it.localDay >= firstDay }
+    val strikes = newStrikes(history, emptyList(), Aim("0", DEAD_RUN, null), zone).added.filter { it.localDay >= firstDay }
     return SagaEngine.shadeHealth(strikes).toLong()
 }
 
@@ -203,6 +233,7 @@ private fun fellingTitle(
     total: Long,
     added: List<Strike>,
     rows: List<LanternRow>,
+    aim: Aim,
     events: List<EmberEvent>,
 ): String {
     var sum = total - added.sumOf { it.strikes.toLong() }
@@ -213,7 +244,8 @@ private fun fellingTitle(
             if (sum >= shade.health) return s.title
         }
     }
-    val tasks = rows.filter { it.stage == shade.stage }.mapTo(HashSet()) { it.task }
+    val tasks = rows.filter { row -> row.hits.any { it.target == aim.target && it.run == aim.run } }
+        .mapTo(HashSet()) { it.task }
     val latest = events.lastOrNull { it.taskId in tasks }
     return when {
         latest != null -> titleOf(latest)
@@ -230,14 +262,13 @@ private fun isBlankChar(c: Char): Boolean = c in '\t'..'\r' || c == ' ' || c.cod
 
 private fun titleOf(e: EmberEvent): String = e.title?.takeUnless { it.all(::isBlankChar) } ?: NO_TITLE
 
-/** [added] = one entry per counted tap, in the order of day and task. */
+/** One hit per tap: the taps a row has hits for never strike again. [added] = one entry per counted tap, in the order of day and task. */
 private class Struck(val rows: List<LanternRow>, val added: List<Strike>, val newestAt: Long)
 
 private fun newStrikes(
     events: List<EmberEvent>,
     rows: List<LanternRow>,
-    vow: String?,
-    stage: Long,
+    aim: Aim,
     zone: ZoneId,
 ): Struck {
     val groups = events.groupBy { e ->
@@ -247,14 +278,9 @@ private fun newStrikes(
         day to e.taskId.orEmpty()
     }
     // Maps, not a search through all rows for each task and day.
-    val all = LinkedHashMap<Triple<Int, String, Long>, LanternRow>()
-    val taps = HashMap<Pair<Int, String>, Long>()
-    val tasks = HashSet<String>()
-    for (r in rows) {
-        all[Triple(r.day, r.task, r.stage)] = r
-        taps[r.day to r.task] = maxOf(taps[r.day to r.task] ?: 0L, r.taps)
-        tasks.add(r.task)
-    }
+    val all = LinkedHashMap<Pair<Int, String>, LanternRow>()
+    rows.forEach { all[it.day to it.task] = it }
+    val tasks = rows.mapTo(HashSet()) { it.task }
     val added = mutableListOf<Strike>()
     var newestAt = 0L
     for (key in groups.keys.sortedWith(compareBy<Pair<Int, String>> { it.first }.thenBy { it.second })) {
@@ -262,20 +288,18 @@ private fun newStrikes(
         val group = groups.getValue(key)
         val habit = group.first().kind != "complete"
         val want = minOf(group.size, if (habit) SagaEngine.HABIT_TAPS_A_DAY else 1)
-        val covered = taps[key] ?: 0L
+        val had = all[key]?.hits.orEmpty()
         val todo = !habit && group.first().taskType == "todo"
-        if (covered >= want || (todo && task in tasks)) continue
-        var sum = 0L
-        for (i in covered.toInt() until want) {
+        if (had.size >= want || (todo && task in tasks)) continue
+        val hits = had.toMutableList()
+        for (i in had.size until want) {
             val e = group[i]
-            val n = strikesOf(e, habit, todo, first = i == 0) * (if (task == vow) 2 else 1)
-            sum += n
+            val n = strikesOf(e, habit, todo, first = i == 0) * (if (task == aim.vow) 2 else 1)
+            hits += LanternHit(n.toLong(), aim.target, aim.run)
             added.add(Strike(e.key, day, task, titleOf(e), n, e.timestamp))
             newestAt = maxOf(newestAt, e.timestamp)
         }
-        val row = Triple(day, task, stage)
-        all[row] = LanternRow(day, task, stage, (all[row]?.strikes ?: 0L) + sum, want.toLong())
-        taps[key] = want.toLong()
+        all[key] = LanternRow(day, task, hits)
         tasks.add(task)
     }
     return Struck(all.values.toList(), added, newestAt)
@@ -292,35 +316,36 @@ private fun strikesOf(e: EmberEvent, habit: Boolean, todo: Boolean, first: Boole
     return n
 }
 
-private fun addRow(rows: List<LanternRow>, day: Int, task: String, stage: Long, strikes: Long, taps: Long): List<LanternRow> {
-    val had = rows.firstOrNull { it.day == day && it.task == task && it.stage == stage }
-    val row = LanternRow(day, task, stage, (had?.strikes ?: 0L) + strikes, taps)
-    return if (had == null) rows + row else rows.map { if (it === had) row else it }
-}
-
 /** The bonus for a day on which every due daily was done, once a day. */
 private fun fullLantern(game: LanternGame, at: Long?, rows: List<LanternRow>, zone: ZoneId): Strike? {
     if (at == null || at < game.strikeFrom) return null
     val day = SagaEngine.dayOf(at, zone)
-    if (rows.any { it.day == day && it.task == "" && it.taps > 0 }) return null
+    if (rows.any { it.day == day && it.task == "" && it.hits.isNotEmpty() }) return null
     return Strike("", day, "", FULL_LANTERN_TITLE, SagaEngine.FULL_LANTERN_STRIKES, at)
 }
 
 // ------------------------------------------------------------ finds
 
-/** One find for each day with enough tasks; always one of those found least often. */
-private fun newFinds(game: LanternGame, days: List<LanternDay>, ctx: CountContext, zone: ZoneId): List<Pair<Int, String>> {
-    if (ctx.finds.isEmpty()) return emptyList()
-    val from = maxOf(game.startDay, SagaEngine.dayOf(game.strikeFrom, zone))
-    val had = game.finds.mapTo(HashSet()) { it.first }
+/** One find for each day with enough tasks, over all packs; always one of the story's found least often. */
+private fun newFinds(
+    game: LanternGame,
+    pack: LanternPack,
+    days: List<LanternDay>,
+    ctx: CountContext,
+    zone: ZoneId,
+): List<Pair<Int, String>> {
+    val known = ctx.finds.orEmpty()
+    if (known.isEmpty()) return emptyList()
+    val from = maxOf(game.startDay, SagaEngine.dayOf(game.strikeFrom, zone), SagaEngine.dayOf(game.active.at, zone))
+    val had = game.packs.flatMapTo(HashSet()) { p -> p.finds.map { it.first } }
     val times = HashMap<String, Int>()
-    game.finds.forEach { times[it.second] = (times[it.second] ?: 0) + 1 }
+    pack.finds.forEach { times[it.second] = (times[it.second] ?: 0) + 1 }
     return days.filter { it.day >= from && it.tasks.size >= SagaEngine.FIND_AT && it.day !in had }
         .map { it.day }
         .sorted()
         .map { day ->
-            val least = ctx.finds.minOf { times[it] ?: 0 }
-            val pool = ctx.finds.filter { (times[it] ?: 0) == least }
+            val least = known.minOf { times[it] ?: 0 }
+            val pool = known.filter { (times[it] ?: 0) == least }
             val pick = pool[Math.floorMod(ctx.random(), pool.size.toLong()).toInt()]
             times[pick] = least + 1
             day to pick

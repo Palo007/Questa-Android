@@ -18,19 +18,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.ZoneId
 
+private fun JsonObject.at(key: String): JsonElement = getValue(key)
+private fun JsonObject.obj(key: String) = at(key).jsonObject
+private fun JsonObject.list(key: String) = at(key).jsonArray
+private fun JsonObject.str(key: String) = at(key).jsonPrimitive.content
+private fun JsonObject.long(key: String) = at(key).jsonPrimitive.long
+private fun JsonObject.flag(key: String) = at(key).jsonPrimitive.boolean
+private val JsonElement.orNull: JsonPrimitive? get() = if (this is JsonNull) null else jsonPrimitive
+
 /**
  * Every case of the version 1 vector files that the web app runs too. All games go through [up]; the version 2 rules
  * have their own files, see [PacksVectorsTest].
  */
 class LanternVectorsTest {
-
-    private fun JsonObject.at(key: String): JsonElement = getValue(key)
-    private fun JsonObject.obj(key: String) = at(key).jsonObject
-    private fun JsonObject.list(key: String) = at(key).jsonArray
-    private fun JsonObject.str(key: String) = at(key).jsonPrimitive.content
-    private fun JsonObject.long(key: String) = at(key).jsonPrimitive.long
-    private fun JsonObject.flag(key: String) = at(key).jsonPrimitive.boolean
-    private val JsonElement.orNull: JsonPrimitive? get() = if (this is JsonNull) null else jsonPrimitive
 
     private fun game(e: JsonElement): LanternGame = (parseLantern(e) as LanternParse.Ok).game
 
@@ -61,18 +61,6 @@ class LanternVectorsTest {
         val expected = out.jsonObject.at("canon").orNull?.let { parseLantern(it.content) as LanternParse.Ok }
         assertEquals(expected?.let { canon(it.game) }, (parsed as? LanternParse.Ok)?.let { canon(it.game) })
     }
-
-    /**
-     * What a version 1 result still says about version 2: not the class (now merged by itself), the times and counters that
-     * are new, and where the damage of a Shade stands.
-     */
-    private fun common(g: LanternGame): String = canon(
-        g.copy(
-            heroClass = LanternClass(),
-            active = LanternActive(LANTERN_ROAD, 0),
-            packs = g.packs.map { p -> p.copy(onAt = 0, story = p.story?.let { folded(g, p.id, it).copy(epoch = 0, run = 0) }) },
-        ),
-    )
 
     /** Rules that version 2 changed; packs-*.json has the new ones. */
     private val changedMerges = setOf(
@@ -113,56 +101,12 @@ class LanternVectorsTest {
     private fun checkCount(input: JsonObject, expected: JsonObject) {
         val ctx = input.obj("ctx")
         val before = game(input.at("game"))
-        val (game, report) = count(before, context(ctx))
+        val (game, report) = count(before, countContext(ctx))
         assertEquals(canon(game(expected.at("game")).copy(saved = 0)), canon(game.copy(saved = 0)))
-        val actual = mapOf<String, Any>(
-            "embers" to report.embers.toLong(), "strikes" to report.strikes, "fell" to report.fell,
-            "find" to report.find, "fullLantern" to report.fullLantern, "newestAt" to report.newestAt,
-        )
-        for ((key, value) in expected.obj("report")) {
-            val v = value.jsonPrimitive
-            val want: Any = v.content.toLongOrNull() ?: v.boolean
-            assertEquals("report $key", want, actual[key])
-        }
+        checkReport(expected.obj("report"), report)
         assertEquals("saved", if (same(before, game)) before.saved else ctx.long("now"), game.saved)
-        assertEquals("second count", canon(game), canon(count(game, context(ctx)).game))
+        assertEquals("second count", canon(game), canon(count(game, countContext(ctx)).game))
     }
-
-    private fun context(c: JsonObject): CountContext {
-        val random = c.list("random").map { it.jsonPrimitive.content.toLong() }.iterator()
-        val virtues = c.obj("virtueOf")
-        return CountContext(
-            events = c.list("events").map { event(it.jsonObject) },
-            history = c.list("history").map { event(it.jsonObject) },
-            now = c.long("now"),
-            zone = ZoneId.of(c.str("zone")),
-            pausedDays = c.list("pausedDays").map { it.jsonPrimitive.int }.toSet(),
-            pausedNow = c.flag("pausedNow"),
-            virtueOf = { virtues[it]?.jsonPrimitive?.content.orEmpty() },
-            stages = c.list("stages").map { s ->
-                val o = s.jsonObject
-                LanternStage(o.long("number"), o.list("scenes").map { it.jsonPrimitive.content }, o.flag("shade"))
-            },
-            finds = c.list("finds").map { it.jsonPrimitive.content },
-            random = { random.next() },
-            fullLantern = c.at("fullLantern").orNull?.long,
-            fitShade = c.flag("fitShade"),
-        )
-    }
-
-    private fun event(e: JsonObject) = EmberEvent(
-        key = e.str("uid"),
-        timestamp = e.long("at"),
-        kind = e.str("kind"),
-        taskId = e.at("task").orNull?.content,
-        direction = e.at("dir").orNull?.int,
-        taskType = e.at("type").orNull?.content,
-        title = e.at("title").orNull?.content,
-        streak = e.at("streak").orNull?.int,
-        value = e.at("value").orNull?.content?.toDouble(),
-        logOnly = e.flag("logOnly"),
-        late = e.flag("late"),
-    )
 
     @Test
     fun diceCases() = run("dice") { _, input, out ->
@@ -187,5 +131,68 @@ class LanternVectorsTest {
             input.str("save"), input.str("zone"), input.long("now"), input.str("dev"), input.str("gameId"),
         )!!
         assertEquals(canon(game(out)), canon(result))
+    }
+}
+
+// ------------------------------------------------------------ also for the other vector tests
+
+/**
+ * What a version 1 result still says about version 2: not the class (now merged by itself), the times and counters that
+ * are new, and where the damage of a Shade stands.
+ */
+internal fun common(g: LanternGame): String = canon(
+    g.copy(
+        heroClass = LanternClass(),
+        active = LanternActive(LANTERN_ROAD, 0),
+        packs = g.packs.map { p -> p.copy(onAt = 0, story = p.story?.let { folded(g, p.id, it).copy(epoch = 0, run = 0) }) },
+    ),
+)
+
+/** The `ctx` of a counting case, in the files of version 1 and 2. */
+internal fun countContext(c: JsonObject): CountContext {
+    val random = c.list("random").map { it.jsonPrimitive.content.toLong() }.iterator()
+    val virtues = c.obj("virtueOf")
+    return CountContext(
+        events = c.list("events").map { event(it.jsonObject) },
+        history = c.list("history").map { event(it.jsonObject) },
+        now = c.long("now"),
+        zone = ZoneId.of(c.str("zone")),
+        pausedDays = c.list("pausedDays").map { it.jsonPrimitive.int }.toSet(),
+        pausedNow = c.flag("pausedNow"),
+        virtueOf = { virtues[it]?.jsonPrimitive?.content.orEmpty() },
+        stages = (c.at("stages") as? JsonArray)?.map { s ->
+            val o = s.jsonObject
+            LanternStage(o.long("number"), o.list("scenes").map { it.jsonPrimitive.content }, o.flag("shade"))
+        },
+        finds = (c.at("finds") as? JsonArray)?.map { it.jsonPrimitive.content },
+        random = { random.next() },
+        fullLantern = c.at("fullLantern").orNull?.long,
+        fitShade = c.flag("fitShade"),
+    )
+}
+
+private fun event(e: JsonObject) = EmberEvent(
+    key = e.str("uid"),
+    timestamp = e.long("at"),
+    kind = e.str("kind"),
+    taskId = e.at("task").orNull?.content,
+    direction = e.at("dir").orNull?.int,
+    taskType = e.at("type").orNull?.content,
+    title = e.at("title").orNull?.content,
+    streak = e.at("streak").orNull?.int,
+    value = e.at("value").orNull?.content?.toDouble(),
+    logOnly = e.flag("logOnly"),
+    late = e.flag("late"),
+)
+
+internal fun checkReport(expected: JsonObject, report: CountReport) {
+    val actual = mapOf<String, Any>(
+        "embers" to report.embers.toLong(), "strikes" to report.strikes, "fell" to report.fell,
+        "find" to report.find, "fullLantern" to report.fullLantern, "newestAt" to report.newestAt,
+    )
+    for ((key, value) in expected) {
+        val v = value.jsonPrimitive
+        val want: Any = v.content.toLongOrNull() ?: v.boolean
+        assertEquals("report $key", want, actual[key])
     }
 }

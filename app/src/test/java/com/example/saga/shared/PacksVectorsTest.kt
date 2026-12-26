@@ -1,5 +1,7 @@
 package com.example.saga.shared
 
+import com.example.saga.SagaBook
+import com.example.saga.SagaContent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -15,14 +17,20 @@ import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import java.io.File
 import java.time.ZoneId
 
 /** Every case of the packs-*.json files (saved game version 2) that the web app runs too. */
 class PacksVectorsTest {
 
-    // TODO lane A3: run these too, in [step] and [answer], and empty both lists.
-    private val stepsNotRun = setOf("count", "pick")
-    private val questionsNotRun = setOf("worn", "gearBonus", "offer", "waitingPick", "canPlay")
+    /** The books of packs-gear.json and the app's own. */
+    private val books: Map<String, SagaBook> by lazy {
+        val own = File("src/main/assets/${SagaContent.DIR}").listFiles()!!.filter { it.extension == "json" }.map { it.readText() }
+        file("packs-gear.json").obj("books").mapValues { SagaContent.parsePart(it.value.toString()) } +
+            (LANTERN_ROAD to SagaContent.load(own))
+    }
+
+    private fun books(ids: JsonArray): Map<String, SagaBook> = ids.map { it.jsonPrimitive.content }.associateWith { books.getValue(it) }
 
     private fun JsonObject.at(key: String): JsonElement = getValue(key)
     private fun JsonObject.obj(key: String) = at(key).jsonObject
@@ -105,7 +113,6 @@ class PacksVectorsTest {
         }
         for (s in case.list("steps").map { it.jsonObject }) {
             val op = s.str("op")
-            if (op in stepsNotRun) continue
             val result = step(op, s, games)
             // Only these set or join the time of saving in a way the vectors compare.
             val saved = op in setOf("up", "merge", "join", "replace")
@@ -114,9 +121,10 @@ class PacksVectorsTest {
         }
         for (q in case.list("ask").map { it.jsonObject }) {
             val fn = q.str("fn")
-            if (fn in questionsNotRun) continue
             val name = q.str("game")
-            val answer = if (fn == "sameBut") sameBut(games, name, q.list("args")) else answer(games.getValue(name), fn, q.list("args"))
+            val answer = if (fn == "sameBut") sameBut(games, name, q.list("args")) else {
+                answer(games.getValue(name), fn, q.list("args"), books(q["books"]?.jsonArray ?: JsonArray(emptyList())))
+            }
             assertEquals("$fn ${q.at("args")} of $name", q.at("is"), answer)
         }
     }
@@ -146,6 +154,15 @@ class PacksVectorsTest {
             "replace" -> replaceGame(
                 s.strOrNull("own")?.let { games.getValue(it) }, input("copy"), s.long("now"), s.str("newId"), ZoneId.of("UTC"),
             )
+            "count" -> {
+                val before = input("game")
+                val (game, report) = count(before, countContext(s.obj("ctx")))
+                checkReport(s.obj("report"), report)
+                assertEquals("saved", if (same(before, game)) before.saved else s.obj("ctx").long("now"), game.saved)
+                assertEquals("second count", canon(game), canon(count(game, countContext(s.obj("ctx"))).game))
+                game
+            }
+            "pick" -> LanternGear.pick(input("game"), books(s.list("books")), s.str("item"), s.long("now"))!!
             "raise" -> raise(input("own"), input("remote"))
             "join" -> join(s, input("own"), input("remote"))
             else -> throw AssertionError("unknown step $op")
@@ -167,7 +184,7 @@ class PacksVectorsTest {
 
     // ------------------------------------------------------------ questions
 
-    private fun answer(game: LanternGame, fn: String, args: JsonArray): JsonElement {
+    private fun answer(game: LanternGame, fn: String, args: JsonArray, books: Map<String, SagaBook> = emptyMap()): JsonElement {
         fun str(i: Int) = args[i].jsonPrimitive.content
         fun hits() = game.strikes.firstOrNull { it.day == args[0].jsonPrimitive.int && it.task == str(1) }?.hits.orEmpty()
         val top = toJson(game)
@@ -180,12 +197,22 @@ class PacksVectorsTest {
             "covered" -> number(hits().size)
             "hits" -> json(hits().joinToString(",", "[", "]") { "[${it.strikes},\"${it.target}\",${it.run}]" })
             "activeNow" -> JsonPrimitive(game.activePack()?.id.orEmpty())
+            "worn" -> LanternGear.worn(game, books).let { worn -> texts(LanternGear.SLOTS.map { worn[it]?.ref.orEmpty() }) }
+            "gearBonus" -> number(LanternGear.bonus(game, books, str(0)))
+            "offer" -> texts(LanternGear.offer(game, books.getValue(str(0)), str(0), args[1].jsonPrimitive.long).map { it.id })
+            "waitingPick" -> LanternGear.waiting(game, books)?.let { w ->
+                JsonArray(listOf(JsonPrimitive(w.pack), number(w.stage), texts(w.offer.map { it.id })))
+            } ?: JsonNull
+            // Every book of the file has content 1.
+            "canPlay" -> JsonPrimitive(canPlay(game, str(0), books[str(0)], 1).id)
             "top" -> top.at(str(0))
             "pack" -> pack(str(0)).at(str(1))
             "story" -> pack(str(0)).obj("story").at(str(1))
             else -> throw AssertionError("unknown question $fn")
         }.let { json(it.toString()) }
     }
+
+    private fun texts(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })
 
     private fun number(n: Number): JsonElement = JsonPrimitive(n)
 
@@ -340,6 +367,25 @@ class PacksVectorsTest {
             assertEquals("$p", true, started(fresh.withPack(p)))
         }
         assertEquals(true, started(fresh.copy(hero = listOf(LanternLink("skin", "2", 1)))))
+    }
+
+    @Test
+    fun whatCanBePlayed() {
+        val moss = books.getValue("moss")
+        val start = install(newGame(1_800_446_400_000, "UTC", "d", "g"), "moss", 1, "Moss", "", 2, 9)
+        val pack = start.pack("moss")!!
+        fun check(walked: Long = 0, open: String? = null, content: Long = 2, book: SagaBook? = moss): CanPlay {
+            val story = pack.story!!.copy(walked = walked, open = open?.let { LanternOpen(it, "road", "1", false) })
+            return canPlay(start.withPack(pack.copy(story = story)), "moss", book, content)
+        }
+        assertEquals(CanPlay.OK, check(walked = 6, open = "p1", content = 3))
+        assertEquals("an older book", CanPlay.UPDATE, check(content = 1))
+        assertEquals("beyond the road", CanPlay.UPDATE, check(walked = 7))
+        assertEquals("a scene of a newer book", CanPlay.UPDATE, check(open = "m9"))
+        assertEquals(CanPlay.NO_FILES, check(book = null))
+        assertEquals("no story yet", CanPlay.NO_FILES, canPlay(start.withPack(pack.copy(story = null)), "moss", moss, 2))
+        assertEquals("not in the game", CanPlay.OFF, canPlay(start, "fen", moss, 2))
+        assertEquals("off wins over no files", CanPlay.OFF, canPlay(uninstall(start, "moss", 10), "moss", null, 2))
     }
 
     @Test
