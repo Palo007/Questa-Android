@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -98,6 +99,34 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf("look" to false), picks)
+    }
+
+    @Test fun `a roll says how much comes from gear`() {
+        show(view().let { v ->
+            v.copy(scene = v.scene!!.copy(choices = listOf(ChoiceView(rollChoice, locked = false, bonus = 3, gear = 1, odds = odds))))
+        })
+        rule.onNodeWithText("Wit +3 (gear +1)").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("Wit +3 (gear +1). Target 9", substring = true).assertExists()
+    }
+
+    @Test fun `a roll without gear says nothing of it`() {
+        show(view())
+        rule.onNodeWithText("Wit +0").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("gear", substring = true).assertCountEquals(0)
+    }
+
+    @Test fun `what a Shade left lies above today on the road`() {
+        val taken = mutableListOf<String>()
+        val hat = GearInfo("star_hat", "head", "wit", name = "Star Hat", text = "It points up.")
+        val v = SagaView(
+            ready = true, classId = "Bard", roadLength = 4, next = NextStep.Road("s1", roadStage, 1),
+            gear = GearView(waiting = GearPick(1, "The Fogling", listOf(hat, hat.copy(id = "b"), hat.copy(id = "c")))),
+        )
+        rule.setContent { SagaScreen(v, book.copy(stages = listOf(roadStage)), SagaActions(pickGear = { stage, id -> taken += "$stage $id" }), onClose = {}) }
+        rule.onNodeWithText("The Fogling left something behind. Pick one of three.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("saga_take_star_hat").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("1 star_hat"), taken)
     }
 
     @Test fun `typed text is still there after leaving the page`() {

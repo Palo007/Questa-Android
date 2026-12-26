@@ -133,10 +133,7 @@ object SagaEngine {
         var state = seed
         fun next(): Long {
             state += -0x61c8864680b583ebL
-            var z = state
-            z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
-            z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
-            return z xor (z ushr 31)
+            return mix(state)
         }
         fun die(): Int {
             // Reject the top of the range so all six faces are equally likely.
@@ -147,6 +144,14 @@ object SagaEngine {
             }
         }
         return die() to die()
+    }
+
+    /** The last step of SplitMix64: spreads every bit over the whole number. */
+    fun mix(value: Long): Long {
+        var z = value
+        z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
+        z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+        return z xor (z ushr 31)
     }
 
     /** Reach the target = triumph; miss by 1 to 3 = at a cost; miss by more = setback. */

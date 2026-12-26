@@ -96,3 +96,5 @@ NOTES
    drawn as SVG by Claude (Anthropic). art_item_first_mile_lantern_large,
    art_scene_rope_river, art_portrait_keykeeper and art_scene_waking_road were
    generated with Google Gemini from prompts written by Claude.
+   The hero and the gear (app/src/main/assets/saga/hero-art.json) were drawn by
+   Claude.

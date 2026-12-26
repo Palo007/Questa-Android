@@ -1,5 +1,8 @@
 package com.example.saga
 
+import com.example.saga.shared.GearRow
+import com.example.saga.shared.LanternGear
+
 /** What the screens show. Built by [SagaRepository]; plain data, no Android. */
 
 data class SagaView(
@@ -42,6 +45,37 @@ data class SagaView(
     val fallen: List<FallenShade> = emptyList(),
     /** Texts of the road finds, newest first. */
     val finds: List<String> = emptyList(),
+    val gear: GearView = GearView(),
+)
+
+/** The hero as he is drawn. */
+data class HeroLook(
+    val classId: String? = null,
+    /** Slot -> worn item, only for slots that have one, in the order of `LanternGear.SLOTS`. */
+    val worn: Map<String, GearRow> = emptyMap(),
+    /** `skin`, `hair`, `haircolor`, `face`, defaults filled in. */
+    val looks: Map<String, Int> = emptyMap(),
+)
+
+/** One item the user has. [row] holds its present virtue and level. */
+data class OwnedGear(val info: GearInfo, val row: GearRow, val worn: Boolean)
+
+/** A fallen Shade left something: the user takes one of [items]. */
+data class GearPick(val stage: Long, val shadeName: String, val items: List<GearInfo>)
+
+data class GearView(
+    val hero: HeroLook = HeroLook(),
+    /** What the worn gear adds to a roll, for every virtue. */
+    val bonus: Map<Virtue, Int> = emptyMap(),
+    val waiting: GearPick? = null,
+    /** Slot -> owned items, only for slots that have some. */
+    val owned: Map<String, List<OwnedGear>> = emptyMap(),
+    val shop: List<GearInfo> = emptyList(),
+    val price: Int = LanternGear.PRICE,
+    val attunePrice: Int = LanternGear.ATTUNE,
+    val temperPrice: Int = LanternGear.TEMPER,
+    /** The character's gold. */
+    val gold: Double = 0.0,
 )
 
 data class ShadeView(
@@ -135,8 +169,10 @@ data class OpenScene(
 data class ChoiceView(
     val choice: Choice,
     val locked: Boolean,
-    /** The dice bonus without the skill (the virtue value); 0 without a roll. */
+    /** The dice bonus without the skill and the ally (virtue value and gear); 0 without a roll. */
     val bonus: Int = 0,
+    /** How much of [bonus] comes from gear. */
+    val gear: Int = 0,
     /** Null without a roll. */
     val odds: Odds? = null,
     val oddsWithSkill: Odds? = null,

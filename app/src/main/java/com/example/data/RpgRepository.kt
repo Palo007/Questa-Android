@@ -785,17 +785,30 @@ class RpgRepository(
             return false
         }
         insertCharacter(newerThanMark(RpgEngine.rebirth(char, cls, hlcClock.now())))
-        insertLog(EventLogEntity(
-            timestamp = physicalNow(),
-            kind = "purchase",
-            taskTitle = RpgEngine.Rebirth.TITLE,
-            cost = RpgEngine.rebirthCost(char.lvl),
-            payloadJson = kotlinx.serialization.json.buildJsonObject {
-                put("effect", kotlinx.serialization.json.JsonPrimitive("From level ${char.lvl} to level 1, $cls"))
-            }.toString()
-        ))
+        logPurchase(RpgEngine.Rebirth.TITLE, RpgEngine.rebirthCost(char.lvl), "From level ${char.lvl} to level 1, $cls")
         return true
     }
+
+    /** In the activity list like a potion. */
+    suspend fun logPurchase(title: String, cost: Double, effect: String) = insertLog(EventLogEntity(
+        timestamp = physicalNow(),
+        kind = "purchase",
+        taskTitle = title,
+        cost = cost,
+        payloadJson = kotlinx.serialization.json.buildJsonObject {
+            put("effect", kotlinx.serialization.json.JsonPrimitive(effect))
+        }.toString()
+    ))
+
+    /** Pays for something of The Lantern Road. False = not enough gold, nothing changed. The caller logs it with [logPurchase]. */
+    suspend fun spendGold(cost: Int): Boolean = userEdit {
+        val paid = RpgEngine.buyReward(getCharacterSync(), cost.toDouble(), hlcClock.now()) ?: return@userEdit false
+        insertCharacter(newerThanMark(paid))
+        true
+    }
+
+    /** Undoes the payment of [spendGold] when what was paid for could not be written. */
+    suspend fun giveBackGold(cost: Int) = editCharacter { it.copy(gold = Math.round((it.gold + cost) * 100) / 100.0) }
 
     /**
      * CR-KT-016 / CR-KT-017: the task editor's Save, Opti saveTask (b7a94cd app.js:6855-6982).

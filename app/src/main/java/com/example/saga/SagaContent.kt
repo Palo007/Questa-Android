@@ -97,6 +97,17 @@ data class ShadeInfo(
 @Serializable
 data class FindInfo(val id: String, val text: String)
 
+/** Something to wear. [slot] and [virtue] as in `LanternGear`; a [rare] one is only left by a Shade, never sold. */
+@Serializable
+data class GearInfo(
+    val id: String,
+    val slot: String,
+    val virtue: String,
+    val rare: Boolean = false,
+    val name: String,
+    val text: String,
+)
+
 @Serializable
 data class SagaBook(
     val title: String = "",
@@ -113,6 +124,7 @@ data class SagaBook(
     val scenes: List<Scene> = emptyList(),
     val shades: List<ShadeInfo> = emptyList(),
     val finds: List<FindInfo> = emptyList(),
+    val gear: List<GearInfo> = emptyList(),
 ) {
     private val byId: Map<String, Scene> by lazy { scenes.associateBy { it.id } }
 
@@ -126,6 +138,8 @@ data class SagaBook(
     fun shade(stage: Int): ShadeInfo? = shades.firstOrNull { it.stage == stage }
 
     fun item(id: String): Item? = items.firstOrNull { it.id == id }
+
+    fun gearInfo(id: String): GearInfo? = gear.firstOrNull { it.id == id }
 
     fun memoryLine(id: String): String? = memories.firstOrNull { it.id == id }?.line
 
@@ -157,6 +171,7 @@ object SagaContent {
         scenes = parts.flatMap { it.scenes },
         shades = parts.flatMap { it.shades },
         finds = parts.flatMap { it.finds },
+        gear = parts.flatMap { it.gear },
     )
 
     /** [files] = file contents, any order. */

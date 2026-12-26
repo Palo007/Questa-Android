@@ -52,6 +52,9 @@ class LanternModelTest {
             finds = some(3) { 20260101 + nextInt(5) to "f${nextInt(9)}" }.distinctBy { it.first },
             links = links(),
             taskLinks = links(),
+            gear = some(4) { GearRow("i${nextInt(4)}", virtues[nextInt(5)], 1L + nextInt(2), nextInt(3).toLong(), nextInt(3).toLong()) }
+                .distinctBy { it.item },
+            hero = links(),
         ).sorted()
     }
 

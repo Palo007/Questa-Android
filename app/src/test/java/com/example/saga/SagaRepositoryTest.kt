@@ -4,6 +4,8 @@ import com.example.data.local.dao.CharacterDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,6 +27,9 @@ import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
+import com.example.saga.data.started
+import com.example.saga.shared.GearRow
+import com.example.saga.shared.LanternShade
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -127,6 +132,12 @@ class SagaRepositoryTest {
             scene("cb", plain("up")),
             scene("wb", plain("hi")),
             scene("end", plain("ok")),
+        ),
+        gear = listOf(
+            GearInfo("club", "hand", "might", name = "Club", text = "A club."),
+            GearInfo("pot", "head", "might", name = "Pot", text = "A pot."),
+            GearInfo("coat", "cloak", "might", name = "Coat", text = "A coat."),
+            GearInfo("star", "off", "wit", rare = true, name = "Star", text = "A star."),
         ),
     )
 
@@ -812,5 +823,145 @@ class SagaRepositoryTest {
         val chosen = held().game!!.story
         assertEquals(chosen.classId, character().cls)
         assertEquals(5_000L to chosen.classId, chosen.reborn)
+    }
+
+    private fun richWith(gold: Double) = runBlocking { core.insertCharacter(character().copy(gold = gold)) }
+
+    private fun purchases() = runBlocking { coreDb.eventLogDao().getLogsSinceSync(0L).filter { it.kind == "purchase" } }
+
+    private fun shadeFell(stage: Long) = runBlocking {
+        val store = LanternStore(sagaDb)
+        val held = store.read()
+        val story = held.game!!.story
+        store.write(held, held.copy(game = held.game!!.copy(story = story.copy(shades = story.shades + LanternShade(stage, 20, fellBy = "Run")))))
+    }
+
+    @Test
+    fun `gear is paid with gold, logged like a potion and worn at once`() = runBlocking {
+        saga.collectEmbers()
+        richWith(50.5)
+        val was = held()
+        assertEquals("Bought: Club", saga.buyGear("club"))
+        assertEquals(10.5, character().gold, 0.0)
+        val event = purchases().single()
+        assertEquals(listOf("Club", 40.0, """{"effect":"Gear for the Lantern Road"}"""), listOf(event.taskTitle, event.cost, event.payloadJson))
+        val now = held()
+        assertEquals(listOf(GearRow("club", "might", 1, start, 0)), now.game!!.gear)
+        assertEquals("no step of the story", was.game!!.story to was.local, now.game!!.story to now.local)
+        val gear = view().gear
+        assertEquals(10.5, gear.gold, 0.0)
+        assertEquals(1, gear.bonus[Virtue.MIGHT])
+        assertEquals("club", gear.hero.worn["hand"]?.item)
+        assertTrue(gear.owned.getValue("hand").single().worn)
+        assertEquals("a rare item is not sold", listOf("pot", "coat"), gear.shop.map { it.id })
+
+        assertEquals("Not enough gold", saga.buyGear("pot"))
+        assertNull("owned already", saga.buyGear("club"))
+        assertNull(saga.buyGear("star"))
+        assertEquals(now, held())
+        assertEquals(10.5, character().gold, 0.0)
+        assertEquals(1, purchases().size)
+    }
+
+    @Test
+    fun `a double tap buys and pays once`() = runBlocking {
+        saga.collectEmbers()
+        richWith(500.0)
+        val said = List(2) { async(Dispatchers.IO) { saga.buyGear("club") } }.awaitAll()
+        assertEquals(setOf(null, "Bought: Club"), said.toSet())
+        assertEquals(460.0, character().gold, 0.0)
+        assertEquals(1, purchases().size)
+        assertEquals(1, held().game!!.gear.size)
+    }
+
+    @Test
+    fun `the gold comes back when the gear cannot be written`() = runBlocking {
+        saga.collectEmbers()
+        richWith(50.0)
+        sagaDb.openHelper.writableDatabase
+            .execSQL("CREATE TRIGGER no_space BEFORE INSERT ON game_head BEGIN SELECT RAISE(ABORT, 'no space'); END")
+        assertTrue(runCatching { saga.buyGear("club") }.isFailure)
+        assertEquals(50.0, character().gold, 0.0)
+        assertEquals("nothing was bought", emptyList<EventLogEntity>(), purchases())
+        assertEquals(emptyList<GearRow>(), held().game!!.gear)
+    }
+
+    @Test
+    fun `the forge changes virtue and level for gold`() = runBlocking {
+        saga.collectEmbers()
+        richWith(200.0)
+        saga.buyGear("club")
+        assertEquals("Now for Grit: Club", saga.attuneGear("club", "grit"))
+        assertEquals("Tempered: Club", saga.temperGear("club"))
+        assertNull(saga.temperGear("club"))
+        assertNull(saga.attuneGear("club", "grit"))
+        assertNull(saga.attuneGear("club", "luck"))
+        assertEquals(60.0, character().gold, 0.0)
+        assertEquals(GearRow("club", "grit", 2, start + 2, 0), held().game!!.gear.single())
+        assertEquals(2, view().gear.bonus[Virtue.GRIT])
+    }
+
+    @Test
+    fun `one of three is picked after a Shade fell, and the roll counts it`() = runBlocking {
+        throughPrologue()
+        assertNull(view().gear.waiting)
+        shadeFell(1)
+        val waiting = view().gear.waiting!!
+        assertEquals(1L to 3, waiting.stage to waiting.items.size)
+        val item = waiting.items.first { !it.rare }
+        saga.pickGear(2, item.id)
+        assertEquals("not the Shade that was on the screen", emptyList<GearRow>(), held().game!!.gear)
+        repeat(2) { saga.pickGear(1, item.id) }
+        assertEquals(listOf(GearRow(item.id, "might", 1, start, 1)), held().game!!.gear)
+        assertNull(view().gear.waiting)
+        assertEquals("a pick is free", emptyList<EventLogEntity>(), purchases())
+
+        saga.openNext()
+        val leap = view().scene!!.choices[0]
+        assertEquals(3 to 1, leap.bonus to leap.gear)
+        assertEquals(SagaEngine.odds(9, 3) to SagaEngine.odds(9, 5), leap.odds to leap.oddsWithSkill)
+        saga.wearGear(item.slot, null)
+        assertEquals(2 to 0, view().scene!!.choices[0].let { it.bonus to it.gear })
+        saga.wearGear(item.slot, item.id)
+        saga.choose("leap", true, emptyMap())
+        assertEquals(5, view().scene!!.result!!.bonus)
+        assertEquals(5L, held().game!!.story.choices.last().bonus)
+    }
+
+    @Test
+    fun `the Orb leaves gear and looks alone`() = runBlocking {
+        throughPrologue()
+        richWith(500.0)
+        saga.buyGear("club")
+        saga.look("hair", 4)
+        saga.look("hair", 9)
+        val was = held().game!!
+        saga.rebirth("Bard")
+        assertEquals(was.gear to was.hero, held().game!!.gear to held().game!!.hero)
+        assertEquals(4, view().gear.hero.looks["hair"])
+        assertEquals("Bard", view().gear.hero.classId)
+    }
+
+    @Test
+    fun `gear stays when another story wins or an older game is loaded, a reset clears it`() = runBlocking {
+        saga.collectEmbers()
+        val older = saga.exportSave()
+        throughPrologue()
+        val further = saga.exportSave()
+        LanternStore(sagaDb).clear()
+        saga.collectEmbers()
+        richWith(100.0)
+        saga.buyGear("club")
+        val gear = held().game!!.gear
+        assertTrue("a game with only gear is not empty", held().game!!.started)
+        assertTrue(saga.importSave(further, merge = true))
+        assertEquals(story(further), story(saga.exportSave()))
+        assertEquals(gear, held().game!!.gear)
+        assertTrue(saga.importSave(older))
+        assertEquals(gear, held().game!!.gear)
+        SagaWrites.wipe(sagaDb)
+        saga.collectEmbers()
+        assertEquals(emptyList<GearRow>(), held().game!!.gear)
+        assertEquals("for sale again", listOf("club", "pot", "coat"), view().gear.shop.map { it.id })
     }
 }

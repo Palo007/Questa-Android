@@ -88,6 +88,7 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
         ShadePart(shade)
         if (view.classId != null && !shade.fallen && shade.vow == null) VowPart(view.tasks.filter { it.canStrike }, actions.vow)
     }
+    view.gear.waiting?.let { PickCard(it, actions.pickGear) }
     TodayPart(view.today, view.shade)
 }
 

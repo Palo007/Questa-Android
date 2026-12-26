@@ -14,6 +14,7 @@ import com.example.saga.shared.CountResult
 import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LanternChoice
 import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternGear
 import com.example.saga.shared.LanternLegacy
 import com.example.saga.shared.LanternLink
 import com.example.saga.shared.LanternOpen
@@ -41,6 +42,7 @@ import com.example.saga.shared.virtueCounts
 import com.example.saga.shared.virtueFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,7 +92,8 @@ class SharedSaga(private val make: suspend () -> SagaRepository) {
 
 /**
  * The game's state: embers counted from the app's event log, the open scene, choices and the save
- * file. From the app's own database it only reads, except for the class of the character.
+ * file. From the app's own database it only reads, except for the class of the character and the
+ * gold paid for gear.
  */
 class SagaRepository(
     private val db: LanternDatabase,
@@ -114,14 +117,18 @@ class SagaRepository(
     /** Counted up to read the view again when only the day has changed. */
     private val refresh = MutableStateFlow(0)
 
-    /** Re-emits after every change of the game, the tags or the tasks. */
-    val view: Flow<SagaView> = combine(store.watch(), core.allTags, core.allTasks, refresh) { stored, _, tasks, _ -> stored to tasks }
-        .map { (stored, tasks) -> buildView(stored, tasks) }
+    private val gold: Flow<Double> = core.character.map { it?.gold ?: 0.0 }.distinctUntilChanged()
+
+    /** Re-emits after every change of the game, the tags, the tasks or the gold. */
+    val view: Flow<SagaView> = combine(store.watch(), core.allTags, core.allTasks, refresh, gold) { stored, _, tasks, _, gold ->
+        Triple(stored, tasks, gold)
+    }
+        .map { (stored, tasks, gold) -> buildView(stored, tasks, gold) }
         .flowOn(Dispatchers.Default)
 
     /** Only embers, road and Shade of [view]; the task screen always has it on, so the story is not shown. */
     val strip: Flow<SagaView> = store.watch()
-        .map { buildView(it.withoutStory(), emptyList()) }
+        .map { buildView(it.withoutStory(), emptyList(), gold = 0.0) }
         .flowOn(Dispatchers.Default)
 
     /** The balance, for the header badge. */
@@ -132,7 +139,7 @@ class SagaRepository(
     private fun Stored.withoutStory(): Stored {
         val game = game ?: return this
         val story = game.story.copy(open = null, choices = emptyList(), memories = emptyList(), items = emptyList())
-        return copy(game = game.copy(story = story, finds = emptyList()))
+        return copy(game = game.copy(story = story, finds = emptyList(), gear = emptyList(), hero = emptyList()))
     }
 
     // ------------------------------------------------------------ embers and strikes
@@ -462,8 +469,8 @@ class SagaRepository(
                 return@withLock
             }
             if (ally != null && stage != null) allyStage = stage.number
-            val bonus = virtueValue(hero, roll.virtue) + (if (skillStage != 0) SagaEngine.SKILL_BONUS else 0) +
-                if (ally != null) SagaEngine.ALLY_BONUS else 0
+            val bonus = virtueValue(hero, roll.virtue) + LanternGear.bonus(game, book, roll.virtue) +
+                (if (skillStage != 0) SagaEngine.SKILL_BONUS else 0) + if (ally != null) SagaEngine.ALLY_BONUS else 0
             val tier = SagaEngine.tier(d1 + d2 + bonus, roll.target)
             outcome = outcomeOf(choice, tier)
             record = record.copy(
@@ -570,6 +577,72 @@ class SagaRepository(
         val had = links.firstOrNull { it.key == key }
         val at = maxOf(core.physicalNow(), (had?.at ?: -1L) + 1)
         return links.filter { it.key != key } + LanternLink(key, Virtue.of(virtueId)?.id.orEmpty(), at)
+    }
+
+    // ------------------------------------------------------------ hero and gear
+
+    /** Takes one of the items the Shade of [stage] left. Free. Nothing when another pick waits by now, as after a double tap. */
+    suspend fun pickGear(stage: Long, itemId: String) = changeGear { game, now ->
+        if (LanternGear.waiting(game, book)?.stage == stage) LanternGear.pick(game, book, itemId, now) else null
+    }
+
+    /** [itemId] null = take off what is worn there. */
+    suspend fun wearGear(slot: String, itemId: String?) =
+        changeGear { game, now -> LanternGear.wear(game, book, slot, itemId.orEmpty(), now) }
+
+    /** [key] and [value] as in [LanternGear.LOOKS]. */
+    suspend fun look(key: String, value: Int) =
+        changeGear { game, now -> LanternGear.look(game, key, value.toString(), now) }
+
+    /** Returns what to tell the user; null when there was nothing to buy, as after a double tap. */
+    suspend fun buyGear(itemId: String): String? =
+        payForGear(itemId, LanternGear.PRICE, "Gear for the Lantern Road", "Bought") { game, now ->
+            LanternGear.buy(game, book, itemId, now)
+        }
+
+    /** The item helps [virtueId] from now on. Returns as [buyGear]. */
+    suspend fun attuneGear(itemId: String, virtueId: String): String? {
+        val effect = "Now for ${Virtue.of(virtueId)?.label ?: return null}"
+        return payForGear(itemId, LanternGear.ATTUNE, effect, effect) { game, now ->
+            LanternGear.attune(game, itemId, virtueId, now)
+        }
+    }
+
+    /** From +1 to +2. Returns as [buyGear]. */
+    suspend fun temperGear(itemId: String): String? =
+        payForGear(itemId, LanternGear.TEMPER, "Tempered", "Tempered") { game, now ->
+            LanternGear.temper(game, itemId, now)
+        }
+
+    /** Like a link, no step of the story. [change] gives null when it is not allowed. */
+    private suspend fun changeGear(change: (LanternGame, Long) -> LanternGame?) = mutex.withLock {
+        val old = playable() ?: return@withLock
+        val game = change(old.game!!, core.physicalNow()) ?: return@withLock
+        store.write(old, old.copy(game = game))
+    }
+
+    private suspend fun payForGear(
+        itemId: String,
+        cost: Int,
+        effect: String,
+        said: String,
+        change: (LanternGame, Long) -> LanternGame?,
+    ): String? = mutex.withLock {
+        val old = playable() ?: return@withLock null
+        val name = book.gearInfo(itemId)?.name ?: return@withLock null
+        val game = change(old.game!!, core.physicalNow()) ?: return@withLock null
+        // Gold and gear are in two databases: a cancel must not come between them.
+        withContext(NonCancellable) {
+            if (!core.spendGold(cost)) return@withContext "Not enough gold"
+            try {
+                store.write(old, old.copy(game = game))
+            } catch (e: Exception) {
+                runCatching { core.giveBackGold(cost) }.onFailure(e::addSuppressed)
+                throw e
+            }
+            core.logPurchase(name, cost.toDouble(), effect)
+            "$said: $name"
+        }
     }
 
     /** One vow per stage, while its Shade stands. A new one only when the chosen task can no longer strike. */
@@ -850,7 +923,26 @@ class SagaRepository(
     private fun linkMap(links: List<LanternLink>): Map<String, String> =
         links.filter { it.virtue.isNotEmpty() }.associate { it.key to it.virtue }
 
-    private fun buildView(stored: Stored, tasks: List<TaskEntity>): SagaView {
+    private fun gearView(game: LanternGame, words: Map<String, String>, gold: Double): GearView {
+        val worn = LanternGear.worn(game, book)
+        val rows = game.gear.associateBy { it.item }
+        return GearView(
+            hero = HeroLook(game.story.classId, worn, LanternGear.looks(game)),
+            bonus = Virtue.entries.associateWith { LanternGear.bonus(game, book, it.id) },
+            waiting = LanternGear.waiting(game, book)?.let {
+                val shade = book.shade(it.stage.toInt())?.name ?: NO_SHADE
+                GearPick(it.stage, SagaContent.fill(shade, words), it.offer)
+            },
+            owned = LanternGear.SLOTS.associateWith { slot ->
+                book.gear.filter { it.slot == slot }
+                    .mapNotNull { info -> rows[info.id]?.let { OwnedGear(info, it, worn = worn[slot] == it) } }
+            }.filterValues { it.isNotEmpty() },
+            shop = LanternGear.shop(game, book),
+            gold = gold,
+        )
+    }
+
+    private fun buildView(stored: Stored, tasks: List<TaskEntity>, gold: Double): SagaView {
         if (stored.broken) return SagaView(ready = true, broken = true, newer = stored.ofNewerApp)
         // Before the first collectEmbers there is no game: show the start, with no embers.
         val game = stored.game ?: newGame(0, "UTC", deviceId, "")
@@ -884,11 +976,13 @@ class SagaRepository(
                 scene = scene,
                 choices = scene.choices.map { c ->
                     val roll = c.roll
-                    val bonus = if (roll == null) 0 else virtueValue(hero, roll.virtue)
+                    val gear = if (roll == null) 0 else LanternGear.bonus(game, book, roll.virtue)
+                    val bonus = if (roll == null) 0 else virtueValue(hero, roll.virtue) + gear
                     ChoiceView(
                         choice = c,
                         locked = !SagaEngine.meets(c.requires, hero),
                         bonus = bonus,
+                        gear = gear,
                         odds = roll?.let { SagaEngine.odds(it.target, bonus) },
                         oddsWithSkill = roll?.let { SagaEngine.odds(it.target, bonus + SagaEngine.SKILL_BONUS) },
                     )
@@ -945,6 +1039,7 @@ class SagaRepository(
             },
             finds = game.finds.asReversed().map { it.second }.distinct()
                 .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.text },
+            gear = gearView(game, words, gold),
         )
     }
 
@@ -969,6 +1064,7 @@ class SagaRepository(
         private const val SAVE_VERSION = 3
         private const val FULL_LANTERN_TITLE = "Every daily of the day"
         private const val NO_TITLE = "A task"
+        private const val NO_SHADE = "A Shade"
         private const val FED_BY_SHOWN = 3
         private const val MAX_STRIKE = 20
         private const val MAX_HEALTH = 1_000

@@ -49,8 +49,9 @@ data class Stored(
     val ofNewerApp: Boolean = false,
 )
 
-/** Only a started game is uploaded and exported. */
-val LanternGame.started: Boolean get() = story.prologueWalked > 0 || story.open != null
+/** Only a started game is uploaded and exported. Gear can be bought before the story begins. */
+val LanternGame.started: Boolean
+    get() = story.prologueWalked > 0 || story.open != null || gear.isNotEmpty() || hero.isNotEmpty()
 
 /** The game in the database. The caller holds the lock for writes. */
 class LanternStore(private val db: LanternDatabase) {

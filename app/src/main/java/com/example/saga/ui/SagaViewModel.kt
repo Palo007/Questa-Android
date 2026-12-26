@@ -68,6 +68,11 @@ class SagaViewModel(
     /** Whether the Shade is shown above the tasks. */
     val strip: StateFlow<Boolean> = prefs.strip
 
+    private val _paying = MutableStateFlow(false)
+
+    /** A payment for gear runs. */
+    val paying: StateFlow<Boolean> = _paying.asStateFlow()
+
     private val _chips = MutableSharedFlow<Collected>(extraBufferCapacity = 4)
 
     /** What a task just did in the game. */
@@ -190,6 +195,37 @@ class SagaViewModel(
     }
 
     fun linkTag(tagId: String, virtueId: String?) = act("linking a tag") { it.linkTag(tagId, virtueId) }
+
+    fun pickGear(stage: Long, itemId: String) = act("taking gear") { it.pickGear(stage, itemId) }
+
+    /** [itemId] null = take off. */
+    fun wearGear(slot: String, itemId: String?) = act("wearing gear") { it.wearGear(slot, itemId) }
+
+    fun look(key: String, value: Int) = act("changing the look") { it.look(key, value) }
+
+    fun buyGear(itemId: String, say: (String) -> Unit) = pay(say) { it.buyGear(itemId) }
+
+    fun attuneGear(itemId: String, virtueId: String, say: (String) -> Unit) = pay(say) { it.attuneGear(itemId, virtueId) }
+
+    fun temperGear(itemId: String, say: (String) -> Unit) = pay(say) { it.temperGear(itemId) }
+
+    /** One payment at a time. [say] gets what to tell the user, if there is something. */
+    private fun pay(say: (String) -> Unit, block: suspend (SagaRepository) -> String?) {
+        if (!enabled.value || !_paying.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            var said: String? = SAVE_FAILED_TOAST
+            try {
+                guard("paying for gear") {
+                    // Finished also when the app is closed in the middle, like every purchase.
+                    said = withContext(NonCancellable + Dispatchers.Default) { block(repository()) }
+                    afterAction()
+                }
+            } finally {
+                _paying.value = false
+            }
+            said?.let(say)
+        }
+    }
 
     fun exportTo(uri: Uri) {
         viewModelScope.launch {

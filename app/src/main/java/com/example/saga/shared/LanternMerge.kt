@@ -85,6 +85,12 @@ private fun join(a: LanternGame, b: LanternGame): LanternGame = a.copy(
     finds = joinBy(a.finds, b.finds, { it.first }) { x, y -> if (x.second <= y.second) x else y },
     links = joinLinks(a.links, b.links),
     taskLinks = joinLinks(a.taskLinks, b.taskLinks),
+    gear = joinBy(a.gear, b.gear, { it.item }) { x, y ->
+        // The later row's virtue; the greater level (it was paid for) and stage (that Shade's pick is taken) stay.
+        val last = if (compareValuesBy(x, y, { it.at }, { it.virtue }) >= 0) x else y
+        last.copy(level = maxOf(x.level, y.level), stage = maxOf(x.stage, y.stage))
+    },
+    hero = joinLinks(a.hero, b.hero),
     extra = joinExtra(a.extra, b.extra),
 )
 

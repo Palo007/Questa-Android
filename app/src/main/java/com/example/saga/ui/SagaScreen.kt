@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -48,6 +50,8 @@ import com.example.saga.NextStep
 import com.example.saga.SagaBook
 import com.example.saga.SagaView
 import com.example.ui.theme.OptiRootTokens
+import com.example.ui.visuals.QuestaToastHost
+import com.example.ui.visuals.rememberToastState
 
 /** What the screens can ask for. */
 class SagaActions(
@@ -60,6 +64,15 @@ class SagaActions(
     val finishScene: () -> Unit = {},
     val chooseClass: (classId: String) -> Unit = {},
     val linkTag: (tagId: String, virtueId: String?) -> Unit = { _, _ -> },
+    val pickGear: (stage: Long, itemId: String) -> Unit = { _, _ -> },
+    /** [itemId] null = take off. */
+    val wearGear: (slot: String, itemId: String?) -> Unit = { _, _ -> },
+    val look: (key: String, value: Int) -> Unit = { _, _ -> },
+    val buyGear: (itemId: String) -> Unit = {},
+    val attuneGear: (itemId: String, virtueId: String) -> Unit = { _, _ -> },
+    val temperGear: (itemId: String) -> Unit = {},
+    /** Shows a short message. */
+    val say: (String) -> Unit = {},
     /** What was typed but not yet chosen, by "scene/input". */
     val drafts: MutableMap<String, String> = mutableMapOf(),
 )
@@ -74,6 +87,13 @@ fun SagaHost(viewModel: SagaViewModel) {
     val view by viewModel.view.collectAsStateWithLifecycle()
     val book by viewModel.book.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    val paying by viewModel.paying.collectAsStateWithLifecycle()
+    // Its own: the messages of the task screen are under this window.
+    val toasts = rememberToastState()
+    val say: (String) -> Unit = { toasts.show(it) }
+    val assets = LocalContext.current.applicationContext.assets
+    // Early, so the pages do not jump when the hero appears.
+    LaunchedEffect(Unit) { HeroArtFile.load(assets) }
     // Read in the ACTIVITY composition, as SettingsHost does: inside a Dialog window the insets can be 0.
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val actions = SagaActions(
@@ -85,6 +105,13 @@ fun SagaHost(viewModel: SagaViewModel) {
         finishScene = viewModel::finishScene,
         chooseClass = viewModel::chooseClass,
         linkTag = viewModel::linkTag,
+        pickGear = viewModel::pickGear,
+        wearGear = viewModel::wearGear,
+        look = viewModel::look,
+        buyGear = { viewModel.buyGear(it, say) },
+        attuneGear = { item, virtue -> viewModel.attuneGear(item, virtue, say) },
+        temperGear = { viewModel.temperGear(it, say) },
+        say = say,
         drafts = viewModel.drafts,
     )
     Dialog(
@@ -92,7 +119,8 @@ fun SagaHost(viewModel: SagaViewModel) {
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).safeDrawingPadding().padding(bottom = navBottom)) {
-            SagaScreen(view, book ?: SagaBook(), actions, viewModel::close, tags)
+            SagaScreen(view, book ?: SagaBook(), actions, viewModel::close, tags, paying = paying)
+            QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -107,7 +135,7 @@ private fun trouble(view: SagaView): String? = when {
     else -> null
 }
 
-internal enum class SagaPage { ROAD, STORY, HERO, CHRONICLE }
+internal enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE }
 
 /** Stateless apart from which page is shown. Back goes to the road first, then calls [onClose]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -119,6 +147,7 @@ fun SagaScreen(
     onClose: () -> Unit,
     tags: List<TagEntity> = emptyList(),
     modifier: Modifier = Modifier,
+    paying: Boolean = false,
 ) {
     var page by rememberSaveable { mutableStateOf(SagaPage.ROAD) }
     val back: () -> Unit = { if (page == SagaPage.ROAD) onClose() else page = SagaPage.ROAD }
@@ -169,6 +198,7 @@ fun SagaScreen(
                             )
                         }
                         SagaButton("Hero", { page = SagaPage.HERO }, Modifier.testTag("saga_hero"), primary = false)
+                        SagaButton("Gear", { page = SagaPage.GEAR }, Modifier.testTag("saga_gear"), primary = false)
                         SagaButton("Chronicle", { page = SagaPage.CHRONICLE }, Modifier.testTag("saga_chronicle"), primary = false)
                     }
 
@@ -190,6 +220,7 @@ fun SagaScreen(
                                 }
                             }
                             SagaPage.HERO -> HeroPage(view, book, tags, actions)
+                            SagaPage.GEAR -> GearPage(view, actions, paying)
                             SagaPage.CHRONICLE -> ChroniclePage(view)
                         }
                     }

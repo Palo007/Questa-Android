@@ -131,8 +131,9 @@ private fun ChoiceCard(
     val useAlly = roll != null && ally != null && wantAlly
     val bonus = c.bonus + (if (useSkill) SagaEngine.SKILL_BONUS else 0) + if (useAlly) SagaEngine.ALLY_BONUS else 0
     val odds = if (roll != null && useAlly) SagaEngine.odds(roll.target, bonus) else if (useSkill) c.oddsWithSkill else c.odds
+    val sum = "${virtueLabel(roll?.virtue)} +$bonus" + if (c.gear > 0) " (gear +${c.gear})" else ""
     val facts = if (roll != null && odds != null) {
-        "${virtueLabel(roll.virtue)} +$bonus. Target ${roll.target}, ${targetWord(roll.target)}. ${oddsText(odds)}"
+        "$sum. Target ${roll.target}, ${targetWord(roll.target)}. ${oddsText(odds)}"
     } else {
         null
     }
@@ -147,7 +148,7 @@ private fun ChoiceCard(
     ) {
         Text(choice.text, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         if (roll != null && odds != null) {
-            SagaNote("${virtueLabel(roll.virtue)} +$bonus")
+            SagaNote(sum)
             SagaNote("Target ${roll.target} (${targetWord(roll.target)})")
             OddsBar(odds)
             SagaNote(oddsText(odds))

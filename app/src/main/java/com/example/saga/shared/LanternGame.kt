@@ -36,6 +36,9 @@ data class LanternGame(
     val finds: List<Pair<Int, String>> = emptyList(),
     val links: List<LanternLink> = emptyList(),
     val taskLinks: List<LanternLink> = emptyList(),
+    val gear: List<GearRow> = emptyList(),
+    /** Slot and worn item id ("" = taken off), or a look and its number. */
+    val hero: List<LanternLink> = emptyList(),
     val extra: JsonObject = NO_EXTRA,
 )
 
@@ -100,6 +103,9 @@ data class LanternRow(val day: Int, val task: String, val stage: Long, val strik
 
 data class LanternLink(val key: String, val virtue: String, val at: Long)
 
+/** One owned item. [stage] = the stage whose Shade left it, 0 = bought. */
+data class GearRow(val item: String, val virtue: String, val level: Long, val at: Long, val stage: Long)
+
 val NO_EXTRA = JsonObject(emptyMap())
 
 sealed interface LanternParse {
@@ -131,6 +137,8 @@ fun LanternGame.sorted(): LanternGame = copy(
     finds = finds.sortedBy { it.first },
     links = links.sortedBy { it.key },
     taskLinks = taskLinks.sortedBy { it.key },
+    gear = gear.sortedBy { it.item },
+    hero = hero.sortedBy { it.key },
 )
 
 /** Equal apart from the time of saving. */
@@ -164,6 +172,13 @@ fun toJson(g: LanternGame): JsonObject = obj(
     "finds" to list(g.finds) { arr(num(it.first), str(it.second)) },
     "links" to list(g.links, ::linkJson),
     "taskLinks" to list(g.taskLinks, ::linkJson),
+    // Left out when empty: the text of a game without them stays as it was.
+    *listOfNotNull(
+        g.gear.takeIf { it.isNotEmpty() }?.let { rows ->
+            "gear" to list(rows) { arr(str(it.item), str(it.virtue), num(it.level), num(it.at), num(it.stage)) }
+        },
+        g.hero.takeIf { it.isNotEmpty() }?.let { "hero" to list(it, ::linkJson) },
+    ).toTypedArray(),
 )
 
 private fun storyJson(s: LanternStory): JsonObject = obj(
@@ -377,9 +392,11 @@ private fun readGame(o: JsonObject): LanternGame {
         finds = o.each("finds") { it.tuple(2).let { f -> f[0].day() to f[1].text() } }.unique { it.first },
         links = o.each("links") { readLink(it) }.unique { it.key },
         taskLinks = o.each("taskLinks") { readLink(it) }.unique { it.key },
+        gear = o.eachIfAny("gear") { readGear(it) }.unique { it.item },
+        hero = o.eachIfAny("hero") { readLink(it) }.unique { it.key },
         extra = o.without(
             "v", "content", "gameId", "epoch", "saved", "zone", "startDay", "comeback", "story",
-            "days", "strikeFrom", "strikes", "finds", "links", "taskLinks",
+            "days", "strikeFrom", "strikes", "finds", "links", "taskLinks", "gear", "hero",
         ),
     )
 }
@@ -394,6 +411,13 @@ private fun readDay(e: JsonElement): LanternDay {
 private fun readPair(e: JsonElement): Pair<String, String> = e.tuple(2).let { it[0].text() to it[1].text() }
 
 private fun readLink(e: JsonElement): LanternLink = e.tuple(3).let { LanternLink(it[0].text(), it[1].text(), it[2].time()) }
+
+private fun readGear(e: JsonElement): GearRow {
+    val r = e.tuple(5)
+    val level = r[2].count()
+    if (level < 1) broken()
+    return GearRow(r[0].text(), r[1].text(), level, r[3].time(), r[4].count())
+}
 
 private fun readStory(o: JsonObject) = LanternStory(
     at = o.value("at").time(),
@@ -467,6 +491,10 @@ private fun JsonObject.flag(key: String): Boolean {
 }
 
 private fun <T> JsonObject.each(key: String, one: (JsonElement) -> T): List<T> = value(key).list().map(one)
+
+/** Without the key: empty. */
+private fun <T> JsonObject.eachIfAny(key: String, one: (JsonElement) -> T): List<T> =
+    if (key in this) each(key, one) else emptyList()
 
 /** The keys that are not [known]; their values must be real JSON. */
 private fun JsonObject.without(vararg known: String): JsonObject {

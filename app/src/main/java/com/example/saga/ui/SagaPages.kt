@@ -75,6 +75,7 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
 internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, actions: SagaActions) {
     val info = book.classInfo(view.classId)
     SagaHeading(if (view.classId == null) "Your hero" else className(view.classId))
+    HeroFigure(view.gear)
     if (info == null) {
         SagaNote("Your class is chosen at the end of the prologue.")
     } else {
