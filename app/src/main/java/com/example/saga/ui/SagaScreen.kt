@@ -36,7 +36,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -225,23 +227,25 @@ fun SagaScreen(
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                     }
+                    Text(
+                        words.embers(view.embers),
+                        color = OptiRootTokens.Gold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = navColumns(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(
-                                words.embers(view.embers),
-                                color = OptiRootTokens.Gold,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
-                            )
-                        }
-                        SagaButton("Hero", { go(SagaPage.HERO) }, Modifier.testTag("saga_hero"), primary = false)
-                        SagaButton("Gear", { go(SagaPage.GEAR) }, Modifier.testTag("saga_gear"), primary = false)
-                        SagaButton("Chronicle", { go(SagaPage.CHRONICLE) }, Modifier.testTag("saga_chronicle"), primary = false)
-                        SagaButton("Stories", pageActions.openStories, Modifier.testTag("saga_stories"), primary = false)
+                        @Composable
+                        fun tab(text: String, tag: String, open: () -> Unit) =
+                            SagaButton(text, open, Modifier.weight(1f).testTag(tag), primary = false, narrow = true)
+                        tab("Hero", "saga_hero") { go(SagaPage.HERO) }
+                        tab("Gear", "saga_gear") { go(SagaPage.GEAR) }
+                        tab("Chronicle", "saga_chronicle") { go(SagaPage.CHRONICLE) }
+                        tab("Stories", "saga_stories", pageActions.openStories)
                     }
 
                     trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
@@ -271,4 +275,11 @@ fun SagaScreen(
             }
         }
     }
+}
+
+/** Four pages side by side, or two or one when the words need the room: never three and one. */
+internal fun navColumns(widthDp: Int, fontScale: Float): Int = when {
+    widthDp / fontScale >= 350 -> 4
+    widthDp / fontScale >= 200 -> 2
+    else -> 1
 }

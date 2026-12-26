@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,6 +48,7 @@ import com.example.saga.ui.StoryActions
 import com.example.saga.ui.StoryRow
 import com.example.saga.ui.StoryState
 import com.example.saga.ui.StoryStep
+import com.example.saga.ui.navColumns
 import com.example.saga.ui.problemText
 import com.example.saga.ui.sizeText
 import com.example.saga.ui.storyRows
@@ -174,7 +176,12 @@ class SagaPacksTest {
         Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories(), work, actions) }
     }
 
+    private val managed = listOf("restart", "uninstall", "forget")
+
+    /** Opens "Manage" first when the step waits there. */
     private fun tap(tag: String) {
+        val (step, id) = tag.removePrefix("saga_").split("_", limit = 2) + ""
+        if (step in managed && rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) tap("saga_manage_$id")
         rule.onNodeWithTag(tag).performScrollTo().performClick()
         rule.waitForIdle()
     }
@@ -191,6 +198,7 @@ class SagaPacksTest {
             StoryState.REMEMBERED to ("Uninstalled. Your place and gear are remembered." to listOf("Install again", "Forget this story")),
             StoryState.GONE to ("Not installed." to listOf("Install")),
         )
+        tap("saga_manage_moss") // stays open while the state changes
         table.forEach { (now, card) ->
             state = now
             rule.waitForIdle()
@@ -204,10 +212,32 @@ class SagaPacksTest {
 
     @Test fun `play asks nothing, and the buttons name their story`() {
         show { listOf(row(StoryState.READY)) }
-        rule.onNodeWithContentDescription("Uninstall The Moss Stair").assertExists()
+        tap("saga_manage_moss")
+        rule.onNodeWithContentDescription("Uninstall The Moss Stair. ${StoryStep.UNINSTALL.means}").assertExists()
         rule.onNodeWithContentDescription("Play this story: The Moss Stair").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf("play moss"), done)
+    }
+
+    @Test fun `Manage says what each step means, one card at a time`() {
+        show { listOf(row(StoryState.READY), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
+        rule.onNodeWithText("Uninstall").assertDoesNotExist()
+        tap("saga_manage_moss")
+        listOf(
+            "Put the story away on all your devices, with its gear. Your place, gear and finds are remembered: " +
+                "install it again and you go on where you stopped.",
+            "Delete the story with your place, gear and finds on all your devices. If you install it again, it starts as new.",
+            "Your tasks, gold, level and other stories always stay as they are.",
+        ).forEach { rule.onNodeWithText(it).assertExists() }
+        tap("saga_manage_$LANTERN_ROAD")
+        rule.onNodeWithTag("saga_uninstall_moss").assertDoesNotExist()
+        rule.onNodeWithTag("saga_uninstall_$LANTERN_ROAD").assertExists()
+        tap("saga_manage_$LANTERN_ROAD")
+        rule.onNodeWithText("Uninstall").assertDoesNotExist()
+    }
+
+    @Test fun `the pages stand in even rows`() {
+        assertEquals(listOf(4, 4, 2, 2, 1), listOf(400 to 1f, 360 to 1f, 320 to 1f, 400 to 1.5f, 320 to 2f).map { (w, f) -> navColumns(w, f) })
     }
 
     @Test fun `a package needs a file, the Lantern Road does not`() {
@@ -235,7 +265,8 @@ class SagaPacksTest {
 
     @Test fun `uninstall asks first`() = asks(
         "saga_uninstall_moss", "Uninstall The Moss Stair?",
-        "It goes from all your devices, with its gear. Your place and gear are remembered and come back when you install it again.",
+        "The story and its gear go from all your devices.\n\n" +
+            "Your place, gear and finds are remembered. They come back when you install it again.",
         "Uninstall", "uninstall moss",
     )
 
@@ -249,13 +280,14 @@ class SagaPacksTest {
         tap("saga_forget_moss")
         rule.onNodeWithTag("dialog_title").assertTextEquals("Forget The Moss Stair?")
         rule.onNodeWithTag("dialog_text").assertTextEquals(
-            "Your place, gear and finds in this story are deleted on all your devices. Embers you spent stay spent. " +
-                "A copy of the present game is kept first.",
+            "This deletes the story, your place, its gear and your finds on all your devices. If you install it again, it starts as new.\n\n" +
+                "Your tasks, gold, level and other stories stay. Embers you spent stay spent. A copy of the present game is kept first.",
         )
         rule.onNodeWithTag("confirm_no").performClick()
         tap("saga_forget_moss")
         rule.onNodeWithTag("confirm_yes").performClick()
         rule.onNodeWithTag("dialog_title").assertTextEquals("Really forget The Moss Stair?")
+        rule.onNodeWithTag("dialog_text").assertTextEquals("Installing it again will not bring your place, gear or finds back.")
         rule.onNodeWithTag("confirm_no").performClick()
         rule.waitForIdle()
         assertEquals(emptyList<String>(), done)
@@ -292,12 +324,13 @@ class SagaPacksTest {
         show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.PLAYING)) }
         rule.onNodeWithText("Stories use", substring = true).assertDoesNotExist()
         rule.onNodeWithText("by ", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("About this story").assertDoesNotExist()
+        rule.onNodeWithTag("saga_about_$LANTERN_ROAD").assertDoesNotExist()
     }
 
     @Test fun `while a file is read every button is off`() {
         show(PackWork(busy = true, checking = true)) { listOf(row(StoryState.READY)) }
         rule.onNodeWithText("Checking the story...").assertExists()
+        tap("saga_manage_moss")
         listOf("saga_play_moss", "saga_restart_moss", "saga_uninstall_moss", "saga_forget_moss", "saga_install_file")
             .forEach { rule.onNodeWithTag(it).assertIsNotEnabled() }
     }
@@ -377,7 +410,13 @@ class SagaPacksTest {
     @Config(qualifiers = "w320dp-h640dp")
     fun `a small screen with large text has room for every button`() {
         small(PackWork(), listOf(row(StoryState.READY, "A long title ".repeat(8), info())))
-        roomFor(listOf("saga_play_moss", "saga_restart_moss", "saga_uninstall_moss", "saga_forget_moss", "saga_about_moss", "saga_install_file"))
+        tap("saga_manage_moss")
+        roomFor(
+            listOf(
+                "saga_play_moss", "saga_about_moss", "saga_manage_moss", "saga_restart_moss", "saga_uninstall_moss", "saga_forget_moss",
+                "saga_install_file",
+            ),
+        )
     }
 
     @Test

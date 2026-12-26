@@ -1,10 +1,15 @@
 package com.example.saga.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,15 +19,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.saga.PackBook
 import com.example.saga.PackChoice
 import com.example.saga.PackInfo
@@ -37,6 +45,7 @@ import com.example.saga.shared.activePack
 import com.example.saga.shared.canPlay
 import com.example.saga.shared.pack
 import com.example.ui.theme.OptiRootTokens
+import com.example.ui.visuals.OptiDims
 
 /** The stories page. Its words are the same as on the web, see SCREENS-PACKAGES.md. */
 
@@ -44,11 +53,24 @@ internal const val ROAD_TITLE = "The Lantern Road"
 internal const val STEP_FAILED = "That did not work. Nothing was changed."
 
 /** What a card offers. */
-enum class StoryStep(val label: String) {
-    PLAY("Play this story"), RESTART("Start again"), UNINSTALL("Uninstall"), FORGET("Forget this story"),
+enum class StoryStep(val label: String, val means: String = "") {
+    PLAY("Play this story"),
+    RESTART("Start again", "Read the story from the beginning. Your gear and finds stay."),
+    UNINSTALL(
+        "Uninstall",
+        "Put the story away on all your devices, with its gear. Your place, gear and finds are remembered: " +
+            "install it again and you go on where you stopped.",
+    ),
+    FORGET(
+        "Forget this story",
+        "Delete the story with your place, gear and finds on all your devices. If you install it again, it starts as new.",
+    ),
     HERE("Install here"), NEWER("Install the newer version"), AGAIN("Install again"), INSTALL("Install");
 
     val installs: Boolean get() = this >= HERE
+
+    /** Takes something away: it waits under "Manage", with what it means. */
+    val managed: Boolean get() = means.isNotEmpty()
 }
 
 /** What a story is on this device: its status line and the steps it offers. */
@@ -190,9 +212,10 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
 
     var askedStep by rememberSaveable { mutableStateOf<StoryStep?>(null) }
     var askedId by rememberSaveable { mutableStateOf("") }
+    var fold by rememberSaveable { mutableStateOf("") } // only one part of one card is open at a time
     stories.forEach { row ->
         key(row.id) {
-            StoryCard(row, work.busy) { step ->
+            StoryCard(row, work.busy, fold, { fold = if (fold == it) "" else it }) { step ->
                 when {
                     step.installs -> if (row.id == LANTERN_ROAD) actions.installRoad(step) else actions.pickFile()
                     step == StoryStep.PLAY -> actions.play(row.id)
@@ -215,52 +238,88 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
     if (asked != null && step != null && !work.busy) StoryQuestion(step, asked, { askedStep = null }, actions)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** As wide as the card. The middle of the picture, whatever its shape. */
+private val Banner = Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(CardShape).wrapContentHeight(unbounded = true)
+
 @Composable
-private fun StoryCard(row: StoryRow, busy: Boolean, onStep: (StoryStep) -> Unit) {
+private fun StoryCard(row: StoryRow, busy: Boolean, fold: String, onFold: (String) -> Unit, onStep: (StoryStep) -> Unit) {
     val label = row.info?.manifest
     // The check of the package lets only #rrggbb through.
     val border = label?.accent?.let { Color(0xFF000000 or it.drop(1).toLong(16)) } ?: OptiRootTokens.Line
+    val (managed, main) = row.steps.partition { it.managed }
     SagaCard(Modifier.testTag("saga_story_${row.id}"), border) {
-        if (label != null) {
-            SagaPicture(label.cover.removePrefix("art/").removeSuffix(".webp"), null, Modifier.widthIn(max = 160.dp).fillMaxWidth(), row.id)
-        }
-        Text(row.title, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        if (label != null) SagaPicture(label.cover.removePrefix("art/").removeSuffix(".webp"), null, Banner, row.id)
+        else if (row.id == LANTERN_ROAD) SagaPicture("art_scene_waking_road", null, Banner)
+        Text(row.title, color = OptiRootTokens.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         if (row.author.isNotEmpty()) SagaNote("by ${row.author}")
-        SagaNote(row.state.line)
-        row.info?.let { StoryAbout(row, it) }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            row.steps.forEach { step ->
-                val spoken = if (step == StoryStep.UNINSTALL) "${step.label} ${row.title}" else "${step.label}: ${row.title}"
-                SagaButton(
-                    step.label,
-                    { onStep(step) },
-                    Modifier.testTag("saga_${step.name.lowercase()}_${row.id}").semantics { contentDescription = spoken },
-                    enabled = !busy,
-                    primary = step == StoryStep.PLAY || step.installs,
-                )
-            }
+        if (row.state == StoryState.PLAYING) Text(row.state.line, color = OptiRootTokens.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        else SagaNote(row.state.line)
+        main.forEach { step ->
+            SagaButton(
+                step.label,
+                { onStep(step) },
+                Modifier.fillMaxWidth().testTag(step.tag(row)).semantics { contentDescription = step.spoken(row) },
+                enabled = !busy,
+            )
+        }
+        val about = "about:${row.id}"
+        val manage = "manage:${row.id}"
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (row.info != null) FoldButton("About", "About this story: ${row.title}", fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
+            if (managed.isNotEmpty()) FoldButton("Manage", "Manage: ${row.title}", fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
+        }
+        if (row.info != null && fold == about) StoryAbout(row.info)
+        if (managed.isNotEmpty() && fold == manage) {
+            managed.forEach { ManagedStep(it, row, busy) { onStep(it) } }
+            SagaNote("Your tasks, gold, level and other stories always stay as they are.")
         }
     }
 }
 
-/** What the package says about itself, after a tap. */
+private fun StoryStep.tag(row: StoryRow) = "saga_${name.lowercase()}_${row.id}"
+
+private fun StoryStep.spoken(row: StoryRow) = if (this == StoryStep.UNINSTALL) "$label ${row.title}" else "$label: ${row.title}"
+
 @Composable
-private fun StoryAbout(row: StoryRow, info: PackInfo) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    SagaButton(
-        "About this story",
-        { open = !open },
-        Modifier.testTag("saga_about_${row.id}").semantics {
-            contentDescription = "About this story: ${row.title}"
-            stateDescription = if (open) "Expanded" else "Collapsed"
-        },
-        primary = false,
-    )
-    if (!open) return
+private fun FoldButton(text: String, spoken: String, open: Boolean, modifier: Modifier, onClick: () -> Unit) = SagaButton(
+    if (open) "$text \u25B4" else "$text \u25BE",
+    onClick,
+    modifier.semantics {
+        contentDescription = spoken
+        stateDescription = if (open) "Expanded" else "Collapsed"
+    },
+    primary = false,
+    narrow = true,
+)
+
+/** A step that takes something away, with what it means. The whole row can be tapped. */
+@Composable
+private fun ManagedStep(step: StoryStep, row: StoryRow, busy: Boolean, onClick: () -> Unit) {
+    val color = when {
+        busy -> OptiRootTokens.Muted
+        step == StoryStep.FORGET -> OptiRootTokens.Orange
+        else -> OptiRootTokens.Ink
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .testTag(step.tag(row))
+            .clip(CardShape)
+            .border(OptiDims.CARD_BORDER.dp, OptiRootTokens.Line, CardShape)
+            .clickable(enabled = !busy, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "${step.spoken(row)}. ${step.means}" }
+            .heightIn(min = 48.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(step.label, color = color, fontWeight = FontWeight.Bold)
+        SagaNote(step.means)
+    }
+}
+
+/** What the package says about itself. */
+@Composable
+private fun StoryAbout(info: PackInfo) {
     SagaBody(info.manifest.summary)
     SagaNote("Version ${info.manifest.version}")
     StoryFacts(info.manifest.age, info.manifest.licence, info.size)
@@ -275,7 +334,6 @@ private fun StoryFacts(age: Int, licence: String, size: Long) {
 }
 
 /** In the place of the list, so a long summary scrolls with the page. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InstallQuestion(question: PackQuestion, busy: Boolean, actions: StoryActions) {
     val choice = question.choice
@@ -289,23 +347,18 @@ private fun InstallQuestion(question: PackQuestion, busy: Boolean, actions: Stor
                 modifier = Modifier.testTag("saga_careful"),
             )
         }
-        SagaBytesPicture(choice.cover, null, Modifier.widthIn(max = 240.dp).fillMaxWidth())
+        SagaBytesPicture(choice.cover, null, Banner)
         SagaHeading(label.title)
         SagaNote("by ${label.author}")
         SagaBody(label.summary)
         StoryFacts(label.age, label.licence, choice.size.toLong())
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val yes = when (choice.kind) {
-                PackKind.NEW -> "Install"
-                PackKind.UPDATE -> "Update to version ${label.version}"
-                PackKind.REPAIR -> "Install again"
-            }
-            SagaButton(yes, actions.installFile, Modifier.testTag("saga_package_yes"), enabled = !busy)
-            SagaButton("Cancel", actions.drop, Modifier.testTag("saga_package_no"), enabled = !busy, primary = false)
+        val yes = when (choice.kind) {
+            PackKind.NEW -> "Install"
+            PackKind.UPDATE -> "Update to version ${label.version}"
+            PackKind.REPAIR -> "Install again"
         }
+        SagaButton(yes, actions.installFile, Modifier.fillMaxWidth().testTag("saga_package_yes"), enabled = !busy)
+        SagaButton("Cancel", actions.drop, Modifier.fillMaxWidth().testTag("saga_package_no"), enabled = !busy, primary = false)
     }
 }
 
@@ -322,7 +375,8 @@ private fun StoryQuestion(step: StoryStep, row: StoryRow, onClose: () -> Unit, a
         when {
             step == StoryStep.UNINSTALL -> SagaQuestion(
                 "Uninstall ${row.title}?",
-                "It goes from all your devices, with its gear. Your place and gear are remembered and come back when you install it again.",
+                "The story and its gear go from all your devices.\n\n" +
+                    "Your place, gear and finds are remembered. They come back when you install it again.",
                 onClose, "Uninstall",
             ) { answer(actions.uninstall) }
             step == StoryStep.RESTART -> SagaQuestion(
@@ -330,11 +384,15 @@ private fun StoryQuestion(step: StoryStep, row: StoryRow, onClose: () -> Unit, a
                 "Gear and finds stay. Embers you spent stay spent. This can't be undone.",
                 onClose, "Start again",
             ) { answer(actions.restart) }
-            sure -> SagaQuestion("Really forget ${row.title}?", "", onClose, "Yes, forget it") { answer(actions.forget) }
+            sure -> SagaQuestion(
+                "Really forget ${row.title}?",
+                "Installing it again will not bring your place, gear or finds back.",
+                onClose, "Yes, forget it",
+            ) { answer(actions.forget) }
             else -> SagaQuestion(
                 "Forget ${row.title}?",
-                "Your place, gear and finds in this story are deleted on all your devices. Embers you spent stay spent. " +
-                    "A copy of the present game is kept first.",
+                "This deletes the story, your place, its gear and your finds on all your devices. If you install it again, it starts as new.\n\n" +
+                    "Your tasks, gold, level and other stories stay. Embers you spent stay spent. A copy of the present game is kept first.",
                 onClose, "Forget",
             ) { sure = true }
         }

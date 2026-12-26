@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +42,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,7 +57,7 @@ import com.example.ui.visuals.OptiDims
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val CardShape = RoundedCornerShape(OptiDims.CARD_RADIUS.dp)
+internal val CardShape = RoundedCornerShape(OptiDims.CARD_RADIUS.dp)
 
 @Composable
 internal fun SagaButton(
@@ -64,6 +66,8 @@ internal fun SagaButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     primary: Boolean = true,
+    /** For a button that shares its row: less space at the sides, so its word fits. */
+    narrow: Boolean = false,
 ) {
     Button(
         onClick = onClick,
@@ -77,7 +81,8 @@ internal fun SagaButton(
             disabledContainerColor = OptiRootTokens.Panel,
             disabledContentColor = OptiRootTokens.Muted,
         ),
-    ) { Text(text, fontWeight = FontWeight.Bold) }
+        contentPadding = if (narrow) PaddingValues(horizontal = 4.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
+    ) { Text(text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
 }
 
 /** A panel with the card look of the app. */
