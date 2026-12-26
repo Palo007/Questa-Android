@@ -17,6 +17,7 @@ import com.example.saga.shared.started
 import com.example.saga.shared.strictJson
 import com.example.saga.shared.toJson
 import com.example.saga.shared.up
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
@@ -74,6 +75,11 @@ class LanternStore(private val db: LanternDatabase) {
         readNow()
     } catch (e: SQLiteDatabaseCorruptException) {
         // The damaged file is out of the way now, see DamagedFileFactory.
+        readNow()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalStateException) {
+        // Damage found in the middle of a read: Room ends its transaction on the new database, which has none.
         readNow()
     }
 

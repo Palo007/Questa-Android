@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -210,6 +211,7 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
     // A sync may have changed the story since the tap: then the question goes away.
     val asked = stories.firstOrNull { it.id == askedId && askedStep in it.steps }
     val step = askedStep
+    if (asked == null && step != null && stories.isNotEmpty()) LaunchedEffect(Unit) { askedStep = null }
     if (asked != null && step != null && !work.busy) StoryQuestion(step, asked, { askedStep = null }, actions)
 }
 

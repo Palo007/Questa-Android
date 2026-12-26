@@ -56,6 +56,25 @@ class PacksVectorsTest {
         assertEquals("$file: ${failed.size} of ${all.size} failed", "", failed.joinToString("\n"))
     }
 
+    @Test fun `a word without quotes in an unknown field is damage`() {
+        val good = canon(newGame(1_766_000_000_000L, "UTC", "dev", "g1"))
+        assertEquals(LanternParse.Damaged, parseLantern(json(good.dropLast(1) + ",\"zz\":abc}")))
+        assertEquals(LanternParse.Damaged, parseLantern(json(good.dropLast(1) + ",\"zz\":01}")))
+        assertNotEquals(LanternParse.Damaged, parseLantern(json(good.dropLast(1) + ",\"zz\":\"abc\"}")))
+    }
+
+    /** As on the web: the strikes of a row that is folded into its Shade can make the sum too large. */
+    @Test fun `a sum that gets too large in the move from version 1 is damage`() {
+        val v1 = file("merge.json").list("cases")[0].jsonObject.obj("in").obj("a")
+        fun with(carried: Long): JsonObject {
+            val shade = json("""{"stage":2,"health":20,"carried":$carried,"vow":null,"fellBy":null}""")
+            val strikes = json("""[[20261220,"t",1,10,3],[20261220,"t",2,3,3]]""")
+            return JsonObject(v1 + ("strikes" to strikes) + ("story" to JsonObject(v1.obj("story") + ("shades" to JsonArray(listOf(shade))))))
+        }
+        assertEquals(LanternParse.Ok::class, parseLantern(with(5))::class)
+        assertEquals(LanternParse.Damaged, parseLantern(with(9007199254740989L)))
+    }
+
     // ------------------------------------------------------------ up and merge
 
     @Test

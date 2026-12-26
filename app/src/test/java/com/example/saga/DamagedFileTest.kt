@@ -66,6 +66,17 @@ class DamagedFileTest {
         assertTrue("also after the next start", withStore { it.read() }.broken)
     }
 
+    /** The file opens, the damage is in the pages of the tables. */
+    @Test fun `damage found in the middle of a read counts too`() {
+        val bytes = file.readBytes()
+        for (at in 4096 until bytes.size) bytes[at] = 0x5A
+        file.writeBytes(bytes)
+        listOf("-wal", "-shm", "-journal").forEach { File(file.path + it).delete() }
+
+        assertTrue(withStore { it.read() }.broken)
+        assertTrue(damaged.exists())
+    }
+
     @Test fun `the reset makes room for a new game`() {
         file.writeBytes(ByteArray(8192) { 0x5A })
         withStore { it.read(); it.clear() }

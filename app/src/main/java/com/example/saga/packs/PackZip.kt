@@ -49,8 +49,8 @@ internal object PackZip {
         if (!ok) throw PackError(code)
     }
 
-    /** Path to bytes, in path order. */
-    fun read(data: ByteArray): Map<String, ByteArray> {
+    /** Path to bytes, in path order. With [only] just that file, for a package may be big. */
+    fun read(data: ByteArray, only: String? = null): Map<String, ByteArray> {
         need(data.size <= MAX_BYTES, PackCode.E_TOO_BIG)
         need(data.size >= 22)
         val end = data.size - 22
@@ -118,6 +118,7 @@ internal object PackZip {
         val files = LinkedHashMap<String, ByteArray>()
         for ((path, e) in named) {
             if (path in files) throw PackError(PackCode.E_DUPLICATE, path)
+            if (only != null && path != only) continue
             files[path] = data.copyOfRange(e.dataAt, e.dataAt + e.size.toInt())
         }
         return files

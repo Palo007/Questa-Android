@@ -1140,13 +1140,14 @@ class SagaRepository(
 
         val open = openScene(play)?.let { raw ->
             val scene = raw.copy(title = fillText(raw.title), text = fillText(raw.text), choices = raw.choices.map(::fillChoice))
-            val last = story.choices.lastOrNull()?.takeIf { story.open?.answered == true && it.scene == raw.id }
-            val result = last?.let { r ->
-                val choice = scene.choices.firstOrNull { it.id == r.choice } ?: return@let null
-                val tier = Tier.of(r.tier)
-                val outcome = outcomeOf(choice, tier) ?: return@let null
-                SceneResult(
-                    r.choice, choice.text, outcome, tier,
+            val result = if (story.open?.answered != true) null else {
+                val r = story.choices.lastOrNull { it.scene == raw.id }
+                val choice = scene.choices.firstOrNull { it.id == r?.choice }
+                val tier = Tier.of(r?.tier)
+                // Another version of the story may not have this result any more: an empty one, so the player can go on.
+                val outcome = choice?.let { outcomeOf(it, tier) } ?: Outcome("")
+                if (r == null) SceneResult("", "", outcome) else SceneResult(
+                    r.choice, choice?.text.orEmpty(), outcome, tier,
                     r.dice?.first?.toInt() ?: 0, r.dice?.second?.toInt() ?: 0, r.bonus.toInt(), r.target.toInt(), r.skill, r.ally,
                 )
             }

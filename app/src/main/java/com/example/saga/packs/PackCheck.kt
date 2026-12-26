@@ -488,10 +488,17 @@ object PackCheck {
             }
         }
         // Every "{" starts "{key}" of an input of this story; a Shade's falls may also say {task}.
-        fun braces(e: JsonElement, task: Boolean, at: JsonElement) {
+        // The apps show some texts as they are: no "{" there.
+        val withTask = keys + "task"
+        fun keysIn(field: String, above: Set<String>) = when (field) {
+            in AS_IS -> emptySet()
+            "falls" -> withTask
+            else -> above
+        }
+        fun braces(e: JsonElement, allowed: Set<String>, at: JsonElement) {
             when (e) {
-                is JsonObject -> e.forEach { (key, value) -> braces(value, task || key == "falls", at) }
-                is JsonArray -> e.forEach { braces(it, task, at) }
+                is JsonObject -> e.forEach { (key, value) -> braces(value, keysIn(key, allowed), at) }
+                is JsonArray -> e.forEach { braces(it, allowed, at) }
                 is JsonPrimitive -> {
                     if (!e.isString) return
                     val text = e.content
@@ -502,18 +509,21 @@ object PackCheck {
                         while (to < text.length && to - from <= 41 && text[to] != '}') to++
                         bad(to < text.length && text[to] == '}', at)
                         val key = text.substring(from + 1, to)
-                        bad(key in keys || (task && key == "task"), at)
+                        bad(key in allowed, at)
                         from = text.indexOf('{', to)
                     }
                 }
             }
         }
-        for ((_, value) in book) {
-            if (value is JsonArray) value.forEach { braces(it, false, it) } else braces(value, false, value)
+        for ((field, value) in book) {
+            if (value is JsonArray) value.forEach { braces(it, keysIn(field, keys), it) } else braces(value, emptySet(), value)
         }
     }
 
     // ---------------------------------------------------------------- hero
+
+    /** Lists and fields whose texts the apps do not fill in. */
+    private val AS_IS = setOf("stages", "gear", "finds", "inputs", "skill", "pictureAlt")
 
     private val COLOUR = Regex("#[0-9a-fA-F]{6}|(skin|hair|v)[0-2]")
     private val LAYER_KEYS = setOf("box", "back", "front", "trim")

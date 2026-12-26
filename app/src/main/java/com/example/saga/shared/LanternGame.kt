@@ -431,12 +431,16 @@ fun parseLantern(text: String, fromFile: Boolean = false): LanternParse {
 
 /** Also reads version 1; the result is always version 2. */
 fun parseLantern(value: JsonElement, fromFile: Boolean = false): LanternParse {
-    if (value !is JsonObject) return LanternParse.Damaged
+    // An unquoted word in an unknown field would go on into the shared file, and the web could not read that.
+    if (value !is JsonObject || !strict(value)) return LanternParse.Damaged
     if (above(value["v"], 2)) return LanternParse.Newer
     return try {
         val game = if (value.count("v") == 1L) {
             if (above(value["content"], V1_CONTENT)) return LanternParse.Newer
-            up(readGameV1(value))
+            // Added numbers can get too large.
+            up(readGameV1(value)).also { g ->
+                if (g.packs.any { p -> p.story?.shades.orEmpty().any { it.carried > MAX_NUMBER } }) throw Broken()
+            }
         } else {
             readGame(value).sorted()
         }

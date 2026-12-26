@@ -287,6 +287,20 @@ class SagaRepositoryTest {
         assertTrue(saga.importSave(file))
     }
 
+    /** The choice had a plain result when it was picked; the new version of the story rolls dice there. */
+    @Test
+    fun `a result that a new version no longer has can still be left`() = runBlocking {
+        saga.collectEmbers()
+        saga.openNext()
+        saga.choose("a", false, emptyMap())
+        val roll = Choice("a", "Now with dice", roll = Roll("might", 7), triumph = Outcome("t"), cost = Outcome("c"), setback = Outcome("s"))
+        val newer = book.copy(scenes = book.scenes.map { s -> if (s.id == "p1") s.copy(choices = listOf(roll)) else s })
+        val updated = SagaRepository(sagaDb, core, OwnBook(newer), { ZoneId.of("UTC") }, { 1L })
+        assertEquals(Outcome(""), updated.view.first().scene!!.result!!.outcome)
+        updated.finishScene()
+        assertNull(updated.view.first().scene)
+    }
+
     @Test
     fun `prologue suggests the class and writes it to the character`() = runBlocking {
         saga.collectEmbers()

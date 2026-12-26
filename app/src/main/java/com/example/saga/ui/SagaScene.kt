@@ -198,7 +198,7 @@ private fun OddsBar(o: Odds) {
 
 @Composable
 private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, book: SagaBook, onContinue: () -> Unit) {
-    SagaNote("You chose: ${result.choiceText}")
+    if (result.choiceText.isNotEmpty()) SagaNote("You chose: ${result.choiceText}")
     result.tier?.let { tier ->
         Dice(sceneId, result)
         val total = result.die1 + result.die2 + result.bonus

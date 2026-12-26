@@ -111,7 +111,12 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             }
             if (shade != null && !shade.fallen) ShadeBar(shade)
         }
-        Text(if (words.lantern) "\uD83C\uDFEE${view.embers}" else embers, color = OptiRootTokens.Gold, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {})
+        // A story may have a long word here; the name beside it needs the room.
+        Text(
+            if (words.lantern) "\uD83C\uDFEE${view.embers}" else embers,
+            color = OptiRootTokens.Gold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 96.dp).clearAndSetSemantics {},
+        )
     }
 }
 

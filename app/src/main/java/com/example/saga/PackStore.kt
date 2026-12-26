@@ -234,7 +234,7 @@ class PackStore internal constructor(
     /** The check against the installed one. Its story files can be damaged: then only the versions are compared. */
     private fun checkBytes(data: ByteArray, rows: Map<String, Row>, decodes: (ByteArray) -> Boolean): Job {
         val id = try {
-            val manifest = PackZip.read(data)[MANIFEST]?.let(StrictJson::parse) as? JsonObject
+            val manifest = PackZip.read(data, only = MANIFEST)[MANIFEST]?.let(StrictJson::parse) as? JsonObject
             (manifest?.get("id") as? JsonPrimitive)?.content
         } catch (e: PackError) {
             null // the check says it
