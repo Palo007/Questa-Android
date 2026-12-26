@@ -103,7 +103,7 @@ abstract class LanternDatabase : RoomDatabase() {
                     dev = { "" },
                 ),
                 MIGRATION_3_4,
-            ).build().also { instance = it }
+            ).openHelperFactory(DamagedFileFactory(context.applicationContext)).build().also { instance = it }
         }
     }
 }

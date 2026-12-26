@@ -1,5 +1,6 @@
 package com.example.saga.data
 
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import androidx.room.withTransaction
 import com.example.saga.shared.LanternDay
 import com.example.saga.shared.LanternGame
@@ -69,7 +70,14 @@ val LanternGame.started: Boolean
 class LanternStore(private val db: LanternDatabase) {
     private val dao = db.dao()
 
-    suspend fun read(): Stored = db.withTransaction {
+    suspend fun read(): Stored = try {
+        readNow()
+    } catch (e: SQLiteDatabaseCorruptException) {
+        // The damaged file is out of the way now, see DamagedFileFactory.
+        readNow()
+    }
+
+    private suspend fun readNow(): Stored = db.withTransaction {
         val head = dao.head()
         val game = head?.let { gameOf(it.text, dao.days(), dao.dayTasks(), dao.strikes()) }
         Stored(

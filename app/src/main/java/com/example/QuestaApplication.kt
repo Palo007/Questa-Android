@@ -65,6 +65,7 @@ import com.example.data.clock.PhysicalClock
 import com.example.saga.PackStore
 import com.example.saga.SagaRepository
 import com.example.saga.SharedSaga
+import com.example.saga.data.DamagedFileFactory
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import kotlinx.coroutines.withContext
@@ -286,6 +287,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
                 purge = wiring.purgeOwnEvents(token),
                 wipeGame = {
                     wiring.lanternBackup.wipe()
+                    DamagedFileFactory.drop(this@QuestaApplication)
                     packStore.clean(afterReset = true)
                 },
                 clearAnalyticsPrefs = { com.example.ui.analytics.SharedPrefsAnPrefsStore.clear(this@QuestaApplication) },
