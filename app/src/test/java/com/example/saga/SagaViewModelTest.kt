@@ -325,14 +325,20 @@ class SagaViewModelTest {
         install("good-moss")
         mossBecomes(StoryState.READY)
         told = 0
-        vm.playStory("moss") { said += it }
+        assertFalse(StoryStep.RESTART in moss()!!.steps)
+        val led = mutableListOf<Boolean>()
+        vm.playStory("moss", { said += it }) { led += it }
         ready()
         mossBecomes(StoryState.PLAYING)
-        expect("its book is on the table") { vm.view.value.pack == "moss" && vm.view.value.book != null }
+        expect("its first scene is on the table") { vm.view.value.pack == "moss" && vm.view.value.scene != null }
         assertEquals(1, told)
-        assertFalse(StoryStep.RESTART in moss()!!.steps)
+        assertEquals(listOf(true), led)
 
-        vm.openNext()
+        val before = vm.view.value.scene!!.scene.id
+        vm.playStory("moss", { said += it }) { led += it }
+        ready()
+        assertEquals("on with the same scene", listOf(true, true), led)
+        assertEquals(before, vm.view.value.scene!!.scene.id)
         expect("it can start again") { StoryStep.RESTART in moss()!!.steps }
         vm.restartStory("moss") { said += it }
         ready()
@@ -355,7 +361,7 @@ class SagaViewModelTest {
     }
 
     @Test fun aStepTheStoryNoLongerOffers_isNotDone() = withStories {
-        vm.playStory("moss") { said += it }
+        vm.playStory("moss", { said += it }) { error("it leads nowhere") }
         ready()
         assertEquals(listOf(failed), said)
         assertEquals(0, told)

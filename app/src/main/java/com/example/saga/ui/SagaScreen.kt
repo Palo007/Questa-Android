@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -126,7 +127,7 @@ fun SagaHost(viewModel: SagaViewModel) {
         drafts = viewModel.drafts,
     )
     val storyActions = StoryActions(
-        play = { viewModel.playStory(it, say) },
+        play = { id, then -> viewModel.playStory(id, say, then) },
         restart = { viewModel.restartStory(it, say) },
         uninstall = { viewModel.uninstallStory(it, say) },
         forget = { viewModel.forgetStory(it, say) },
@@ -180,25 +181,30 @@ fun SagaScreen(
     var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else SagaPage.ROAD) }
     // The story whose page was opened: that of another one is not shown unasked.
     var openedIn by rememberSaveable { mutableStateOf("") }
+    // "Play this story" worked, but the view may still be that of the old story: its id and the page to go to.
+    var entering by remember { mutableStateOf<Pair<String, SagaPage>?>(null) }
     fun go(to: SagaPage) {
+        entering = null
         if (page == SagaPage.STORIES) storyActions.drop()
         openedIn = view.pack
         page = to
     }
-    val back: () -> Unit = {
-        when {
-            page == SagaPage.ROAD -> onClose()
-            page == SagaPage.STORIES && packWork.question != null -> storyActions.drop()
-            else -> go(SagaPage.ROAD)
-        }
+    LaunchedEffect(entering, view.pack) {
+        entering?.let { (id, to) -> if (view.pack == id && page == SagaPage.STORIES) go(to) }
     }
     val pageActions = actions.copy(openStories = { go(SagaPage.STORIES) })
-    BackHandler(onBack = back)
-
     // The story page needs something on the table; otherwise the road is shown.
     val choosing = view.scene == null && view.next is NextStep.ChooseClass
     val noStory = (view.scene == null && !choosing) || view.pack != openedIn
     val shown = if (page == SagaPage.STORY && noStory) SagaPage.ROAD else page
+    val back: () -> Unit = {
+        when {
+            shown == SagaPage.ROAD -> onClose()
+            shown == SagaPage.STORIES && packWork.question != null -> storyActions.drop()
+            else -> go(SagaPage.ROAD)
+        }
+    }
+    BackHandler(onBack = back)
     val words = sagaWords(view.pack)
 
     Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
@@ -268,7 +274,9 @@ fun SagaScreen(
                             SagaPage.HERO -> HeroPage(view, book, tags, actions)
                             SagaPage.GEAR -> GearPage(view, actions, paying)
                             SagaPage.CHRONICLE -> ChroniclePage(view)
-                            SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions)
+                            SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions) { id ->
+                                storyActions.play(id) { onTable -> entering = id to if (onTable) SagaPage.STORY else SagaPage.ROAD }
+                            }
                         }
                     }
                 }

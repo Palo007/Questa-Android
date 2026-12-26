@@ -25,6 +25,7 @@ import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.shared.activePack
 import com.example.saga.shared.pack
 import com.example.ui.SAVE_FAILED_TOAST
 import com.example.ui.settings.saveFile
@@ -247,10 +248,16 @@ class SagaViewModel(
         }
     }
 
-    fun playStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.PLAY, id, say) {
-        // What was done so far still strikes for the old story.
-        it.collectEmbers()
-        it.activatePack(id)
+    /** Into the story. [then] is called when it is the active one, with true when something of it is on the table. */
+    fun playStory(id: String, say: (String) -> Unit, then: (Boolean) -> Unit = {}) {
+        var onTable = false
+        storyStep(StoryStep.PLAY, id, say, { then(onTable) }) {
+            // What was done so far still strikes for the old story.
+            it.collectEmbers()
+            val active = games().read().game?.activePack()?.id == id || it.activatePack(id)
+            if (active) guard("opening the story") { onTable = it.openFree() }
+            active
+        }
     }
 
     fun restartStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.RESTART, id, say) { it.restartStory(id) }
@@ -267,7 +274,13 @@ class SagaViewModel(
     }
 
     /** One step at a time. [say] gets what to tell the user, if there is something. */
-    private fun storyStep(step: StoryStep, id: String, say: (String) -> Unit, work: suspend (SagaRepository) -> Boolean) {
+    private fun storyStep(
+        step: StoryStep,
+        id: String,
+        say: (String) -> Unit,
+        then: () -> Unit = {},
+        work: suspend (SagaRepository) -> Boolean,
+    ) {
         if (!startWork(PackWork(busy = true))) return
         viewModelScope.launch {
             var ok = false
@@ -285,6 +298,7 @@ class SagaViewModel(
                 _packWork.value = PackWork()
             }
             if (!ok) say(STEP_FAILED) else if (step.installs) say("Installed: $ROAD_TITLE")
+            if (ok) then()
         }
     }
 

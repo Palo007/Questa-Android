@@ -75,7 +75,7 @@ enum class StoryStep(val label: String, val means: String = "") {
 
 /** What a story is on this device: its status line and the steps it offers. */
 enum class StoryState(val line: String, vararg steps: StoryStep) {
-    PLAYING("You are playing this story.", StoryStep.RESTART, StoryStep.UNINSTALL, StoryStep.FORGET),
+    PLAYING("You are playing this story.", StoryStep.PLAY, StoryStep.RESTART, StoryStep.UNINSTALL, StoryStep.FORGET),
     READY("Installed.", StoryStep.PLAY, StoryStep.RESTART, StoryStep.UNINSTALL, StoryStep.FORGET),
     NO_FILES("Its files are not on this device.", StoryStep.HERE, StoryStep.UNINSTALL, StoryStep.FORGET),
     UPDATE("You have already read on with a newer version of this story.", StoryStep.NEWER, StoryStep.UNINSTALL, StoryStep.FORGET),
@@ -101,6 +101,8 @@ data class StoryRow(
     val info: PackInfo? = null,
 ) {
     val steps: List<StoryStep> get() = state.steps.filter { it != StoryStep.RESTART || begun }
+
+    fun label(step: StoryStep) = if (step == StoryStep.PLAY && begun) "Continue this story" else step.label
 }
 
 /** A checked package that waits for the player's yes. [otherAuthor] = the one the game knows, if it is another. */
@@ -116,7 +118,8 @@ class PackWork(
 
 /** What the stories page can ask for. */
 class StoryActions(
-    val play: (id: String) -> Unit = {},
+    /** [then] is called when it worked, with true when a scene or the choice of a class is on the table. */
+    val play: (id: String, then: (onTable: Boolean) -> Unit) -> Unit = { _, _ -> },
     val restart: (id: String) -> Unit = {},
     val uninstall: (id: String) -> Unit = {},
     val forget: (id: String) -> Unit = {},
@@ -195,7 +198,7 @@ internal fun problemText(problem: PackProblem): Pair<String, String> = when (pro
 }
 
 @Composable
-internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: StoryActions) {
+internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: StoryActions, onPlay: (id: String) -> Unit) {
     SagaHeading("Stories")
     work.question?.let {
         InstallQuestion(it, work.busy, actions)
@@ -218,7 +221,7 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
             StoryCard(row, work.busy, fold, { fold = if (fold == it) "" else it }) { step ->
                 when {
                     step.installs -> if (row.id == LANTERN_ROAD) actions.installRoad(step) else actions.pickFile()
-                    step == StoryStep.PLAY -> actions.play(row.id)
+                    step == StoryStep.PLAY -> onPlay(row.id)
                     else -> {
                         askedStep = step
                         askedId = row.id
@@ -256,7 +259,7 @@ private fun StoryCard(row: StoryRow, busy: Boolean, fold: String, onFold: (Strin
         else SagaNote(row.state.line)
         main.forEach { step ->
             SagaButton(
-                step.label,
+                row.label(step),
                 { onStep(step) },
                 Modifier.fillMaxWidth().testTag(step.tag(row)).semantics { contentDescription = step.spoken(row) },
                 enabled = !busy,
@@ -278,7 +281,7 @@ private fun StoryCard(row: StoryRow, busy: Boolean, fold: String, onFold: (Strin
 
 private fun StoryStep.tag(row: StoryRow) = "saga_${name.lowercase()}_${row.id}"
 
-private fun StoryStep.spoken(row: StoryRow) = if (this == StoryStep.UNINSTALL) "$label ${row.title}" else "$label: ${row.title}"
+private fun StoryStep.spoken(row: StoryRow) = if (this == StoryStep.UNINSTALL) "$label ${row.title}" else "${row.label(this)}: ${row.title}"
 
 @Composable
 private fun FoldButton(text: String, spoken: String, open: Boolean, modifier: Modifier, onClick: () -> Unit) = SagaButton(

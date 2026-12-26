@@ -163,8 +163,9 @@ class SagaPacksTest {
     // ------------------------------------------------------------ the page
 
     private val done = mutableListOf<String>()
+    private var enter: (Boolean) -> Unit = {}
     private val actions = StoryActions(
-        play = { done += "play $it" }, restart = { done += "restart $it" }, uninstall = { done += "uninstall $it" },
+        play = { id, then -> done += "play $id"; enter = then }, restart = { done += "restart $it" }, uninstall = { done += "uninstall $it" },
         forget = { done += "forget $it" }, installRoad = { done += "road $it" }, pickFile = { done += "file" },
         installFile = { done += "install" }, drop = { done += "drop" },
     )
@@ -173,7 +174,7 @@ class SagaPacksTest {
         StoryRow("moss", title, "Ann", state, begun = true, info = info)
 
     private fun show(work: PackWork = PackWork(), stories: () -> List<StoryRow> = { emptyList() }) = rule.setContent {
-        Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories(), work, actions) }
+        Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories(), work, actions) { actions.play(it) {} } }
     }
 
     private val managed = listOf("restart", "uninstall", "forget")
@@ -190,8 +191,8 @@ class SagaPacksTest {
         var state by mutableStateOf(StoryState.PLAYING)
         show { listOf(row(state)) }
         val table = mapOf(
-            StoryState.PLAYING to ("You are playing this story." to listOf("Start again", "Uninstall", "Forget this story")),
-            StoryState.READY to ("Installed." to listOf("Play this story", "Start again", "Uninstall", "Forget this story")),
+            StoryState.PLAYING to ("You are playing this story." to listOf("Continue this story", "Start again", "Uninstall", "Forget this story")),
+            StoryState.READY to ("Installed." to listOf("Continue this story", "Start again", "Uninstall", "Forget this story")),
             StoryState.NO_FILES to ("Its files are not on this device." to listOf("Install here", "Uninstall", "Forget this story")),
             StoryState.UPDATE to ("You have already read on with a newer version of this story." to
                 listOf("Install the newer version", "Uninstall", "Forget this story")),
@@ -204,14 +205,15 @@ class SagaPacksTest {
             rule.waitForIdle()
             rule.onNodeWithText(card.first).assertExists()
             StoryStep.entries.forEach {
-                rule.onAllNodesWithText(it.label).assertCountEquals(if (it.label in card.second) 1 else 0)
+                val label = row(now).label(it)
+                rule.onAllNodesWithText(label).assertCountEquals(if (label in card.second) 1 else 0)
             }
         }
         rule.onNodeWithText("by Ann").assertExists()
     }
 
     @Test fun `play asks nothing, and the buttons name their story`() {
-        show { listOf(row(StoryState.READY)) }
+        show { listOf(row(StoryState.READY).copy(begun = false)) }
         tap("saga_manage_moss")
         rule.onNodeWithContentDescription("Uninstall The Moss Stair. ${StoryStep.UNINSTALL.means}").assertExists()
         rule.onNodeWithContentDescription("Play this story: The Moss Stair").performScrollTo().performClick()
@@ -398,7 +400,7 @@ class SagaPacksTest {
 
     private fun small(work: PackWork, stories: List<StoryRow>) = rule.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-            Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories, work, actions) }
+            Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories, work, actions) {} }
         }
     }
 
@@ -442,6 +444,52 @@ class SagaPacksTest {
         assertEquals(1, closed)
     }
 
+    private fun scene(id: String) = OpenScene(Scene(id = id, title = "Scene $id", text = "Text.", choices = emptyList()), emptyList(), null)
+
+    @Test fun `play leads into the text of the story, once it is on the table`() {
+        var view by mutableStateOf(SagaView(ready = true, pack = "fern", scene = scene("f1")))
+        var closed = 0
+        rule.setContent {
+            SagaScreen(view, SagaBook(title = "T"), SagaActions(), { closed++ }, stories = listOf(row(StoryState.READY)), storyActions = actions)
+        }
+        tap("saga_stories")
+        tap("saga_play_moss")
+        rule.onNodeWithTag("saga_story_moss").assertExists() // it may still fail
+        rule.runOnIdle { enter(true) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Scene f1").assertDoesNotExist() // not the text of the old story
+        view = view.copy(pack = "moss", scene = scene("m1"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Scene m1").assertExists()
+        rule.onNodeWithTag("saga_next").assertDoesNotExist() // that is the road
+
+        tap("saga_stories")
+        tap("saga_play_moss")
+        rule.runOnIdle { enter(false) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("saga_next").assertExists()
+        tap("saga_back")
+        assertEquals(1, closed)
+    }
+
+    @Test fun `play that did not work, or whose page was left, leads nowhere`() {
+        var view by mutableStateOf(SagaView(ready = true, pack = "fern"))
+        rule.setContent {
+            SagaScreen(view, SagaBook(title = "T"), SagaActions(), {}, stories = listOf(row(StoryState.READY)), storyActions = actions)
+        }
+        tap("saga_stories")
+        tap("saga_play_moss")
+        view = view.copy(pack = "moss", scene = scene("m1"))
+        rule.waitForIdle()
+        rule.onNodeWithTag("saga_story_moss").assertExists()
+        tap("saga_hero")
+        rule.runOnIdle { enter(true) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Scene m1").assertDoesNotExist()
+        tap("saga_stories")
+        rule.onNodeWithTag("saga_story_moss").assertExists()
+    }
+
     @Test fun `Back from the question of a package goes to the list`() {
         var work by mutableStateOf(PackWork(busy = true, checking = true))
         rule.setContent {
@@ -460,7 +508,6 @@ class SagaPacksTest {
     }
 
     @Test fun `an open scene does not turn into that of another story`() {
-        fun scene(id: String) = OpenScene(Scene(id = id, title = "Scene $id", text = "Text.", choices = emptyList()), emptyList(), null)
         var view by mutableStateOf(SagaView(ready = true, pack = "moss", scene = scene("m1")))
         rule.setContent { SagaScreen(view, SagaBook(title = "T"), SagaActions(), onClose = {}) }
         tap("saga_next")

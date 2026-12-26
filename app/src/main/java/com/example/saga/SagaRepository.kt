@@ -485,15 +485,26 @@ class SagaRepository(
     private fun LanternLocal.played() = copy(playSeq = playSeq + 1)
 
     /** Opens what `view.next` says. A road scene costs 1 ember. */
-    suspend fun openNext() = mutex.withLock {
-        val old = playable() ?: return@withLock
-        val shelf = shelf()
-        if (shelf.play(old.game!!)?.let(::openScene) != null) return@withLock
-        val new = old.copy(game = settled(old, shelf))
-        store.write(old, opened(new, shelf) ?: new)
+    suspend fun openNext() = mutex.withLock { openNext(freeOnly = false) }
+
+    /** Into the story, but never for an ember. True = a scene or the choice of a class is on the table. */
+    suspend fun openFree(): Boolean = mutex.withLock {
+        openNext(freeOnly = true)
+        val game = playable()?.game ?: return@withLock false
+        val play = shelf().play(game) ?: return@withLock false
+        openScene(play) != null || nextStep(game, play) is NextStep.ChooseClass
     }
 
-    private fun opened(stored: Stored, shelf: Shelf): Stored? {
+    /** The caller holds the lock. */
+    private suspend fun openNext(freeOnly: Boolean) {
+        val old = playable() ?: return
+        val shelf = shelf()
+        if (shelf.play(old.game!!)?.let(::openScene) != null) return
+        val new = old.copy(game = settled(old, shelf))
+        store.write(old, opened(new, shelf, freeOnly) ?: new)
+    }
+
+    private fun opened(stored: Stored, shelf: Shelf, freeOnly: Boolean): Stored? {
         val game = stored.game!!
         val play = shelf.play(game) ?: return null
         val next = nextStep(game, play)
@@ -503,7 +514,7 @@ class SagaRepository(
             is NextStep.Road -> next.sceneId to KIND_ROAD
             is NextStep.ChooseClass, NextStep.RoadGoesOn, is NextStep.None -> return null
         }
-        if (next is NextStep.Road && next.guarded) return null
+        if (next is NextStep.Road && (freeOnly || next.guarded)) return null
         val cost = if (kind == KIND_ROAD) 1 else 0
         if (balance(game) < cost) return null
         val seed = newSeed().toString()

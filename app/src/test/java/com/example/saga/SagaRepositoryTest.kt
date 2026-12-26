@@ -244,6 +244,30 @@ class SagaRepositoryTest {
     }
 
     @Test
+    fun `play opens what is free, and never spends an ember`() = runBlocking {
+        saga.collectEmbers()
+        assertTrue(saga.openFree())
+        assertEquals("p1", view().scene?.scene?.id)
+        assertTrue("the open scene stays", saga.openFree())
+        saga.choose("a", false, emptyMap())
+        saga.finishScene()
+        assertTrue("the choice of a class", saga.openFree())
+        assertNull(view().scene)
+        saga.chooseClass("Warrior")
+        log("a", "t1")
+        saga.collectEmbers()
+        val balance = embers()
+        assertTrue(balance > 0)
+        assertFalse(saga.openFree())
+        assertNull(view().scene)
+        assertEquals(balance, embers())
+        saga.openNext()
+        assertEquals(balance - 1, embers())
+        assertTrue("a scene that is paid for", saga.openFree())
+        assertEquals(balance - 1, embers())
+    }
+
+    @Test
     fun `a pause spent away is not a gap`() = runBlocking {
         throughPrologue()
         log("a", "t1")
