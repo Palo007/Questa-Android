@@ -42,6 +42,8 @@ import com.example.saga.OwnedGear
 import com.example.saga.SagaView
 import com.example.saga.Virtue
 import com.example.saga.shared.LanternGear
+import com.example.saga.shared.ref
+import com.example.saga.shared.splitRef
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.PrimaryNeon
 import com.example.ui.theme.SurfaceDark
@@ -57,7 +59,8 @@ private val LOOK_LABELS = mapOf("skin" to "Skin", "hair" to "Hair", "haircolor" 
 private enum class Payment { BUY, ATTUNE, TEMPER }
 
 /** A payment that waits for its yes. Serializable: the question stays through a rotation. */
-private data class Asked(val payment: Payment, val itemId: String, val virtue: String = "") : Serializable
+/** [ref] names the item, owned or for sale. */
+private data class Asked(val payment: Payment, val ref: String, val virtue: String = "") : Serializable
 
 /** What the hero wears and owns. [paying]: a payment runs, so no other one can start. */
 @Composable
@@ -88,9 +91,9 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
     gear.owned.forEach { (slot, items) ->
         SagaNote(SLOT_LABELS[slot].orEmpty())
         items.forEach { item ->
-            key(item.info.id) {
-                val open = forge == item.info.id
-                OwnedCard(gear, item, actions.wearGear, open, paying, { forge = if (open) null else item.info.id }, ::ask)
+            key(item.ref) {
+                val open = forge == item.ref
+                OwnedCard(gear, item, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
             }
         }
     }
@@ -99,13 +102,14 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
     Fold("See what is for sale", "saga_shop", shopOpen) { shopOpen = !shopOpen }
     if (shopOpen) {
         if (gear.shop.isEmpty()) SagaNote("Nothing left to buy.")
-        gear.shop.forEach { item ->
-            key(item.id) {
+        gear.shop.forEach { (pack, item) ->
+            val ref = ref(pack, item.id)
+            key(ref) {
                 SagaCard {
                     ItemPart(item, item.virtue, 1)
                     SagaNote("${gear.price} gold")
-                    ItemButton("Buy", "Buy ${item.name} for ${gear.price} gold", "saga_buy_${item.id}", !paying) {
-                        ask(Asked(Payment.BUY, item.id))
+                    ItemButton("Buy", "Buy ${item.name} for ${gear.price} gold", "saga_buy_$ref", !paying) {
+                        ask(Asked(Payment.BUY, ref))
                     }
                 }
             }
@@ -118,9 +122,9 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
             if (asked != null) {
                 asked = null
                 when (payment.payment) {
-                    Payment.BUY -> actions.buyGear(payment.itemId)
-                    Payment.ATTUNE -> actions.attuneGear(payment.itemId, payment.virtue)
-                    Payment.TEMPER -> actions.temperGear(payment.itemId)
+                    Payment.BUY -> splitRef(payment.ref).let { (pack, item) -> actions.buyGear(pack, item) }
+                    Payment.ATTUNE -> actions.attuneGear(payment.ref, payment.virtue)
+                    Payment.TEMPER -> actions.temperGear(payment.ref)
                 }
             }
         }
@@ -159,14 +163,14 @@ internal fun heroDescription(gear: GearView): String {
 
 /** What a fallen Shade left: on the road and on the gear page. */
 @Composable
-internal fun PickCard(pick: GearPick, onTake: (stage: Long, itemId: String) -> Unit) {
+internal fun PickCard(pick: GearPick, onTake: (pack: String, stage: Long, itemId: String) -> Unit) {
     SagaCard(Modifier.testTag("saga_pick"), border = OptiRootTokens.Gold) {
         val how = if (pick.items.size == 3) "Pick one of three." else "Pick one."
         Text("${pick.shadeName} left something behind. $how", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         pick.items.forEach { item ->
             key(item.id) {
                 ItemPart(item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1)
-                ItemButton("Take this one", "Take this one: ${item.name}", "saga_take_${item.id}") { onTake(pick.stage, item.id) }
+                ItemButton("Take this one", "Take this one: ${item.name}", "saga_take_${item.id}") { onTake(pick.pack, pick.stage, item.id) }
             }
         }
     }
@@ -177,22 +181,24 @@ internal fun PickCard(pick: GearPick, onTake: (stage: Long, itemId: String) -> U
 private fun OwnedCard(
     gear: GearView,
     item: OwnedGear,
-    onWear: (slot: String, itemId: String?) -> Unit,
+    onWear: (slot: String, ref: String?) -> Unit,
     forgeOpen: Boolean,
     paying: Boolean,
     onForge: () -> Unit,
     onAsk: (Asked) -> Unit,
 ) {
-    val (info, row) = item
-    SagaCard(Modifier.testTag("saga_owned_${info.id}")) {
+    val info = item.info
+    val row = item.row
+    val ref = item.ref
+    SagaCard(Modifier.testTag("saga_owned_$ref")) {
         ItemPart(info, row.virtue, row.level)
         if (item.worn) {
             SagaNote("Worn")
-            ItemButton("Take off", "Take off: ${info.name}", "saga_wear_${info.id}") { onWear(info.slot, null) }
+            ItemButton("Take off", "Take off: ${info.name}", "saga_wear_$ref") { onWear(info.slot, null) }
         } else {
-            ItemButton("Wear", "Wear: ${info.name}", "saga_wear_${info.id}") { onWear(info.slot, info.id) }
+            ItemButton("Wear", "Wear: ${info.name}", "saga_wear_$ref") { onWear(info.slot, ref) }
         }
-        Fold("At the forge", "saga_forge_${info.id}", forgeOpen, "At the forge: ${info.name}", onForge)
+        Fold("At the forge", "saga_forge_$ref", forgeOpen, "At the forge: ${info.name}", onForge)
         if (forgeOpen) {
             SagaNote("Change its virtue: ${gear.attunePrice} gold")
             FlowRow(
@@ -203,18 +209,18 @@ private fun OwnedCard(
                     ItemButton(
                         v.label,
                         "Change ${info.name} to ${v.label} for ${gear.attunePrice} gold",
-                        "saga_attune_${info.id}_${v.id}",
+                        "saga_attune_${ref}_${v.id}",
                         !paying,
-                    ) { onAsk(Asked(Payment.ATTUNE, info.id, v.id)) }
+                    ) { onAsk(Asked(Payment.ATTUNE, ref, v.id)) }
                 }
             }
             if (row.level == 1L) {
                 ItemButton(
                     "Temper to +2: ${gear.temperPrice} gold",
                     "Temper ${info.name} to +2 for ${gear.temperPrice} gold",
-                    "saga_temper_${info.id}",
+                    "saga_temper_$ref",
                     !paying,
-                ) { onAsk(Asked(Payment.TEMPER, info.id)) }
+                ) { onAsk(Asked(Payment.TEMPER, ref)) }
             }
         }
     }
@@ -313,9 +319,13 @@ private fun LookChoice(key: String, value: Int, last: Int, selected: Boolean, sw
 /** Asks once before any gold is spent. Looks like the question of the Orb of Rebirth. */
 @Composable
 private fun PaymentQuestion(gear: GearView, asked: Asked, onNo: () -> Unit, onYes: () -> Unit) {
-    val items = if (asked.payment == Payment.BUY) gear.shop else gear.owned.values.flatten().map { it.info }
+    val item = if (asked.payment == Payment.BUY) {
+        gear.shop.firstOrNull { ref(it.pack, it.info.id) == asked.ref }?.info
+    } else {
+        gear.owned.values.flatten().firstOrNull { it.ref == asked.ref }?.info
+    }
     // Gone meanwhile, as after a sync.
-    val name = items.firstOrNull { it.id == asked.itemId }?.name ?: return
+    val name = item?.name ?: return
     val cost = gear.costOf(asked.payment)
     val question = when (asked.payment) {
         Payment.BUY -> "Buy $name for $cost gold?"

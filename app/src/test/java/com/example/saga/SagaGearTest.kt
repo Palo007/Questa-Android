@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.example.saga.shared.GearRow
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
 import com.example.saga.ui.HeroArt
 import com.example.saga.ui.HeroShape
@@ -62,19 +63,19 @@ class SagaGearTest {
     private val hammerRow = GearRow("hammer", "might", 1, 1, 1)
 
     private val gear = GearView(
-        hero = HeroLook("Bard", mapOf("hand" to hammerRow), mapOf("skin" to 2, "hair" to 1, "haircolor" to 2, "face" to 1)),
+        hero = HeroLook("Bard", mapOf("hand" to LanternGear.Owned(LANTERN_ROAD, hammer, hammerRow)), mapOf("skin" to 2, "hair" to 1, "haircolor" to 2, "face" to 1)),
         bonus = mapOf(Virtue.MIGHT to 1, Virtue.WIT to 0, Virtue.GRIT to 2, Virtue.HEART to 0),
-        owned = mapOf("hand" to listOf(OwnedGear(hammer, hammerRow, worn = true), OwnedGear(lute, GearRow("lute", "heart", 2, 1, 0), worn = false))),
-        shop = listOf(hat),
+        owned = mapOf("hand" to listOf(OwnedGear(LANTERN_ROAD, hammer, hammerRow, worn = true), OwnedGear(LANTERN_ROAD, lute, GearRow("lute", "heart", 2, 1, 0), worn = false))),
+        shop = listOf(ShopGear(LANTERN_ROAD, hat)),
         gold = 100.0,
     )
 
     private val calls = mutableListOf<String>()
     private val actions = SagaActions(
-        pickGear = { stage, id -> calls += "pick $stage $id" },
+        pickGear = { _, stage, id -> calls += "pick $stage $id" },
         wearGear = { slot, item -> calls += "wear $slot $item" },
         look = { key, value -> calls += "look $key $value" },
-        buyGear = { calls += "buy $it" },
+        buyGear = { pack, id -> calls += if (pack == LANTERN_ROAD) "buy $id" else "buy $pack $id" },
         attuneGear = { item, virtue -> calls += "attune $item $virtue" },
         temperGear = { calls += "temper $it" },
         say = { calls += "say $it" },
@@ -116,7 +117,7 @@ class SagaGearTest {
     }
 
     @Test fun `a waiting pick can be taken`() {
-        show(gear.copy(waiting = GearPick(4, "The Fogling", listOf(crown, hat))))
+        show(gear.copy(waiting = GearPick(LANTERN_ROAD, 4, "The Fogling", listOf(crown, hat))))
         rule.onNodeWithText("The Fogling left something behind. Pick one.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Grit +2, rare").assertExists()
         rule.onNodeWithContentDescription("Take this one: Crown").assertExists()
@@ -267,11 +268,15 @@ class SagaGearTest {
         }
     }
 
+    /** [row] as a worn item of [pack]. */
+    private fun worn(row: GearRow, slot: String, pack: String = LANTERN_ROAD) =
+        LanternGear.Owned(pack, GearInfo(row.item, slot, row.virtue, name = row.item, text = ""), row)
+
     private val worn = linkedMapOf(
-        "hand" to GearRow("hammer", "might", 2, 1, 1),
-        "off" to GearRow("shield", "wit", 1, 1, 1),
-        "head" to GearRow("hat", "grit", 2, 1, 1),
-        "cloak" to GearRow("cape", "heart", 1, 1, 1),
+        "hand" to worn(GearRow("hammer", "might", 2, 1, 1), "hand"),
+        "off" to worn(GearRow("shield", "wit", 1, 1, 1), "off"),
+        "head" to worn(GearRow("hat", "grit", 2, 1, 1), "head"),
+        "cloak" to worn(GearRow("cape", "heart", 1, 1, 1), "cloak"),
     )
 
     @Test fun `the layers lie in the order of the plan`() {
@@ -287,9 +292,31 @@ class SagaGearTest {
 
     @Test fun `no class, no hair and an unknown item`() {
         val art = parseHeroArt(artJson())
-        val look = HeroLook(null, mapOf("hand" to GearRow("from_the_future", "might", 1, 1, 1)), mapOf("hair" to 0))
+        val look = HeroLook(null, mapOf("hand" to worn(GearRow("from_the_future", "might", 1, 1, 1), "hand")), mapOf("hair" to 0))
         assertEquals(listOf("body", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
         assertEquals("outfit_none", art.nameOf(layers(art, look.copy(classId = "Baker"))[1].shape))
+    }
+
+    @Test fun `an item of another story is not drawn as one of the Lantern Road`() {
+        val art = parseHeroArt(artJson())
+        val look = HeroLook(null, mapOf("hand" to worn(GearRow("hammer", "might", 2, 1, 1), "hand", "lost-bell")), mapOf("hair" to 0))
+        assertEquals(listOf("body", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
+    }
+
+    @Test fun `the same item of two stories stays apart`() {
+        val other = OwnedGear("lost-bell", hammer.copy(name = "Bell Hammer"), GearRow("hammer", "might", 1, 1, 0), worn = false)
+        show(gear.copy(owned = mapOf("hand" to gear.owned.getValue("hand") + other), shop = gear.shop + ShopGear("lost-bell", hat.copy(name = "Bell Hat"))))
+        tap("saga_wear_lost-bell:hammer")
+        tap("saga_forge_lost-bell:hammer")
+        rule.onNodeWithTag("saga_temper_hammer").assertDoesNotExist()
+        tap("saga_temper_lost-bell:hammer")
+        rule.onNodeWithText("Temper Bell Hammer to +2 for 80 gold?").assertIsDisplayed()
+        answer("saga_pay_yes")
+        tap("saga_shop")
+        tap("saga_buy_lost-bell:hat")
+        rule.onNodeWithText("Buy Bell Hat for 40 gold?").assertIsDisplayed()
+        answer("saga_pay_yes")
+        assertEquals(listOf("wear hand lost-bell:hammer", "temper lost-bell:hammer", "buy lost-bell hat"), calls)
     }
 
     @Test fun `colour words are the look and the item's virtue`() {
@@ -340,7 +367,7 @@ class SagaGearTest {
         book.gear.forEach { assertNotNull(it.id, art.layers.getValue(it.id).box) }
         assertEquals("every slot is known", emptyList<String>(), book.gear.map { it.slot }.filter { it !in LanternGear.SLOTS })
         // Every colour word finds its colour.
-        val everything = book.gear.map { HeroLook("Mage", mapOf(it.slot to GearRow(it.id, it.virtue, 2, 1, 1))) }.flatMap { layers(art, it) }
+        val everything = book.gear.map { HeroLook("Mage", mapOf(it.slot to LanternGear.Owned(LANTERN_ROAD, it, GearRow(it.id, it.virtue, 2, 1, 1)))) }.flatMap { layers(art, it) }
         assertTrue(everything.all { (it.shape.fill == null) == (it.fill == null) && (it.shape.stroke == null) == (it.stroke == null) })
     }
 }

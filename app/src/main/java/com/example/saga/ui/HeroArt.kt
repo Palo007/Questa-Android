@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import com.example.saga.HeroLook
 import com.example.saga.Virtue
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -163,12 +164,15 @@ internal fun layers(art: HeroArt, look: HeroLook): List<PaintedShape> {
         art.layers[name]?.let { out += paint(list(it), skin, hair, null) }
     }
     fun back(slot: String) {
-        val row = look.worn[slot] ?: return
-        art.layers[row.item]?.let { out += paint(it.back, skin, hair, art.virtue[row.virtue]) }
+        val (pack, info, row) = look.worn[slot] ?: return
+        // The drawing knows the items of the Lantern Road only.
+        if (pack != LANTERN_ROAD) return
+        art.layers[info.id]?.let { out += paint(it.back, skin, hair, art.virtue[row.virtue]) }
     }
     fun front(slot: String) {
-        val row = look.worn[slot] ?: return
-        art.layers[row.item]?.let { out += paint(it.frontOf(row.level), skin, hair, art.virtue[row.virtue]) }
+        val (pack, info, row) = look.worn[slot] ?: return
+        if (pack != LANTERN_ROAD) return
+        art.layers[info.id]?.let { out += paint(it.frontOf(row.level), skin, hair, art.virtue[row.virtue]) }
     }
     val hairLayer = "hair${chosen("hair")}"
     val outfit = "outfit_${look.classId}".takeIf { it in art.layers } ?: "outfit_none"

@@ -11,6 +11,7 @@ import com.example.QuestaApplication
 import com.example.data.local.AppDatabase
 import com.example.data.sync.SafetyCopies
 import com.example.saga.data.LanternDatabase
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.ui.SagaViewModel
 import com.example.ui.freshMainDispatcher
 import com.example.ui.settings.OneFileProvider
@@ -20,6 +21,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -89,9 +95,11 @@ class SagaViewModelTest {
         }
     }
 
-    private fun story(file: String) =
-        (kotlinx.serialization.json.Json.parseToJsonElement(file) as kotlinx.serialization.json.JsonObject)
-            .let { (it["game"] as kotlinx.serialization.json.JsonObject)["story"] }
+    /** The Lantern Road's story in a saved game. */
+    private fun story(file: String): JsonObject =
+        Json.parseToJsonElement(file).jsonObject.getValue("game").jsonObject.getValue("packs").jsonArray
+            .single { it.jsonArray[0].jsonPrimitive.content == LANTERN_ROAD }
+            .jsonArray[1].jsonObject.getValue("story").jsonObject
 
     @Test fun theSharedRepositoryIsUsed_andEachActionOfThePlayerIsTold() {
         var opened = 0
@@ -108,7 +116,7 @@ class SagaViewModelTest {
             waitFor { told > 0 }
             assertEquals("one action, not the look at the log", 1, told)
             assertEquals(1, opened)
-            assertEquals(vm.book.value, game.book)
+            assertEquals(vm.book.value, game.book())
         } finally {
             closeGame()
         }
@@ -133,7 +141,7 @@ class SagaViewModelTest {
         try {
             vm.setEnabled(true)
             waitFor { vm.book.value != null }
-            val game = SagaRepository(LanternDatabase.getDatabase(app), app.repository, vm.book.value!!)
+            val game = SagaRepository.open(app, app.repository)
             val old = runBlocking { game.collectEmbers(); game.exportSave() }
             SafetyCopies(dir) { 1_000L }.save(ofDropbox = false, old)
             val present = runBlocking { game.openNext(); game.exportSave() }

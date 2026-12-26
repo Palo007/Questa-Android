@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 class SagaViewModel(
     private val app: QuestaApplication,
     /** The repository the sync uses too. */
-    private val shared: SharedSaga = SharedSaga { SagaRepository.open(app, app.repository) },
+    private val shared: SharedSaga = app.saga,
     /** Called after each action of the player, so a sync can be asked for. */
     private val afterAction: () -> Unit = {},
 ) : ViewModel() {
@@ -196,18 +196,18 @@ class SagaViewModel(
 
     fun linkTag(tagId: String, virtueId: String?) = act("linking a tag") { it.linkTag(tagId, virtueId) }
 
-    fun pickGear(stage: Long, itemId: String) = act("taking gear") { it.pickGear(stage, itemId) }
+    fun pickGear(pack: String, stage: Long, itemId: String) = act("taking gear") { it.pickGear(pack, stage, itemId) }
 
-    /** [itemId] null = take off. */
-    fun wearGear(slot: String, itemId: String?) = act("wearing gear") { it.wearGear(slot, itemId) }
+    /** [ref] null = take off. */
+    fun wearGear(slot: String, ref: String?) = act("wearing gear") { it.wearGear(slot, ref) }
 
     fun look(key: String, value: Int) = act("changing the look") { it.look(key, value) }
 
-    fun buyGear(itemId: String, say: (String) -> Unit) = pay(say) { it.buyGear(itemId) }
+    fun buyGear(pack: String, itemId: String, say: (String) -> Unit) = pay(say) { it.buyGear(pack, itemId) }
 
-    fun attuneGear(itemId: String, virtueId: String, say: (String) -> Unit) = pay(say) { it.attuneGear(itemId, virtueId) }
+    fun attuneGear(ref: String, virtueId: String, say: (String) -> Unit) = pay(say) { it.attuneGear(ref, virtueId) }
 
-    fun temperGear(itemId: String, say: (String) -> Unit) = pay(say) { it.temperGear(itemId) }
+    fun temperGear(ref: String, say: (String) -> Unit) = pay(say) { it.temperGear(ref) }
 
     /** One payment at a time. [say] gets what to tell the user, if there is something. */
     private fun pay(say: (String) -> Unit, block: suspend (SagaRepository) -> String?) {
@@ -265,7 +265,7 @@ class SagaViewModel(
     }
 
     private suspend fun repository(): SagaRepository = shared.get().also {
-        _book.value = it.book
+        _book.value = it.book()
         loaded.value = it
     }
 

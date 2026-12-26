@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.ui.HeroPage
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaCopyRow
@@ -120,9 +121,9 @@ class SagaScreenTest {
         val hat = GearInfo("star_hat", "head", "wit", name = "Star Hat", text = "It points up.")
         val v = SagaView(
             ready = true, classId = "Bard", roadLength = 4, next = NextStep.Road("s1", roadStage, 1),
-            gear = GearView(waiting = GearPick(1, "The Fogling", listOf(hat, hat.copy(id = "b"), hat.copy(id = "c")))),
+            gear = GearView(waiting = GearPick(LANTERN_ROAD, 1, "The Fogling", listOf(hat, hat.copy(id = "b"), hat.copy(id = "c")))),
         )
-        rule.setContent { SagaScreen(v, book.copy(stages = listOf(roadStage)), SagaActions(pickGear = { stage, id -> taken += "$stage $id" }), onClose = {}) }
+        rule.setContent { SagaScreen(v, book.copy(stages = listOf(roadStage)), SagaActions(pickGear = { _, stage, id -> taken += "$stage $id" }), onClose = {}) }
         rule.onNodeWithText("The Fogling left something behind. Pick one of three.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("saga_take_star_hat").performScrollTo().performClick()
         rule.waitForIdle()

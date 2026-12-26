@@ -64,13 +64,13 @@ class SagaActions(
     val finishScene: () -> Unit = {},
     val chooseClass: (classId: String) -> Unit = {},
     val linkTag: (tagId: String, virtueId: String?) -> Unit = { _, _ -> },
-    val pickGear: (stage: Long, itemId: String) -> Unit = { _, _ -> },
-    /** [itemId] null = take off. */
-    val wearGear: (slot: String, itemId: String?) -> Unit = { _, _ -> },
+    val pickGear: (pack: String, stage: Long, itemId: String) -> Unit = { _, _, _ -> },
+    /** [ref] names an owned item; null = take off. */
+    val wearGear: (slot: String, ref: String?) -> Unit = { _, _ -> },
     val look: (key: String, value: Int) -> Unit = { _, _ -> },
-    val buyGear: (itemId: String) -> Unit = {},
-    val attuneGear: (itemId: String, virtueId: String) -> Unit = { _, _ -> },
-    val temperGear: (itemId: String) -> Unit = {},
+    val buyGear: (pack: String, itemId: String) -> Unit = { _, _ -> },
+    val attuneGear: (ref: String, virtueId: String) -> Unit = { _, _ -> },
+    val temperGear: (ref: String) -> Unit = {},
     /** Shows a short message. */
     val say: (String) -> Unit = {},
     /** What was typed but not yet chosen, by "scene/input". */
@@ -85,7 +85,6 @@ fun SagaHost(viewModel: SagaViewModel) {
     if (!enabled || !open) return
 
     val view by viewModel.view.collectAsStateWithLifecycle()
-    val book by viewModel.book.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val paying by viewModel.paying.collectAsStateWithLifecycle()
     // Its own: the messages of the task screen are under this window.
@@ -108,8 +107,8 @@ fun SagaHost(viewModel: SagaViewModel) {
         pickGear = viewModel::pickGear,
         wearGear = viewModel::wearGear,
         look = viewModel::look,
-        buyGear = { viewModel.buyGear(it, say) },
-        attuneGear = { item, virtue -> viewModel.attuneGear(item, virtue, say) },
+        buyGear = { pack, item -> viewModel.buyGear(pack, item, say) },
+        attuneGear = { ref, virtue -> viewModel.attuneGear(ref, virtue, say) },
         temperGear = { viewModel.temperGear(it, say) },
         say = say,
         drafts = viewModel.drafts,
@@ -119,7 +118,7 @@ fun SagaHost(viewModel: SagaViewModel) {
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).safeDrawingPadding().padding(bottom = navBottom)) {
-            SagaScreen(view, book ?: SagaBook(), actions, viewModel::close, tags, paying = paying)
+            SagaScreen(view, view.book ?: SagaBook(), actions, viewModel::close, tags, paying = paying)
             QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
         }
     }
