@@ -1,7 +1,9 @@
 package com.example.saga
 
+import com.example.saga.shared.CanPlay
 import com.example.saga.shared.GearRow
 import com.example.saga.shared.LanternGear
+import com.example.saga.shared.ref
 
 /** What the screens show. Built by [SagaRepository]; plain data, no Android. */
 
@@ -12,6 +14,10 @@ data class SagaView(
     val broken: Boolean = false,
     /** A newer app made the game, here or in Dropbox: nothing is counted or played until the update. */
     val newer: Boolean = false,
+    /** The active story, "" = none. Its parts below are empty when it can't be played, see [NextStep.None]. */
+    val pack: String = "",
+    /** The book of [pack]; null when it can't be played here. */
+    val book: SagaBook? = null,
     val embers: Int = 0,
     val classId: String? = null,
     val virtues: Map<Virtue, Int> = emptyMap(),
@@ -52,16 +58,21 @@ data class SagaView(
 data class HeroLook(
     val classId: String? = null,
     /** Slot -> worn item, only for slots that have one, in the order of `LanternGear.SLOTS`. */
-    val worn: Map<String, GearRow> = emptyMap(),
+    val worn: Map<String, LanternGear.Owned> = emptyMap(),
     /** `skin`, `hair`, `haircolor`, `face`, defaults filled in. */
     val looks: Map<String, Int> = emptyMap(),
 )
 
 /** One item the user has. [row] holds its present virtue and level. */
-data class OwnedGear(val info: GearInfo, val row: GearRow, val worn: Boolean)
+data class OwnedGear(val pack: String, val info: GearInfo, val row: GearRow, val worn: Boolean) {
+    /** Names the item in the steps for owned gear. */
+    val ref: String get() = ref(pack, info.id)
+}
 
-/** A fallen Shade left something: the user takes one of [items]. */
-data class GearPick(val stage: Long, val shadeName: String, val items: List<GearInfo>)
+data class ShopGear(val pack: String, val info: GearInfo)
+
+/** A fallen Shade of [pack] left something: the user takes one of [items]. */
+data class GearPick(val pack: String, val stage: Long, val shadeName: String, val items: List<GearInfo>)
 
 data class GearView(
     val hero: HeroLook = HeroLook(),
@@ -70,7 +81,8 @@ data class GearView(
     val waiting: GearPick? = null,
     /** Slot -> owned items, only for slots that have some. */
     val owned: Map<String, List<OwnedGear>> = emptyMap(),
-    val shop: List<GearInfo> = emptyList(),
+    /** Of all packs that are on and have their files here. */
+    val shop: List<ShopGear> = emptyList(),
     val price: Int = LanternGear.PRICE,
     val attunePrice: Int = LanternGear.ATTUNE,
     val temperPrice: Int = LanternGear.TEMPER,
@@ -151,6 +163,8 @@ sealed interface NextStep {
     ) : NextStep
     /** All scenes are walked. Embers keep collecting. */
     data object RoadGoesOn : NextStep
+    /** No story, or one that can't be played here. [why] is never [CanPlay.OK]. */
+    data class None(val why: CanPlay) : NextStep
 }
 
 data class OpenScene(

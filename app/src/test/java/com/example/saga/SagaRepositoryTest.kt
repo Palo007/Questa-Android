@@ -13,6 +13,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.AppBootQuiesce
+import com.example.data.RpgEngine
 import com.example.data.RpgRepository
 import com.example.data.boot.BootGate
 import com.example.data.clock.DefaultHlcClock
@@ -28,8 +29,20 @@ import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
 import com.example.saga.data.started
+import com.example.saga.shared.CanPlay
 import com.example.saga.shared.GearRow
+import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.shared.LanternClass
+import com.example.saga.shared.LanternGame
+import com.example.saga.shared.LanternGear
+import com.example.saga.shared.LanternPack
+import com.example.saga.shared.LanternParse
 import com.example.saga.shared.LanternShade
+import com.example.saga.shared.LanternStory
+import com.example.saga.shared.pack
+import com.example.saga.shared.parseLantern
+import com.example.saga.shared.withPack
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -92,7 +105,7 @@ class SagaRepositoryTest {
         AppBootQuiesce.quiesce()
     }
 
-    private fun repo(seed: Long) = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { seed })
+    private fun repo(seed: Long) = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { seed })
 
     private fun plain(id: String, leans: String? = null) =
         Choice(id = id, text = "Go $id", result = Outcome("Done."), leans = leans)
@@ -148,7 +161,13 @@ class SagaRepositoryTest {
 
     private fun story(file: String) =
         (kotlinx.serialization.json.Json.parseToJsonElement(file) as kotlinx.serialization.json.JsonObject)
-            .let { (it["game"] as kotlinx.serialization.json.JsonObject)["story"] }
+            .let { (parseLantern(it.getValue("game")) as LanternParse.Ok).game.tale }
+
+    /** The story of [file] as it stands once the file replaced a game: a new run, whose strikes count from there. */
+    private fun replacing(file: String, run: Long = 1) = story(file).copy(run = run)
+
+    private val LanternGame.road: LanternPack get() = pack(LANTERN_ROAD)!!
+    private val LanternGame.tale: LanternStory get() = road.story!!
 
     private fun view() = runBlocking { saga.view.first() }
 
@@ -401,9 +420,11 @@ class SagaRepositoryTest {
         saga.finishScene()
         saga.linkTag("tag1", null)
         assertTrue(saga.importSave(file))
-        // A link is taken by its time, so the later unlink stays.
-        assertEquals(saved.copy(tagLinks = emptyMap()), view())
-        assertEquals(story(file), story(saga.exportSave()))
+        // A link is taken by its time, so the later unlink stays. The taps of today strike again at the next count.
+        assertEquals(saved.copy(tagLinks = emptyMap(), today = saved.today.copy(strikes = emptyList())), view())
+        assertEquals(replacing(file), story(saga.exportSave()))
+        saga.collectEmbers()
+        assertEquals(saved.today, view().today)
     }
 
     @Test
@@ -416,7 +437,7 @@ class SagaRepositoryTest {
             file.replace("lantern-road-save", "something-else"),
             file.replace("\"version\":3", "\"version\":4"),
             file.replace("\"spent\":0", "\"spent\":-1"),
-            file.replace("\"classId\":\"Warrior\"", "\"classId\":\"Wizard\""),
+            file.replace("\"class\":[\"Warrior\"", "\"class\":[\"Wizard\""),
             file.replace("\"words\":[", "\"words\":x["),
             file.dropLast(5),
         )
@@ -468,7 +489,7 @@ class SagaRepositoryTest {
     fun `a damaged or newer stored game is replaced by a file, its text kept first`() = runBlocking {
         throughPrologue()
         val file = saga.exportSave()
-        for (bad in listOf("broken", """{"v":2}""")) {
+        for (bad in listOf("broken", """{"v":3}""")) {
             breakHead(bad)
             assertTrue(view().broken)
             assertEquals(bad, bad != "broken", view().newer)
@@ -476,7 +497,7 @@ class SagaRepositoryTest {
             assertTrue(bad, saga.importSave(file, keep = { error("not a save file") }, keepDamaged = { kept += it }))
             assertFalse(view().broken)
             assertEquals(bad, kept.single().lineSequence().first())
-            assertEquals(story(file), story(saga.exportSave()))
+            assertEquals(replacing(file), story(saga.exportSave()))
         }
     }
 
@@ -486,10 +507,10 @@ class SagaRepositoryTest {
         sagaDb.openHelper.writableDatabase.apply {
             execSQL("INSERT INTO game_day VALUES (20261001, 1)")
             execSQL("INSERT INTO game_day_task VALUES (20261001, 'day-task', 'wit')")
-            execSQL("INSERT INTO game_strike VALUES (20261001, 'struck-task', 1, 7, 1)")
-            execSQL("INSERT INTO game_find VALUES (20261001, 'a-find')")
+            execSQL("INSERT INTO game_strike VALUES (20261001, 'struck-task', '[[1,\"7\",0]]')")
         }
-        breakHead("broken")
+        // Finds are part of the packs in the head.
+        breakHead("""broken "finds":[[20261001,"a-find"]]""")
         var copy = ""
         assertTrue(saga.importSave(OLD_SAVE) { copy = it })
         for (part in listOf("broken", "20261001", "day-task", "struck-task", "a-find")) assertTrue(part, part in copy)
@@ -559,7 +580,7 @@ class SagaRepositoryTest {
         assertEquals("an old character must not beat the newer one of the others", 5L, character().updatedAt)
 
         core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
-        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
+        val synced = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
         assertTrue(synced.importSave(file))
         assertEquals("Warrior", character().cls)
         assertTrue(character().updatedAt > 5L)
@@ -576,7 +597,7 @@ class SagaRepositoryTest {
         assertEquals("the further story stays", story(present), story(saga.exportSave()))
         assertEquals("nothing is lost, so no copy", emptyList<String>(), kept)
         assertTrue(saga.importSave(older) { kept += it })
-        assertEquals(story(older), story(saga.exportSave()))
+        assertEquals(replacing(older), story(saga.exportSave()))
         assertEquals(1, kept.size)
     }
 
@@ -586,11 +607,11 @@ class SagaRepositoryTest {
         val file = saga.exportSave()
         for (merge in listOf(true, false)) {
             LanternStore(sagaDb).clear()
-            val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
+            val synced = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }
             assertTrue(synced.importSave(file, merge = merge))
             val held = LanternStore(sagaDb).read()
             assertEquals("no pending after Merge", merge, held.local.pending == null)
-            assertEquals(story(file), story(synced.exportSave()))
+            assertEquals(replacing(file), story(synced.exportSave()))
             assertFalse(held.game!!.gameId in file)
         }
     }
@@ -621,7 +642,7 @@ class SagaRepositoryTest {
                 coreDb.customViewDao(), coreDb.snapshotExtrasDao(), coreDb.metricsExtrasDao(),
                 SyncDataStore(ApplicationProvider.getApplicationContext()), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
             ),
-            book, { ZoneId.of("UTC") }, { 42L },
+            OwnBook(book), { ZoneId.of("UTC") }, { 42L },
         )
     }
 
@@ -635,7 +656,7 @@ class SagaRepositoryTest {
             tick = GlobalScope.launch(Dispatchers.IO) { core.editCharacter { it.copy(gold = it.gold + 10) } }
             withTimeoutOrNull(500) { tick!!.join() }
         }
-        watched.saga.giveClass(held().game!!.story)
+        watched.saga.giveClass(held().game!!)
         tick!!.join()
         assertEquals("Warrior", character().cls)
         assertEquals(15.0, character().gold, 0.0)
@@ -660,7 +681,7 @@ class SagaRepositoryTest {
     fun `a device id renewed after the start counts at once`() = runBlocking {
         throughPrologue()
         var id = "old"
-        val synced = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { id }) { true }
+        val synced = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { 42L }, { id }) { true }
         synced.collectEmbers()
         id = "new"
         core.insertImportedLog(EventLogEntity(timestamp = start + 1, kind = "complete", taskId = "o", uid = "o1", dev = "old"))
@@ -675,7 +696,7 @@ class SagaRepositoryTest {
     fun `a connected device leaves the class to the sync step`() = runBlocking {
         throughPrologue()
         core.insertCharacter(character().copy(cls = "Mage", updatedAt = 5L))
-        SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }.collectEmbers()
+        SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { 42L }, { "me" }) { true }.collectEmbers()
         assertEquals("Mage", character().cls)
     }
 
@@ -697,6 +718,10 @@ class SagaRepositoryTest {
         assertTrue(saga.importSave(older, merge = true))
         assertEquals("own story kept", before, SagaWrites.replaced.value)
         assertTrue(saga.importSave(older))
+        assertTrue(saga.importSave(further, merge = true))
+        assertEquals("a merge does not undo a replace in the same game", before + 1, SagaWrites.replaced.value)
+        LanternStore(sagaDb).clear()
+        saga.collectEmbers()
         assertTrue(saga.importSave(further, merge = true))
         assertEquals("the file's story taken", before + 2, SagaWrites.replaced.value)
     }
@@ -737,14 +762,14 @@ class SagaRepositoryTest {
             SyncDataStore(ApplicationProvider.getApplicationContext()), database = coreDb, hlc = DefaultHlcClock(1_000L) { }
         )
         log("new", "t1")
-        SagaRepository(sagaDb, watched, book, { ZoneId.of("UTC") }, { 42L }).collectEmbers()
+        SagaRepository(sagaDb, watched, OwnBook(book), { ZoneId.of("UTC") }, { 42L }).collectEmbers()
         assertEquals(SagaEngine.GIFT_EMBERS + 1, embers())
     }
 
     private fun held() = runBlocking { LanternStore(sagaDb).read() }
 
     @Test
-    fun `rebirth resets the character and gives the story the new class`() = runBlocking {
+    fun `rebirth resets the character and gives all stories the new class`() = runBlocking {
         throughPrologue()
         core.insertCharacter(character().copy(lvl = 42, xp = 50, hp = 20.0, gold = 300.5))
         val was = held()
@@ -752,12 +777,11 @@ class SagaRepositoryTest {
         val c = character()
         assertEquals(listOf<Any>("Bard", 1, 0, 50.0, 200.5, 25), listOf<Any>(c.cls, c.lvl, c.xp, c.hp, c.gold, c.mp))
         val now = held()
-        assertEquals("Bard", now.game!!.story.classId)
-        assertEquals("Bard", now.game!!.story.reborn!!.second)
-        assertTrue("a step of this device", now.game!!.story.at > was.game!!.story.at)
-        assertEquals("a sync sees it", was.local.playSeq + 1, now.local.playSeq)
-        val same = now.game!!.story.copy(at = was.game!!.story.at, dev = was.game!!.story.dev, classId = was.game!!.story.classId, reborn = null)
-        assertEquals("the story goes on where it was", was.game!!.story, same)
+        assertEquals("Bard", now.game!!.heroClass.id)
+        assertEquals(RpgEngine.rebornAs(c)!!.first, now.game!!.heroClass.rebornAt)
+        assertEquals("a new class has walked nothing", 0L, now.game!!.heroClass.steps)
+        assertEquals("no step of a story", was.game!!.copy(heroClass = now.game!!.heroClass), now.game)
+        assertEquals(was.local, now.local)
         val bought = coreDb.eventLogDao().getLogsSinceSync(0L).single { it.taskTitle == "Orb of Rebirth" }
         assertEquals("purchase", bought.kind)
         assertEquals(100.0, bought.cost!!, 0.0)
@@ -781,8 +805,7 @@ class SagaRepositoryTest {
         saga.collectEmbers()
         saga.rebirth("Mage")
         assertEquals("Mage", character().cls)
-        assertNull(held().game!!.story.classId)
-        assertNull(held().game!!.story.reborn)
+        assertEquals(LanternClass(), held().game!!.heroClass)
     }
 
     @Test
@@ -799,30 +822,28 @@ class SagaRepositoryTest {
         val real = SagaContent.load(
             java.io.File("src/main/assets/${SagaContent.DIR}").listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }.map { it.readText() }
         )
-        assertEquals(real.classes.map { it.id to it.virtue }.toSet(), com.example.data.RpgEngine.Rebirth.CLASSES.map { it.first to it.second.lowercase() }.toSet())
+        assertEquals(real.classes.map { it.id to it.virtue }.toSet(), RpgEngine.Rebirth.CLASSES.map { it.first to it.second.lowercase() }.toSet())
     }
 
     @Test
     fun `a rebirth from another device reaches the story, its old class does not come back`() = runBlocking {
         throughPrologue()
-        val old = held().game!!.story
+        val old = held().game!!
         // As a sync leaves it: only the character knows.
-        core.insertCharacter(com.example.data.RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
+        core.insertCharacter(RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
         saga.giveClass(old)
         assertEquals("Bard", character().cls)
         saga.collectEmbers()
-        assertEquals(5_000L to "Bard", held().game!!.story.reborn)
-        assertEquals("Bard", held().game!!.story.classId)
+        assertEquals(LanternClass("Bard", 5_000L, 0), held().game!!.heroClass)
         assertEquals("Bard", character().cls)
     }
 
     @Test
     fun `a class chosen after a rebirth is the newer one`() = runBlocking {
-        core.insertCharacter(com.example.data.RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
+        core.insertCharacter(RpgEngine.rebirth(character().copy(gold = 500.0), "Bard", 5_000L))
         throughPrologue()
-        val chosen = held().game!!.story
-        assertEquals(chosen.classId, character().cls)
-        assertEquals(5_000L to chosen.classId, chosen.reborn)
+        assertEquals(LanternClass("Warrior", 5_000L, 0), held().game!!.heroClass)
+        assertEquals("Warrior", character().cls)
     }
 
     private fun richWith(gold: Double) = runBlocking { core.insertCharacter(character().copy(gold = gold)) }
@@ -832,8 +853,9 @@ class SagaRepositoryTest {
     private fun shadeFell(stage: Long) = runBlocking {
         val store = LanternStore(sagaDb)
         val held = store.read()
-        val story = held.game!!.story
-        store.write(held, held.copy(game = held.game!!.copy(story = story.copy(shades = story.shades + LanternShade(stage, 20, fellBy = "Run")))))
+        val pack = held.game!!.road
+        val fallen = pack.copy(story = pack.story!!.copy(shades = pack.story!!.shades.filter { it.stage != stage } + LanternShade(stage, 20, fellBy = "Run")))
+        store.write(held, held.copy(game = held.game!!.withPack(fallen)))
     }
 
     @Test
@@ -841,23 +863,23 @@ class SagaRepositoryTest {
         saga.collectEmbers()
         richWith(50.5)
         val was = held()
-        assertEquals("Bought: Club", saga.buyGear("club"))
+        assertEquals("Bought: Club", saga.buyGear(LANTERN_ROAD, "club"))
         assertEquals(10.5, character().gold, 0.0)
         val event = purchases().single()
         assertEquals(listOf("Club", 40.0, """{"effect":"Gear for the Lantern Road"}"""), listOf(event.taskTitle, event.cost, event.payloadJson))
         val now = held()
-        assertEquals(listOf(GearRow("club", "might", 1, start, 0)), now.game!!.gear)
-        assertEquals("no step of the story", was.game!!.story to was.local, now.game!!.story to now.local)
+        assertEquals(listOf(GearRow("club", "might", 1, start, 0)), now.game!!.road.gear)
+        assertEquals("no step of the story", was.game!!.tale to was.local, now.game!!.tale to now.local)
         val gear = view().gear
         assertEquals(10.5, gear.gold, 0.0)
         assertEquals(1, gear.bonus[Virtue.MIGHT])
-        assertEquals("club", gear.hero.worn["hand"]?.item)
+        assertEquals("club", gear.hero.worn["hand"]?.ref)
         assertTrue(gear.owned.getValue("hand").single().worn)
-        assertEquals("a rare item is not sold", listOf("pot", "coat"), gear.shop.map { it.id })
+        assertEquals("a rare item is not sold", listOf("pot", "coat"), gear.shop.map { it.info.id })
 
-        assertEquals("Not enough gold", saga.buyGear("pot"))
-        assertNull("owned already", saga.buyGear("club"))
-        assertNull(saga.buyGear("star"))
+        assertEquals("Not enough gold", saga.buyGear(LANTERN_ROAD, "pot"))
+        assertNull("owned already", saga.buyGear(LANTERN_ROAD, "club"))
+        assertNull(saga.buyGear(LANTERN_ROAD, "star"))
         assertEquals(now, held())
         assertEquals(10.5, character().gold, 0.0)
         assertEquals(1, purchases().size)
@@ -867,11 +889,11 @@ class SagaRepositoryTest {
     fun `a double tap buys and pays once`() = runBlocking {
         saga.collectEmbers()
         richWith(500.0)
-        val said = List(2) { async(Dispatchers.IO) { saga.buyGear("club") } }.awaitAll()
+        val said = List(2) { async(Dispatchers.IO) { saga.buyGear(LANTERN_ROAD, "club") } }.awaitAll()
         assertEquals(setOf(null, "Bought: Club"), said.toSet())
         assertEquals(460.0, character().gold, 0.0)
         assertEquals(1, purchases().size)
-        assertEquals(1, held().game!!.gear.size)
+        assertEquals(1, held().game!!.road.gear.size)
     }
 
     @Test
@@ -880,24 +902,24 @@ class SagaRepositoryTest {
         richWith(50.0)
         sagaDb.openHelper.writableDatabase
             .execSQL("CREATE TRIGGER no_space BEFORE INSERT ON game_head BEGIN SELECT RAISE(ABORT, 'no space'); END")
-        assertTrue(runCatching { saga.buyGear("club") }.isFailure)
+        assertTrue(runCatching { saga.buyGear(LANTERN_ROAD, "club") }.isFailure)
         assertEquals(50.0, character().gold, 0.0)
         assertEquals("nothing was bought", emptyList<EventLogEntity>(), purchases())
-        assertEquals(emptyList<GearRow>(), held().game!!.gear)
+        assertEquals(emptyList<GearRow>(), held().game!!.road.gear)
     }
 
     @Test
     fun `the forge changes virtue and level for gold`() = runBlocking {
         saga.collectEmbers()
         richWith(200.0)
-        saga.buyGear("club")
+        saga.buyGear(LANTERN_ROAD, "club")
         assertEquals("Now for Grit: Club", saga.attuneGear("club", "grit"))
         assertEquals("Tempered: Club", saga.temperGear("club"))
         assertNull(saga.temperGear("club"))
         assertNull(saga.attuneGear("club", "grit"))
         assertNull(saga.attuneGear("club", "luck"))
         assertEquals(60.0, character().gold, 0.0)
-        assertEquals(GearRow("club", "grit", 2, start + 2, 0), held().game!!.gear.single())
+        assertEquals(GearRow("club", "grit", 2, start + 2, 0), held().game!!.road.gear.single())
         assertEquals(2, view().gear.bonus[Virtue.GRIT])
     }
 
@@ -909,10 +931,10 @@ class SagaRepositoryTest {
         val waiting = view().gear.waiting!!
         assertEquals(1L to 3, waiting.stage to waiting.items.size)
         val item = waiting.items.first { !it.rare }
-        saga.pickGear(2, item.id)
-        assertEquals("not the Shade that was on the screen", emptyList<GearRow>(), held().game!!.gear)
-        repeat(2) { saga.pickGear(1, item.id) }
-        assertEquals(listOf(GearRow(item.id, "might", 1, start, 1)), held().game!!.gear)
+        saga.pickGear(LANTERN_ROAD, 2, item.id)
+        assertEquals("not the Shade that was on the screen", emptyList<GearRow>(), held().game!!.road.gear)
+        repeat(2) { saga.pickGear(LANTERN_ROAD, 1, item.id) }
+        assertEquals(listOf(GearRow(item.id, "might", 1, start, 1)), held().game!!.road.gear)
         assertNull(view().gear.waiting)
         assertEquals("a pick is free", emptyList<EventLogEntity>(), purchases())
 
@@ -925,19 +947,19 @@ class SagaRepositoryTest {
         saga.wearGear(item.slot, item.id)
         saga.choose("leap", true, emptyMap())
         assertEquals(5, view().scene!!.result!!.bonus)
-        assertEquals(5L, held().game!!.story.choices.last().bonus)
+        assertEquals(5L, held().game!!.tale.choices.last().bonus)
     }
 
     @Test
     fun `the Orb leaves gear and looks alone`() = runBlocking {
         throughPrologue()
         richWith(500.0)
-        saga.buyGear("club")
+        saga.buyGear(LANTERN_ROAD, "club")
         saga.look("hair", 4)
         saga.look("hair", 9)
         val was = held().game!!
         saga.rebirth("Bard")
-        assertEquals(was.gear to was.hero, held().game!!.gear to held().game!!.hero)
+        assertEquals(was.road.gear to was.hero, held().game!!.road.gear to held().game!!.hero)
         assertEquals(4, view().gear.hero.looks["hair"])
         assertEquals("Bard", view().gear.hero.classId)
     }
@@ -951,17 +973,441 @@ class SagaRepositoryTest {
         LanternStore(sagaDb).clear()
         saga.collectEmbers()
         richWith(100.0)
-        saga.buyGear("club")
-        val gear = held().game!!.gear
+        saga.buyGear(LANTERN_ROAD, "club")
+        val gear = held().game!!.road.gear
         assertTrue("a game with only gear is not empty", held().game!!.started)
         assertTrue(saga.importSave(further, merge = true))
         assertEquals(story(further), story(saga.exportSave()))
-        assertEquals(gear, held().game!!.gear)
+        assertEquals(gear, held().game!!.road.gear)
         assertTrue(saga.importSave(older))
-        assertEquals(gear, held().game!!.gear)
+        assertEquals(gear, held().game!!.road.gear)
         SagaWrites.wipe(sagaDb)
         saga.collectEmbers()
-        assertEquals(emptyList<GearRow>(), held().game!!.gear)
-        assertEquals("for sale again", listOf("club", "pot", "coat"), view().gear.shop.map { it.id })
+        assertEquals(emptyList<GearRow>(), held().game!!.road.gear)
+        assertEquals("for sale again", listOf("club", "pot", "coat"), view().gear.shop.map { it.info.id })
+    }
+
+    // ------------------------------------------------------------ story packages
+
+    /** As a package brings it: no classes of its own, and a choice leans to a virtue. Its ids are those of [book] where they can be. */
+    private val moss = SagaBook(
+        title = "Moss",
+        prologue = listOf("p1"),
+        stages = listOf(Stage(1, "Down", listOf("r1", "r2")), Stage(2, "Up", listOf("m3"))),
+        comeback = "cb",
+        welcomeBack = "wb",
+        roadGoesOn = "end",
+        items = listOf(Item("rope", "Vine", "A vine.")),
+        scenes = listOf(
+            scene("p1", plain("a", "heart"), plain("b", "grit")).copy(
+                text = "Moss, {nemesis}.", inputs = listOf(NameInput("nemesis", "Name it", "Mould", maxLength = 8)),
+            ),
+            scene("r1", rollChoice), scene("r2", plain("on")), scene("m3", plain("on")),
+            scene("cb", plain("up")), scene("wb", plain("hi")), scene("end", plain("ok")),
+        ),
+        shades = listOf(ShadeInfo(1, "Damp", arrives = "It drips.", falls = "{task} dried it.")),
+        finds = listOf(FindInfo("a", "A snail")),
+        gear = listOf(
+            GearInfo("club", "hand", "heart", name = "Root", text = "A root."),
+            GearInfo("helm", "head", "might", name = "Helm", text = "A helm."),
+            GearInfo("cape", "cloak", "might", name = "Cape", text = "A cape."),
+        ),
+    )
+
+    /** The packs whose files are here, as the store of packages gives them. */
+    private inner class Shelf(vararg packs: Pair<String, PackBook>) : PackBooks {
+        override val books = MutableStateFlow(mapOf(LANTERN_ROAD to PackBook(book, 1), *packs))
+        fun put(id: String, book: PackBook?) {
+            books.value = if (book == null) books.value - id else books.value + (id to book)
+        }
+    }
+
+    private val shelf = Shelf("moss" to PackBook(moss, 3))
+
+    /** A second story beside The Lantern Road, turned on but not active. */
+    private suspend fun withMoss() {
+        saga = SagaRepository(sagaDb, core, shelf, { ZoneId.of("UTC") }, { 42L })
+        saga.collectEmbers()
+        assertTrue(saga.installPack("moss", 1, "Moss", "Ann", 3))
+    }
+
+    private fun game() = held().game!!
+
+    private fun mossTale() = game().pack("moss")!!.story!!
+
+    private suspend fun scene(choice: String, words: Map<String, String> = emptyMap()) {
+        saga.openNext()
+        saga.choose(choice, false, words)
+        saga.finishScene()
+    }
+
+    /** Everything a user can do in a story. */
+    private suspend fun tryAll() {
+        saga.openNext()
+        for (id in listOf("a", "leap", "on")) saga.choose(id, false, emptyMap())
+        saga.finishScene()
+        saga.chooseClass("Mage")
+        saga.vow("t1")
+    }
+
+    private fun breakWrites() = sagaDb.openHelper.writableDatabase
+        .execSQL("CREATE TRIGGER no_space BEFORE INSERT ON game_head BEGIN SELECT RAISE(ABORT, 'no space'); END")
+
+    @Test
+    fun `both books are playable, and one without classes has the usual ones`() {
+        assertEquals(SagaContent.CLASSES, PackBook(moss, 3).book.classes)
+        assertEquals(book.classes, PackBook(book, 1).book.classes)
+        assertEquals(emptyList<String>(), SagaContent.validate(PackBook(moss, 3).book).filter { "leans" !in it })
+        val real = SagaContent.load(
+            java.io.File("src/main/assets/${SagaContent.DIR}").listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }.map { it.readText() }
+        )
+        assertEquals(real.classes, SagaContent.CLASSES)
+    }
+
+    @Test
+    fun `a virtue in a package stands for the class of that virtue`() = runBlocking {
+        withMoss()
+        assertTrue(saga.activatePack("moss"))
+        scene("a")
+        assertEquals(NextStep.ChooseClass("Bard"), view().next)
+        saga.chooseClass("Bard")
+        assertEquals("Bard", character().cls)
+        assertEquals(NextStep.Road("r1", moss.stages[0], 1), view().next)
+
+        // The class goes along: the other story does not ask again.
+        assertTrue(saga.activatePack(LANTERN_ROAD))
+        scene("a")
+        assertEquals(NextStep.Road("r1", book.stages[0], 1), view().next)
+        assertEquals("Bard", view().classId)
+    }
+
+    @Test
+    fun `a book's own class of a virtue comes before the usual one`() {
+        val own = moss.copy(classes = listOf(ClassInfo("Mage", "heart", "l", "f", "s"), ClassInfo("Bard", "wit", "l", "f", "s")))
+        assertEquals("Mage", SagaEngine.suggestClass(own, listOf("heart")))
+        assertEquals("a class id stays one", "Bard", SagaEngine.suggestClass(own, listOf("Bard")))
+    }
+
+    @Test
+    fun `a second story is played beside The Lantern Road and leaves it alone`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        assertEquals(LANTERN_ROAD to book, view().pack to view().book)
+        val road = game().road
+        for (i in 1..3) log("a$i", "t$i")
+        saga.collectEmbers()
+
+        assertTrue(saga.activatePack("moss"))
+        assertEquals("moss" to "Moss", view().pack to view().book!!.title)
+        assertEquals(NextStep.Prologue("p1"), view().next)
+        assertEquals("the class goes along", "Warrior", view().classId)
+        nowMs += 1000
+        scene("b", mapOf("nemesis" to "Rot"))
+        assertEquals("its own word", "Rot", view().words["nemesis"])
+        assertEquals("no second class question", NextStep.Road("r1", moss.stages[0], 1), view().next)
+        val embers = embers()
+        saga.openNext()
+        assertEquals("embers are shared", embers - 1, embers())
+        saga.choose("leap", false, emptyMap())
+        saga.finishScene()
+        assertEquals(1L to 1L, mossTale().walked to mossTale().spent)
+        assertEquals("a road scene of any story", 1L, game().heroClass.steps)
+        assertTrue("stamped by its own steps", mossTale().at >= nowMs)
+        assertEquals(road.story, game().road.story)
+        assertEquals("one item id, two items", "Vine", view().book!!.items.single { it.id == view().items.single() }.name)
+
+        // The Shade of this story takes the strikes from here on, the finds of the day are shared.
+        assertEquals("Damp", view().shade!!.name)
+        assertEquals("the find of the day was The Lantern Road's or none", null, game().pack("moss")!!.finds.firstOrNull())
+        nowMs += day
+        for (i in 1..3) log("b$i", "t$i")
+        val said = saga.collectEmbers()
+        assertEquals("Damp" to 6, said.shadeName to said.strikes)
+        assertTrue(said.find)
+        assertEquals(listOf("A snail"), view().finds)
+        assertEquals("A snail", view().today.find)
+        assertTrue(game().strikes.filter { it.day == game().days.last().day }.flatMap { it.hits }.all { it.target == "moss:1" })
+
+        assertTrue(saga.activatePack(LANTERN_ROAD))
+        assertEquals("Someday", view().words["nemesis"])
+        assertEquals(0, view().walked)
+        assertEquals(road.story, game().road.story)
+    }
+
+    @Test
+    fun `an open scene waits while the other story is played`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.openNext()
+        val open = view().scene
+        saga.activatePack("moss")
+        assertNull(view().scene)
+        scene("a")
+        saga.activatePack(LANTERN_ROAD)
+        assertEquals(open, view().scene)
+    }
+
+    @Test
+    fun `gear of a package has its own ids beside The Lantern Road's`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        richWith(500.0)
+        assertEquals("Bought: Club", saga.buyGear(LANTERN_ROAD, "club"))
+        assertEquals("Bought: Root", saga.buyGear("moss", "club"))
+        assertEquals("Bought: Helm", saga.buyGear("moss", "helm"))
+        assertEquals("""{"effect":"Gear for Moss"}""", purchases().last().payloadJson)
+        assertNull("not in that book", saga.buyGear(LANTERN_ROAD, "helm"))
+        assertNull("no such pack", saga.buyGear("fern", "helm"))
+        assertEquals(listOf("club"), game().road.gear.map { it.item })
+        assertEquals(listOf("club", "helm"), game().pack("moss")!!.gear.map { it.item })
+        val gear = view().gear
+        assertEquals("a free slot is filled", mapOf("hand" to "club", "head" to "moss:helm"), gear.hero.worn.mapValues { it.value.ref })
+        assertEquals(setOf("club", "moss:club"), gear.owned.getValue("hand").map { it.ref }.toSet())
+        assertEquals(listOf(LANTERN_ROAD to "pot", LANTERN_ROAD to "coat", "moss" to "cape"), gear.shop.map { it.pack to it.info.id })
+
+        assertEquals("Tempered: Root", saga.temperGear("moss:club"))
+        assertEquals("Now for Wit: Root", saga.attuneGear("moss:club", "wit"))
+        assertEquals(listOf(2L to "wit"), game().pack("moss")!!.gear.filter { it.item == "club" }.map { it.level to it.virtue })
+        assertEquals("the other club is as it was", 1L to "might", game().road.gear.single().let { it.level to it.virtue })
+        saga.wearGear("hand", "moss:club")
+        assertEquals(listOf("moss:club", "moss:helm"), view().gear.hero.worn.values.map { it.ref })
+        assertEquals(2, view().gear.bonus[Virtue.WIT])
+
+        assertTrue(saga.uninstallPack("moss"))
+        assertEquals("not worn and not for sale without its pack", emptyList<String>(), view().gear.hero.worn.values.map { it.ref })
+        assertEquals(listOf("club"), view().gear.owned.values.flatten().map { it.ref })
+        assertEquals(setOf(LANTERN_ROAD), view().gear.shop.map { it.pack }.toSet())
+        assertNull(saga.temperGear("moss:helm"))
+        assertEquals(500.0 - 3 * 40 - LanternGear.TEMPER - LanternGear.ATTUNE, character().gold, 0.0)
+    }
+
+    @Test
+    fun `the pick after a Shade fell names its pack`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        val held = held()
+        val pack = held.game!!.pack("moss")!!
+        val fallen = pack.copy(story = pack.story!!.copy(shades = listOf(LanternShade(1, 20, fellBy = "Run"))))
+        LanternStore(sagaDb).write(held, held.copy(game = held.game!!.withPack(fallen)))
+        val waiting = view().gear.waiting!!
+        assertEquals("moss" to "Damp", waiting.pack to waiting.shadeName)
+        val item = waiting.items.first()
+        saga.pickGear(LANTERN_ROAD, 1, item.id)
+        assertEquals("another pack's Shade", waiting, view().gear.waiting)
+        saga.pickGear("moss", 1, item.id)
+        assertEquals(listOf(item.id to 1L), game().pack("moss")!!.gear.map { it.item to it.stage })
+        assertEquals(emptyList<GearRow>(), game().road.gear)
+    }
+
+    /** With [why] nothing is shown of the story and no step changes the game, while days and gear go on. */
+    private suspend fun nothingToPlay(why: CanPlay, pack: String) {
+        val v = view()
+        assertEquals(NextStep.None(why), v.next)
+        assertEquals(pack, v.pack)
+        assertNull(v.book)
+        assertNull(v.scene)
+        assertNull(v.shade)
+        assertEquals(listOf<Any>(0, 0, emptyList<Any>(), emptyList<Any>()), listOf(v.walked, v.roadLength, v.chronicle, v.memories))
+        assertEquals("Warrior", v.classId)
+        val strip = runBlocking { saga.strip.first() }
+        assertEquals(listOf(v.next, v.pack, v.embers, v.shade), listOf(strip.next, strip.pack, strip.embers, strip.shade))
+        val before = held()
+        tryAll()
+        assertEquals(before, held())
+        saga.linkTag("tag$why", "wit")
+        assertTrue("links stay possible", "tag$why" in view().tagLinks)
+        val days = game().days
+        log("n$why", "n$why")
+        assertEquals("tasks still count", 1, saga.collectEmbers().let { game().days.last().tasks.size - (days.lastOrNull()?.tasks?.size ?: 0) })
+    }
+
+    @Test
+    fun `without a story nothing is played, and its strikes help no later one`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        val stories = game().packs.map { it.story }
+        assertTrue(saga.activatePack(""))
+        nothingToPlay(CanPlay.OFF, "")
+        assertEquals(emptyList<StrikeLine>(), view().today.strikes)
+        assertEquals(stories, game().packs.map { it.story })
+        assertTrue(saga.activatePack(LANTERN_ROAD))
+        saga.collectEmbers()
+        assertEquals("a task ticked without a story", 0, view().shade?.damage ?: 0)
+    }
+
+    @Test
+    fun `an uninstalled story is off and comes back as it was`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        saga.openNext()
+        val open = view().scene
+        val tale = mossTale()
+        assertTrue(saga.uninstallPack("moss"))
+        nothingToPlay(CanPlay.OFF, "")
+        assertEquals(tale, mossTale())
+        assertTrue(saga.installPack("moss", 1, "Moss", "Ann", 3))
+        assertEquals("active again", "moss" to open, view().pack to view().scene)
+    }
+
+    @Test
+    fun `a story whose files are not here waits for them`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        val was = view()
+        val tale = mossTale()
+        shelf.put("moss", null)
+        nothingToPlay(CanPlay.NO_FILES, "moss")
+        assertEquals("no Shade is changed without the book", tale, mossTale())
+        assertNull(saga.book("moss"))
+        shelf.put("moss", PackBook(moss, 3))
+        assertEquals("the view follows the files", was.next to was.book, view().next to view().book)
+        assertEquals(moss.title, saga.book("moss")!!.title)
+    }
+
+    @Test
+    fun `a story played further with a newer package waits for the update`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        shelf.put("moss", PackBook(moss, 4))
+        assertEquals("an update alone changes nothing", 3L, mossTale().content)
+        saga.openNext()
+        assertEquals("the scene notes the content it came from", 4L, mossTale().content)
+        val open = view().scene
+        for (older in listOf(PackBook(moss.copy(scenes = moss.scenes.filter { it.id != "r1" }), 4), PackBook(moss, 3))) {
+            shelf.put("moss", older)
+            assertEquals(NextStep.None(CanPlay.UPDATE), view().next)
+        }
+        nothingToPlay(CanPlay.UPDATE, "moss")
+        shelf.put("moss", PackBook(moss, 4))
+        assertEquals(open, view().scene)
+    }
+
+    @Test
+    fun `the view shows a new file at once`() = runBlocking {
+        withMoss()
+        saga.activatePack("moss")
+        shelf.put("moss", null)
+        val seen = async(Dispatchers.Default) { withTimeoutOrNull(10_000) { saga.view.first { it.next is NextStep.Prologue } } }
+        kotlinx.coroutines.delay(200)
+        shelf.put("moss", PackBook(moss, 3))
+        assertEquals("moss", seen.await()?.pack)
+    }
+
+    @Test
+    fun `restart and forget keep the embers spent`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        richWith(100.0)
+        saga.buyGear("moss", "helm")
+        scene("leap")
+        val embers = embers()
+        val replaced = SagaWrites.replaced.value
+        assertTrue(saga.restartStory("moss"))
+        assertEquals("typed lines are void", replaced + 1, SagaWrites.replaced.value)
+        assertEquals(NextStep.Prologue("p1"), view().next)
+        assertEquals("a new Shade stands", 0 to "Damp", view().shade!!.let { it.damage to it.name })
+        assertEquals(listOf<Any>(embers, "Warrior", 1), listOf(embers(), view().classId, game().pack("moss")!!.gear.size))
+
+        val present = saga.exportSave()
+        val kept = mutableListOf<String>()
+        assertTrue(saga.forgetPack("moss") { kept += it })
+        assertEquals("a copy first", listOf(present), kept)
+        val left = game().pack("moss")!!
+        assertEquals(listOf<Any?>(1L, false, null, 0), listOf(left.gen, left.on, left.story, left.gear.size))
+        assertEquals(embers, embers())
+        assertEquals(emptyMap<String, Any>(), view().gear.hero.worn)
+        assertEquals("the other story is as it was", 1L, game().tale.prologueWalked)
+
+        assertTrue("the file brings it back", saga.importSave(present))
+        assertEquals(listOf("helm"), game().pack("moss")!!.gear.map { it.item })
+    }
+
+    @Test
+    fun `a change of a pack that is not active voids nothing typed`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        val replaced = SagaWrites.replaced.value
+        saga.restartStory("moss")
+        saga.uninstallPack("moss")
+        saga.installPack("moss", 2, "Moss", "Ann", 3)
+        assertEquals(replaced, SagaWrites.replaced.value)
+        val same = held()
+        assertTrue("again", saga.installPack("moss", 2, "Moss", "Ann", 3))
+        assertTrue("unknown", saga.activatePack("fern"))
+        assertTrue("unknown", saga.uninstallPack("fern"))
+        assertEquals(same, held())
+        saga.activatePack("moss")
+        assertEquals(replaced + 1, SagaWrites.replaced.value)
+    }
+
+    @Test
+    fun `a change of a pack that fails half way changes nothing`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        richWith(100.0)
+        val was = held()
+        val replaced = SagaWrites.replaced.value
+        assertTrue("no copy, no forgetting", runCatching { saga.forgetPack("moss") { throw java.io.IOException("no space") } }.isFailure)
+        assertEquals(was, held())
+        breakWrites()
+        val steps = listOf<suspend () -> Any?>(
+            { saga.forgetPack("moss") {} }, { saga.restartStory("moss") }, { saga.uninstallPack("moss") }, { saga.activatePack(LANTERN_ROAD) },
+            { saga.installPack("fern", 1, "Fern", "Ann", 1) }, { saga.openNext() }, { saga.buyGear("moss", "helm") },
+        )
+        steps.forEachIndexed { i, step ->
+            assertTrue("step $i", runCatching { step() }.isFailure)
+            assertEquals("step $i", was, held())
+        }
+        assertEquals("nothing typed is void", replaced, SagaWrites.replaced.value)
+        assertEquals("the gold came back", 100.0, character().gold, 0.0)
+        assertEquals(emptyList<EventLogEntity>(), purchases())
+    }
+
+    @Test
+    fun `no pack is changed while a newer game waits or the game is damaged`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        markNewer()
+        val was = held()
+        assertFalse(saga.installPack("fern", 1, "Fern", "Ann", 1))
+        assertFalse(saga.forgetPack("moss") { error("no copy of what stays") })
+        assertEquals(was, held())
+        breakHead("broken")
+        assertFalse(saga.activatePack("moss"))
+        assertFalse(saga.restartStory("moss"))
+        assertEquals("", view().pack)
+    }
+
+    @Test
+    fun `an open result is checked against the book of its pack, if that is here and new enough`() = runBlocking {
+        withMoss()
+        throughPrologue()
+        saga.activatePack("moss")
+        scene("a")
+        saga.openNext()
+        saga.choose("leap", false, emptyMap())
+        val file = saga.exportSave()
+        val other = file.replace("\"choice\":\"leap\"", "\"choice\":\"gone\"")
+        assertTrue(other != file)
+        assertFalse(saga.importSave(other))
+        assertTrue(saga.importSave(file))
+        // Another device may have played it with a newer package.
+        shelf.put("moss", PackBook(moss, 2))
+        assertTrue(saga.importSave(other))
+        assertEquals(NextStep.None(CanPlay.UPDATE), view().next)
+        shelf.put("moss", null)
+        assertTrue(saga.importSave(other))
+        assertEquals(NextStep.None(CanPlay.NO_FILES), view().next)
+        assertEquals("gone", mossTale().choices.last().choice)
     }
 }

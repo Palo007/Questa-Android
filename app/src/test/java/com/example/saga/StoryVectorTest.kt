@@ -16,13 +16,16 @@ import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGame
 import com.example.saga.shared.LanternParse
 import com.example.saga.shared.canonValue
+import com.example.saga.shared.pack
 import com.example.saga.shared.parseLantern
 import com.example.saga.shared.toJson
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -121,7 +124,7 @@ class StoryVectorTest {
             val start = game(given.getValue("game"))
             val seed = input.text("seed")?.toLong() ?: 0L
             val saga = SagaRepository(
-                sagaDb, core, book, { ZoneId.of("UTC") }, { seed }, deviceIdNow = { start.story.dev },
+                sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { seed }, deviceIdNow = { start.pack(LANTERN_ROAD)!!.story!!.dev },
             )
             val store = LanternStore(sagaDb)
             runBlocking {
@@ -200,8 +203,12 @@ class StoryVectorTest {
     private fun stamps(got: JsonObject, start: JsonObject, want: JsonObject): JsonObject {
         fun held(into: JsonObject, key: String, before: JsonObject, after: JsonObject): JsonObject =
             if (before[key] != after[key]) into else JsonObject(into + (key to after.getValue(key)))
-        var story = got.obj("story")
-        for (key in listOf("at", "dev")) story = held(story, key, start.obj("story"), want.obj("story"))
-        return held(JsonObject(got + ("story" to story)), "saved", start, want)
+        // The cases are games of version 1, so their one pack is The Lantern Road.
+        fun story(of: JsonObject) = of.getValue("packs").jsonArray.single().jsonArray[1].jsonObject.obj("story")
+        var story = story(got)
+        for (key in listOf("at", "dev")) story = held(story, key, story(start), story(want))
+        val row = got.getValue("packs").jsonArray.single().jsonArray
+        val pack = JsonArray(listOf(row[0], JsonObject(row[1].jsonObject + ("story" to story))))
+        return held(JsonObject(got + ("packs" to JsonArray(listOf(pack)))), "saved", start, want)
     }
 }

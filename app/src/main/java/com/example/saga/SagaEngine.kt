@@ -215,6 +215,11 @@ object SagaEngine {
         return leans.last { counts[it] == best }
     }
 
+    /** [leans] as in the choices: a virtue stands for the class [book] has for it. */
+    fun suggestClass(book: SagaBook, leans: List<String>): String? = suggestClass(
+        leans.mapNotNull { lean -> if (Virtue.of(lean) == null) lean else book.classes.firstOrNull { it.virtue == lean }?.id },
+    )
+
     // ------------------------------------------------------------ story order
 
     /** The scene really played at road position [id]: its stand-in when the condition fails. */

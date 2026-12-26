@@ -4,8 +4,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * The Lantern Road story, as read from `assets/saga/<language>/` (json files). Text lives only in
- * those files, so another language is another folder. Pure Kotlin: the caller reads the files.
+ * The book of a story: The Lantern Road from `assets/saga/<language>/` (json files), others from their package.
+ * Text lives only in those files, so another language is another folder. Pure Kotlin: the caller reads the files.
  */
 
 /** Conditions on a choice or a scene. Every set field must hold. */
@@ -42,7 +42,7 @@ data class Choice(
     val triumph: Outcome? = null,
     val cost: Outcome? = null,
     val setback: Outcome? = null,
-    /** Prologue only: the class this answer speaks for. */
+    /** Prologue only: the virtue whose class this answer speaks for; in The Lantern Road the class itself. */
     val leans: String? = null,
 )
 
@@ -153,7 +153,18 @@ object SagaContent {
     /** The folder under `assets/`. */
     const val DIR = "saga/en"
 
+    /** For a book without classes: the texts of The Lantern Road. */
+    val CLASSES = listOf(
+        ClassInfo("Warrior", "might", "Does the hard thing first.", "You like challenge, training and effort you can see.", "Stand Firm"),
+        ClassInfo("Mage", "wit", "Looks twice, then acts once.", "You like learning, planning and quiet focus.", "Foresight"),
+        ClassInfo("Ranger", "grit", "Keeps walking, in any weather.", "You like routine, open air and steady progress.", "Pathfinding"),
+        ClassInfo("Bard", "heart", "Nobody walks alone.", "You like people, making things and looking after others.", "Rally"),
+    )
+
     private val json = Json { ignoreUnknownKeys = false }
+
+    /** The class may come from another story, so [book] does not have to know it. */
+    fun classOf(book: SagaBook?, id: String?): ClassInfo? = book?.classInfo(id) ?: CLASSES.firstOrNull { it.id == id }
 
     fun parsePart(text: String): SagaBook = json.decodeFromString(SagaBook.serializer(), text)
 

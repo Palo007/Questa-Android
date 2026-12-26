@@ -15,7 +15,10 @@ import com.example.data.sync.SyncDataStore
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternOpen
+import com.example.saga.shared.pack
+import com.example.saga.shared.withPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,7 +86,7 @@ class SagaShadeTest {
         AppBootQuiesce.quiesce()
     }
 
-    private fun repo(seed: Long) = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { seed })
+    private fun repo(seed: Long) = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { seed })
 
     private fun scene(id: String, choice: Choice = Choice(id = "on", text = "Go", result = Outcome("Done."))) =
         Scene(id = id, title = "T $id", text = "You.", choices = listOf(choice))
@@ -347,8 +350,9 @@ class SagaShadeTest {
         saga.collectEmbers()
         val store = LanternStore(sagaDb)
         val old = store.read()
-        val story = old.game!!.story.copy(shades = emptyList(), open = LanternOpen("r2", "road", "1", false))
-        store.write(old, old.copy(game = old.game!!.copy(story = story)))
+        val pack = old.game!!.pack(LANTERN_ROAD)!!
+        val story = pack.story!!.copy(shades = emptyList(), open = LanternOpen("r2", "road", "1", false))
+        store.write(old, old.copy(game = old.game!!.withPack(pack.copy(story = story))))
         saga.collectEmbers()
         assertNull(view().shade)
         saga.choose("on", false, emptyMap())
@@ -464,7 +468,7 @@ class SagaShadeTest {
         val reading = CountDownLatch(1)
         val goOn = CountDownLatch(1)
         // The seed is asked for the find, after the tables are read and before anything is written.
-        val slow = SagaRepository(sagaDb, core, book, { ZoneId.of("UTC") }, { reading.countDown(); goOn.await(10, TimeUnit.SECONDS); 1L })
+        val slow = SagaRepository(sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { reading.countDown(); goOn.await(10, TimeUnit.SECONDS); 1L })
         val count = launch(Dispatchers.IO) { slow.collectEmbers() }
         val wipe = try {
             assertTrue(withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) })
