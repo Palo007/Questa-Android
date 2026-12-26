@@ -298,4 +298,12 @@ class SagaScreenTest {
         assertEquals(1, back)
         rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
     }
+
+    @Test fun `the Lantern Road keeps its words, and the stories are one more button`() {
+        rule.setContent { SagaScreen(view().copy(pack = LANTERN_ROAD), book, SagaActions(), onClose = {}) }
+        rule.onNodeWithText("The Lantern Road").assertExists()
+        rule.onNodeWithText("Chronicle").assertExists()
+        rule.onNodeWithTag("saga_stories").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_install_file").assertExists()
+    }
 }

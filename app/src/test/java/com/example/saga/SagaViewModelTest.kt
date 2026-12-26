@@ -11,8 +11,12 @@ import com.example.QuestaApplication
 import com.example.data.local.AppDatabase
 import com.example.data.sync.SafetyCopies
 import com.example.saga.data.LanternDatabase
+import com.example.saga.packs.PackCode
+import com.example.saga.packs.PackKind
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.ui.SagaViewModel
+import com.example.saga.ui.StoryState
+import com.example.saga.ui.StoryStep
 import com.example.ui.freshMainDispatcher
 import com.example.ui.settings.OneFileProvider
 import kotlinx.coroutines.Job
@@ -23,12 +27,17 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +46,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -68,6 +78,13 @@ class SagaViewModelTest {
             if (done()) return
             Thread.sleep(10)
         }
+    }
+
+    /** Waits until the game is loaded; the view stays watched, as by the open page. */
+    private fun waitForBook() {
+        vm.viewModelScope.launch { vm.view.collect {} }
+        waitFor { vm.view.value.book != null }
+        assertNotNull(vm.view.value.book)
     }
 
     @Test fun aFailedSave_leavesNoEmptyFileThatLooksLikeASave() {
@@ -109,14 +126,14 @@ class SagaViewModelTest {
         vm = SagaViewModel(app, shared) { told++ }
         try {
             vm.setEnabled(true)
-            waitFor { vm.book.value != null }
+            waitForBook()
             val game = runBlocking { shared.get() }
             vm.open()
             vm.openNext()
             waitFor { told > 0 }
             assertEquals("one action, not the look at the log", 1, told)
             assertEquals(1, opened)
-            assertEquals(vm.book.value, game.book())
+            assertEquals(vm.view.value.book, game.book())
         } finally {
             closeGame()
         }
@@ -140,7 +157,7 @@ class SagaViewModelTest {
         val dir = File(app.filesDir, "safety/game").apply { deleteRecursively() }
         try {
             vm.setEnabled(true)
-            waitFor { vm.book.value != null }
+            waitForBook()
             val game = SagaRepository.open(app, app.repository)
             val old = runBlocking { game.collectEmbers(); game.exportSave() }
             SafetyCopies(dir) { 1_000L }.save(ofDropbox = false, old)
@@ -154,13 +171,230 @@ class SagaViewModelTest {
             waitFor { done != null }
 
             assertEquals(true, done)
-            // Loading unites the days and links; the story is the file's.
-            assertEquals(story(old), story(runBlocking { game.exportSave() }))
+            // Loading unites the days and links; the story is the file's, as a new run: strikes of the old one are dead.
+            val before = story(old)
+            val run = JsonPrimitive(before.getValue("run").jsonPrimitive.long + 1)
+            assertEquals(JsonObject(before + ("run" to run)), story(runBlocking { game.exportSave() }))
             waitFor { vm.lastCopy.value?.savedAt != 1_000L }
             assertEquals("the way back from the way back", present, vm.lastCopy.value!!.file.readText())
         } finally {
             closeGame()
             dir.deleteRecursively()
         }
+    }
+
+    // ------------------------------------------------------------ the stories page
+
+    private val said = mutableListOf<String>()
+    private var told = 0
+    private var picked = 0
+    private lateinit var shared: SharedSaga
+    private val failed = "That did not work. Nothing was changed."
+    private val copies get() = File(app.filesDir, "safety/game")
+
+    /** A view model with the real files and game; only the pictures are not decoded. */
+    private fun withStories(work: () -> Unit) {
+        lateinit var store: PackStore
+        shared = SharedSaga { store.load(); SagaRepository.open(app, app.repository, packs = store) }
+        store = PackStore(app, shared::get, { LanternDatabase.getDatabase(app) }, { true }) { file, bytes -> file.writeBytes(bytes) }
+        vm.viewModelScope.cancel()
+        vm = SagaViewModel(app, shared, store) { told++ }
+        copies.deleteRecursively()
+        try {
+            vm.setEnabled(true)
+            waitForBook()
+            vm.viewModelScope.launch { vm.stories.collect {} }
+            expect("the list") { vm.stories.value.isNotEmpty() }
+            work()
+        } finally {
+            closeGame()
+            copies.deleteRecursively()
+        }
+    }
+
+    private fun expect(what: String, done: () -> Boolean) {
+        waitFor(done)
+        assertTrue(what, done())
+    }
+
+    private fun ready() = expect("the step ends") { !vm.packWork.value.busy }
+
+    private fun pick(name: String) {
+        val uri = Uri.parse("content://questa.test.stories/${picked++}")
+        val bytes = javaClass.getResourceAsStream("/lantern/samples/$name.questapack")!!.readBytes()
+        shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+        vm.checkPackage(uri)
+    }
+
+    private fun check(name: String) {
+        pick(name)
+        ready()
+    }
+
+    private fun install(name: String) {
+        check(name)
+        assertNotNull(name, vm.packWork.value.question)
+        vm.installPackage { said += it }
+        ready()
+        assertNull(name, vm.packWork.value.problem)
+        assertNull(name, vm.packWork.value.question)
+    }
+
+    private fun moss() = vm.stories.value.firstOrNull { it.id == "moss" }
+
+    private fun mossBecomes(state: StoryState) = expect("moss is $state") { moss()?.state == state }
+
+    @Test fun aPackageIsChecked_thenAskedFor_thenInstalled() = withStories {
+        check("good-moss")
+        val question = vm.packWork.value.question!!
+        assertTrue("the question is on the page", vm.isOpen.value)
+        assertEquals(PackKind.NEW, question.choice.kind)
+        assertNull(question.otherAuthor)
+        assertNull("nothing is installed before the yes", moss())
+        assertEquals(0, told)
+
+        vm.installPackage { said += it }
+        ready()
+        assertEquals(listOf("Installed: The Moss Stair"), said)
+        assertEquals("a sync is asked for", 1, told)
+        mossBecomes(StoryState.READY)
+        assertEquals("Questa samples", moss()!!.info!!.manifest.author)
+        assertEquals("the story of the player stays the active one", LANTERN_ROAD, vm.view.value.pack)
+    }
+
+    @Test fun theSameFileIsARepair_andANewerOneAnUpdate() = withStories {
+        install("good-moss")
+        check("good-moss")
+        assertEquals(PackKind.REPAIR, vm.packWork.value.question!!.choice.kind)
+        check("good-moss-v2")
+        assertEquals("another file takes the place of the question", PackKind.UPDATE, vm.packWork.value.question!!.choice.kind)
+        vm.installPackage { said += it }
+        ready()
+        expect("version 2 is here") { moss()?.info?.manifest?.version == 2 }
+        check("good-moss")
+        assertEquals(PackCode.E_OLDER, (vm.packWork.value.problem as PackProblem.Refused).code)
+    }
+
+    @Test fun aWrongFile_saysWhy_andChangesNothing() = withStories {
+        install("good-moss")
+        told = 0
+        check("moss-v1-other-bytes")
+        assertEquals(PackCode.E_SAME, (vm.packWork.value.problem as PackProblem.Refused).code)
+        assertNull(vm.packWork.value.question)
+        vm.dropPackage()
+        assertNull(vm.packWork.value.problem)
+        check("newer-engine")
+        assertEquals(PackCode.E_NEWER, (vm.packWork.value.problem as PackProblem.Refused).code)
+        assertEquals(0, told)
+        assertEquals(StoryState.READY, moss()?.state)
+    }
+
+    @Test fun cancel_installsNothing() = withStories {
+        check("good-moss")
+        vm.dropPackage()
+        vm.installPackage { said += it }
+        waitFor { said.isNotEmpty() || told > 0 }
+        assertEquals(emptyList<String>(), said)
+        assertNull(moss())
+    }
+
+    @Test fun aCheckWhosePageWasLeft_asksNothing() = withStories {
+        pick("good-moss")
+        assertTrue(vm.packWork.value.checking)
+        vm.close()
+        assertTrue("it still runs", vm.packWork.value.busy)
+        ready()
+        assertNull(vm.packWork.value.question)
+        assertNull(vm.packWork.value.problem)
+    }
+
+    @Test fun anotherAuthorThatASyncBrought_isAskedAbout() = withStories {
+        check("good-moss")
+        assertNull(vm.packWork.value.question!!.otherAuthor)
+        runBlocking { shared.get().installPack("moss", 1, "The Moss Stair", "Zed", 1) }
+        vm.installPackage { said += it }
+        ready()
+        assertEquals("Zed", vm.packWork.value.question!!.otherAuthor)
+        assertEquals(emptyList<String>(), said)
+        vm.installPackage { said += it }
+        ready()
+        assertEquals(listOf("Installed: The Moss Stair"), said)
+    }
+
+    @Test fun aStoryIsPlayed_andStartedAgain() = withStories {
+        install("good-moss")
+        mossBecomes(StoryState.READY)
+        told = 0
+        vm.playStory("moss") { said += it }
+        ready()
+        mossBecomes(StoryState.PLAYING)
+        expect("its book is on the table") { vm.view.value.pack == "moss" && vm.view.value.book != null }
+        assertEquals(1, told)
+        assertFalse(StoryStep.RESTART in moss()!!.steps)
+
+        vm.openNext()
+        expect("it can start again") { StoryStep.RESTART in moss()!!.steps }
+        vm.restartStory("moss") { said += it }
+        ready()
+        expect("it is at its beginning") { StoryStep.RESTART !in moss()!!.steps }
+        assertEquals("only the install said something", listOf("Installed: The Moss Stair"), said)
+    }
+
+    @Test fun twoTaps_areOneStep() = withStories {
+        install("good-moss")
+        mossBecomes(StoryState.READY)
+        told = 0
+        said.clear()
+        vm.uninstallStory("moss") { said += it }
+        vm.uninstallStory("moss") { said += it }
+        ready()
+        mossBecomes(StoryState.REMEMBERED)
+        assertEquals(1, told)
+        assertEquals(emptyList<String>(), said)
+        assertNull("its files are gone", moss()!!.info)
+    }
+
+    @Test fun aStepTheStoryNoLongerOffers_isNotDone() = withStories {
+        vm.playStory("moss") { said += it }
+        ready()
+        assertEquals(listOf(failed), said)
+        assertEquals(0, told)
+        assertEquals(LANTERN_ROAD, vm.view.value.pack)
+    }
+
+    @Test fun forget_keepsACopyOfTheGameFirst() = withStories {
+        install("good-moss")
+        mossBecomes(StoryState.READY)
+        vm.forgetStory("moss") { said += it }
+        ready()
+        expect("moss is not listed any more") { moss() == null }
+        assertTrue(copies.listFiles()!!.single().readText().contains("The Moss Stair"))
+    }
+
+    @Test fun withoutTheCopy_nothingIsForgotten() = withStories {
+        install("good-moss")
+        mossBecomes(StoryState.READY)
+        told = 0
+        said.clear()
+        copies.parentFile!!.mkdirs()
+        copies.writeText("in the way") // no folder can be made here
+        vm.forgetStory("moss") { said += it }
+        ready()
+        assertEquals(listOf(failed), said)
+        assertEquals(0, told)
+        assertEquals(StoryState.READY, moss()?.state)
+        assertNotNull(moss()!!.info)
+    }
+
+    @Test fun theLanternRoad_comesBackWithoutAFile() = withStories {
+        fun road() = vm.stories.value.single { it.id == LANTERN_ROAD }
+        vm.uninstallStory(LANTERN_ROAD) { said += it }
+        ready()
+        expect("it is not on") { StoryStep.INSTALL in road().steps || StoryStep.AGAIN in road().steps }
+        expect("no story is on the table") { vm.view.value.book == null }
+        vm.installRoad(road().steps.first()) { said += it }
+        ready()
+        assertEquals(listOf("Installed: The Lantern Road"), said)
+        expect("it is played again") { road().state == StoryState.PLAYING && vm.view.value.book != null }
     }
 }

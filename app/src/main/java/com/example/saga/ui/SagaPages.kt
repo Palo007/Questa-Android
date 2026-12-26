@@ -73,7 +73,9 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
 
 @Composable
 internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, actions: SagaActions) {
-    val info = book.classInfo(view.classId)
+    // The class may come from another story, or no story is played now.
+    val info = SagaContent.classOf(book, view.classId)
+    val words = sagaWords(view.pack)
     SagaHeading(if (view.classId == null) "Your hero" else className(view.classId))
     HeroFigure(view.gear)
     if (info == null) {
@@ -138,14 +140,14 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     }
 
     SagaHeading("Memories")
-    if (view.memories.isEmpty()) SagaNote("None yet. The road gives them.")
+    if (view.memories.isEmpty()) SagaNote("None yet. The ${words.road} gives them.")
     view.memories.mapNotNull(book::memoryLine).forEach { SagaCard { SagaBody(SagaContent.fill(it, view.words)) } }
 
     SagaHeading("Items")
     if (view.items.isEmpty()) SagaNote("Your pockets are light for now.")
     view.items.mapNotNull(book::item).forEach { item ->
         SagaCard {
-            SagaPicture(item.picture, SagaContent.fill(item.name, view.words))
+            SagaPicture(item.picture, SagaContent.fill(item.name, view.words), pack = view.pack)
             Text(SagaContent.fill(item.name, view.words), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             SagaNote(SagaContent.fill(item.text, view.words))
         }
@@ -198,6 +200,7 @@ private fun VirtuePicker(name: String, tag: String, linked: String?, onPick: (vi
 
 @Composable
 internal fun ChroniclePage(view: SagaView) {
+    val words = sagaWords(view.pack)
     SagaHeading("Chronicle")
     if (view.chronicle.isEmpty()) SagaNote("Your story starts with the first choice.")
     view.chronicle.forEach { entry ->
@@ -208,13 +211,13 @@ internal fun ChroniclePage(view: SagaView) {
             SagaBody(entry.resultText)
         }
     }
-    if (view.fallen.isNotEmpty()) SagaHeading("Shades that fell")
+    if (view.fallen.isNotEmpty()) SagaHeading("${capital(words.opponent)}s that fell")
     view.fallen.forEach { shade ->
         SagaCard {
             Text(shade.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             SagaBody(shade.text)
         }
     }
-    if (view.finds.isNotEmpty()) SagaHeading("Found on the road")
+    if (view.finds.isNotEmpty()) SagaHeading("Found on the ${words.road}")
     view.finds.forEach { SagaCard { SagaBody(it) } }
 }

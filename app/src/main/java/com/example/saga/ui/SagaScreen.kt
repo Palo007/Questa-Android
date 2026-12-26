@@ -54,7 +54,7 @@ import com.example.ui.visuals.QuestaToastHost
 import com.example.ui.visuals.rememberToastState
 
 /** What the screens can ask for. */
-class SagaActions(
+data class SagaActions(
     val openNext: () -> Unit = {},
     val choose: (choiceId: String, useSkill: Boolean, inputs: Map<String, String>) -> Unit = { _, _, _ -> },
     /** Like [choose], with a task standing by the hero. */
@@ -71,15 +71,19 @@ class SagaActions(
     val buyGear: (pack: String, itemId: String) -> Unit = { _, _ -> },
     val attuneGear: (ref: String, virtueId: String) -> Unit = { _, _ -> },
     val temperGear: (ref: String) -> Unit = {},
+    /** To the page with all stories. */
+    val openStories: () -> Unit = {},
     /** Shows a short message. */
     val say: (String) -> Unit = {},
-    /** What was typed but not yet chosen, by "scene/input". */
+    /** What was typed but not yet chosen, by the ref of "scene/input". */
     val drafts: MutableMap<String, String> = mutableMapOf(),
 )
 
-/** The full-screen page of The Lantern Road. Draws nothing while closed or switched off. */
+/** The full-screen page of the stories. Draws nothing while closed or switched off. */
 @Composable
 fun SagaHost(viewModel: SagaViewModel) {
+    // Before the page is open: the chosen file may come back after Android restarted the app.
+    val pickFile = rememberPackagePicker(viewModel)
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
     val open by viewModel.isOpen.collectAsStateWithLifecycle()
     if (!enabled || !open) return
@@ -87,6 +91,8 @@ fun SagaHost(viewModel: SagaViewModel) {
     val view by viewModel.view.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val paying by viewModel.paying.collectAsStateWithLifecycle()
+    val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val packWork by viewModel.packWork.collectAsStateWithLifecycle()
     // Its own: the messages of the task screen are under this window.
     val toasts = rememberToastState()
     val say: (String) -> Unit = { toasts.show(it) }
@@ -113,12 +119,25 @@ fun SagaHost(viewModel: SagaViewModel) {
         say = say,
         drafts = viewModel.drafts,
     )
+    val storyActions = StoryActions(
+        play = { viewModel.playStory(it, say) },
+        restart = { viewModel.restartStory(it, say) },
+        uninstall = { viewModel.uninstallStory(it, say) },
+        forget = { viewModel.forgetStory(it, say) },
+        installRoad = { viewModel.installRoad(it, say) },
+        pickFile = pickFile,
+        installFile = { viewModel.installPackage(say) },
+        drop = viewModel::dropPackage,
+    )
     Dialog(
         onDismissRequest = viewModel::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).safeDrawingPadding().padding(bottom = navBottom)) {
-            SagaScreen(view, view.book ?: SagaBook(), actions, viewModel::close, tags, paying = paying)
+            SagaScreen(
+                view, view.book ?: SagaBook(), actions, viewModel::close, tags,
+                paying = paying, stories = stories, packWork = packWork, storyActions = storyActions,
+            )
             QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
         }
     }
@@ -134,7 +153,7 @@ private fun trouble(view: SagaView): String? = when {
     else -> null
 }
 
-internal enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE }
+internal enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE, STORIES }
 
 /** Stateless apart from which page is shown. Back goes to the road first, then calls [onClose]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -147,18 +166,38 @@ fun SagaScreen(
     tags: List<TagEntity> = emptyList(),
     modifier: Modifier = Modifier,
     paying: Boolean = false,
+    stories: List<StoryRow> = emptyList(),
+    packWork: PackWork = PackWork(),
+    storyActions: StoryActions = StoryActions(),
 ) {
-    var page by rememberSaveable { mutableStateOf(SagaPage.ROAD) }
-    val back: () -> Unit = { if (page == SagaPage.ROAD) onClose() else page = SagaPage.ROAD }
+    // A file that was chosen before a restart of the app is being checked: its question comes on the stories page.
+    var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else SagaPage.ROAD) }
+    // The story whose page was opened: that of another one is not shown unasked.
+    var openedIn by rememberSaveable { mutableStateOf("") }
+    fun go(to: SagaPage) {
+        if (page == SagaPage.STORIES) storyActions.drop()
+        openedIn = view.pack
+        page = to
+    }
+    val back: () -> Unit = {
+        when {
+            page == SagaPage.ROAD -> onClose()
+            page == SagaPage.STORIES && packWork.question != null -> storyActions.drop()
+            else -> go(SagaPage.ROAD)
+        }
+    }
+    val pageActions = actions.copy(openStories = { go(SagaPage.STORIES) })
     BackHandler(onBack = back)
 
     // The story page needs something on the table; otherwise the road is shown.
     val choosing = view.scene == null && view.next is NextStep.ChooseClass
-    val shown = if (page == SagaPage.STORY && view.scene == null && !choosing) SagaPage.ROAD else page
+    val noStory = (view.scene == null && !choosing) || view.pack != openedIn
+    val shown = if (page == SagaPage.STORY && noStory) SagaPage.ROAD else page
+    val words = sagaWords(view.pack)
 
     Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
-        // A new page, scene or result starts at the top.
-        key(shown, view.scene?.scene?.id, view.scene?.result != null) {
+        // A new page, story, scene or result starts at the top, and so do the question and the message of a package.
+        key(shown, view.pack, view.scene?.scene?.id, view.scene?.result != null, packWork.checking, packWork.question, packWork.problem) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -175,7 +214,7 @@ fun SagaScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OptiRootTokens.Ink)
                         }
                         Text(
-                            book.title.ifEmpty { "The Lantern Road" },
+                            book.title.ifEmpty { if (view.ready && !view.broken) "Stories" else ROAD_TITLE },
                             color = OptiRootTokens.Ink,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -187,18 +226,18 @@ fun SagaScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        val embers = if (view.embers == 1) "1 ember" else "${view.embers} embers"
                         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
                             Text(
-                                embers,
+                                words.embers(view.embers),
                                 color = OptiRootTokens.Gold,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("saga_embers").semantics { contentDescription = "$embers in your lantern" },
+                                modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
                             )
                         }
-                        SagaButton("Hero", { page = SagaPage.HERO }, Modifier.testTag("saga_hero"), primary = false)
-                        SagaButton("Gear", { page = SagaPage.GEAR }, Modifier.testTag("saga_gear"), primary = false)
-                        SagaButton("Chronicle", { page = SagaPage.CHRONICLE }, Modifier.testTag("saga_chronicle"), primary = false)
+                        SagaButton("Hero", { go(SagaPage.HERO) }, Modifier.testTag("saga_hero"), primary = false)
+                        SagaButton("Gear", { go(SagaPage.GEAR) }, Modifier.testTag("saga_gear"), primary = false)
+                        SagaButton("Chronicle", { go(SagaPage.CHRONICLE) }, Modifier.testTag("saga_chronicle"), primary = false)
+                        SagaButton("Stories", pageActions.openStories, Modifier.testTag("saga_stories"), primary = false)
                     }
 
                     trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
@@ -206,21 +245,22 @@ fun SagaScreen(
                         SagaNote("The lantern is being lit...")
                     } else if (!view.broken) {
                         when (shown) {
-                            SagaPage.ROAD -> RoadPage(view, book, actions) { page = SagaPage.STORY }
+                            SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }
                             SagaPage.STORY -> {
                                 val open = view.scene
                                 if (open != null) {
-                                    ScenePage(open, view, book, actions) { page = SagaPage.ROAD }
+                                    ScenePage(open, view, book, pageActions) { go(SagaPage.ROAD) }
                                 } else {
                                     ClassPage((view.next as? NextStep.ChooseClass)?.suggested, view, book) {
                                         actions.chooseClass(it)
-                                        page = SagaPage.ROAD
+                                        go(SagaPage.ROAD)
                                     }
                                 }
                             }
                             SagaPage.HERO -> HeroPage(view, book, tags, actions)
                             SagaPage.GEAR -> GearPage(view, actions, paying)
                             SagaPage.CHRONICLE -> ChroniclePage(view)
+                            SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions)
                         }
                     }
                 }

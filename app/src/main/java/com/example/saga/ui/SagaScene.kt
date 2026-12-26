@@ -48,6 +48,7 @@ import com.example.saga.SagaContent
 import com.example.saga.SagaEngine
 import com.example.saga.SagaView
 import com.example.saga.SceneResult
+import com.example.saga.shared.ref
 import com.example.ui.theme.OptiRootTokens
 
 /** The scene on the table: its text and choices, or the result once a choice is made. */
@@ -55,7 +56,7 @@ import com.example.ui.theme.OptiRootTokens
 internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions: SagaActions, toRoad: () -> Unit) {
     val scene = open.scene
     val result = open.result
-    SagaPicture(scene.picture, scene.pictureAlt)
+    SagaPicture(scene.picture, scene.pictureAlt, pack = view.pack)
     open.stageTitle?.let { SagaNote(it) }
     SagaHeading(scene.title)
     if (result != null) {
@@ -69,8 +70,9 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
 
     // Typed lines survive a rotation and leaving the page; a blank one stands for the default.
     val typed = scene.inputs.associate { input ->
-        key(scene.id, input.key) {
-            val draft = "${scene.id}/${input.key}"
+        // By pack: two stories may use the same ids.
+        key(view.pack, scene.id, input.key) {
+            val draft = ref(view.pack, "${scene.id}/${input.key}")
             var value by rememberSaveable { mutableStateOf(actions.drafts[draft].orEmpty()) }
             OutlinedTextField(
                 value = value,
@@ -88,7 +90,7 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
     }
 
     open.choices.forEach { c ->
-        key(scene.id, c.choice.id) {
+        key(view.pack, scene.id, c.choice.id) {
             ChoiceCard(c, open.skillReady, book.classInfo(view.classId)?.skill, open.ally) { useSkill, useAlly ->
                 (if (useAlly) actions.chooseWithAlly else actions.choose)(c.choice.id, useSkill, typed)
             }
@@ -222,7 +224,7 @@ private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, boo
     result.outcome.items.mapNotNull(book::item).forEach {
         SagaCard(border = OptiRootTokens.Gold) {
             SagaNote("New item")
-            SagaPicture(it.picture, SagaContent.fill(it.name, view.words))
+            SagaPicture(it.picture, SagaContent.fill(it.name, view.words), pack = view.pack)
             SagaBody(SagaContent.fill(it.name, view.words))
             SagaNote(SagaContent.fill(it.text, view.words))
         }

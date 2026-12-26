@@ -61,6 +61,16 @@ fun rememberSagaFiles(viewModel: SagaViewModel): SagaFiles {
     )
 }
 
+/** Opens the file choice for a story package. Call where the composition always runs, see [rememberSagaFiles]. */
+@Composable
+internal fun rememberPackagePicker(viewModel: SagaViewModel): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.checkPackage(uri)
+    }
+    // Every type: nobody knows .questapack, so each file app calls it something else.
+    return { picker.launch(arrayOf("*/*")) }
+}
+
 /** The game's part of the Settings sheet: the switch, loading a save file, the safety copy and the art credits. */
 @Composable
 fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
@@ -136,8 +146,8 @@ internal fun SagaLoadButton(onLoad: () -> Unit) {
 
 /** Only the look of the Settings questions is used: the answer stays here. */
 @Composable
-private fun SagaQuestion(title: String, text: String, onNo: () -> Unit, onYes: () -> Unit) = SettingsModalDialogs(
-    SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text)),
+internal fun SagaQuestion(title: String, text: String, onNo: () -> Unit, yes: String = "Yes", onYes: () -> Unit) = SettingsModalDialogs(
+    SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text, yes)),
     object : SettingsActions {
         override fun confirm(op: ConfirmOp) = onYes()
         override fun dismissConfirm() = onNo()

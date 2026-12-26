@@ -2,6 +2,7 @@ package com.example.saga
 
 import android.app.Application
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
+import com.example.saga.ui.LocalPackFiles
+import com.example.saga.ui.PackFiles
 import com.example.saga.ui.SagaPicture
 import com.example.saga.ui.decodePicture
 import com.example.ui.freshMainDispatcher
@@ -42,5 +45,26 @@ class SagaPictureTest {
     @Test fun `no picture, no place`() {
         rule.setContent { SagaPicture("art_not_there", "Nothing") }
         rule.onNodeWithContentDescription("Nothing").assertDoesNotExist()
+    }
+
+    private fun showPackPicture(bytes: ByteArray?, asked: MutableList<String> = mutableListOf()) {
+        val files = PackFiles(picture = { pack, path -> asked += "$pack $path"; bytes }, info = { null })
+        rule.setContent {
+            CompositionLocalProvider(LocalPackFiles provides files) { SagaPicture("moss_gate", "Gate", Modifier.width(30.dp), "moss") }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test fun `a picture of a package comes from its file`() {
+        val resources = ApplicationProvider.getApplicationContext<Application>().resources
+        val asked = mutableListOf<String>()
+        showPackPicture(resources.openRawResource(R.drawable.art_shade_fogling).use { it.readBytes() }, asked)
+        rule.onNodeWithContentDescription("Gate").assertHeightIsEqualTo(40.dp)
+        assertEquals(listOf("moss art/moss_gate.webp"), asked)
+    }
+
+    @Test fun `a picture of a package that is no picture leaves no place`() {
+        showPackPicture(byteArrayOf(1, 2, 3))
+        rule.onNodeWithContentDescription("Gate").assertDoesNotExist()
     }
 }

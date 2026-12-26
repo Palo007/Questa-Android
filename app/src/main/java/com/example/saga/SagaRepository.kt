@@ -285,6 +285,7 @@ class SagaRepository(
             fullLantern = report.fullLantern,
             find = report.find,
             newestAt = report.newestAt,
+            pack = result.game.activePack()?.id.orEmpty(),
         )
     }
 
@@ -1095,6 +1096,7 @@ class SagaRepository(
             ready = true,
             newer = stored.local.newer,
             pack = game.activePack()?.id.orEmpty(),
+            title = game.activePack()?.name?.title.orEmpty(),
             embers = if (stored.game == null) 0 else balance(game).toInt(),
             classId = hero.cls,
             virtues = hero.virtues,

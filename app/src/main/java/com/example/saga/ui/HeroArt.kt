@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import com.example.saga.HeroLook
+import com.example.saga.PackInfo
 import com.example.saga.Virtue
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
@@ -28,6 +29,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import java.util.WeakHashMap
 
 /** The drawings of the hero and the gear, ready to draw. The web app draws the same file. */
 internal class HeroArt(
@@ -115,6 +118,43 @@ private fun shapeOf(shape: ArtShape): HeroShape {
     )
 }
 
+/**
+ * The layers of a package's `hero.json`, already checked by the store. A shape without a colour draws nothing;
+ * a layer that can't be read is not drawn.
+ */
+internal fun parsePackLayers(hero: JsonObject): Map<String, HeroLayer> {
+    val layers = hero["layers"] as? JsonObject ?: return emptyMap()
+    return layers.mapNotNull { (id, json) ->
+        try {
+            val layer = artJson.decodeFromJsonElement(ArtLayer.serializer(), json)
+            fun shapes(list: List<ArtShape>) = list.filter { it.f != null || it.s != null }.map(::shapeOf)
+            id to HeroLayer(layer.box?.let(::boxOf), shapes(layer.back), shapes(layer.front), shapes(layer.trim))
+        } catch (e: Exception) {
+            Log.w("LanternRoad", "no drawing of $id", e)
+            null
+        }
+    }.toMap()
+}
+
+/** Each installed version is read once: a new one comes with a new [PackInfo]. */
+private object PackArtFiles {
+    private val read = WeakHashMap<PackInfo, Map<String, HeroLayer>>()
+
+    @Synchronized
+    fun layers(info: PackInfo): Map<String, HeroLayer> = read.getOrPut(info) { info.hero?.let(::parsePackLayers).orEmpty() }
+}
+
+/** Pack -> item -> layer, for the packages among [packs]. Empty until they are read. */
+@Composable
+private fun rememberPackLayers(packs: Set<String>): Map<String, Map<String, HeroLayer>> {
+    val files = packFiles()
+    val infos = packs.filter { it != LANTERN_ROAD }.mapNotNull { pack -> files?.info?.invoke(pack)?.let { pack to it } }.toMap()
+    val layers = produceState(emptyMap<String, Map<String, HeroLayer>>(), infos) {
+        value = withContext(Dispatchers.Default) { infos.mapValues { PackArtFiles.layers(it.value) } }
+    }
+    return layers.value
+}
+
 /** Read once for the whole app. A missing or damaged file is no picture and is not tried again. */
 internal object HeroArtFile {
     const val PATH = "saga/hero-art.json"
@@ -154,8 +194,8 @@ internal fun rememberHeroArt(): HeroArt? {
 
 // ---------------------------------------------------------------- what is drawn
 
-/** Everything that is drawn for [look], from the back to the front. */
-internal fun layers(art: HeroArt, look: HeroLook): List<PaintedShape> {
+/** Everything that is drawn for [look], from the back to the front. [packs]: pack -> item -> layer of the packages. */
+internal fun layers(art: HeroArt, look: HeroLook, packs: Map<String, Map<String, HeroLayer>> = emptyMap()): List<PaintedShape> {
     val out = mutableListOf<PaintedShape>()
     fun chosen(key: String): Int = look.looks[key] ?: LanternGear.LOOKS.getValue(key).default
     val skin = art.skin[chosen("skin").toString()]
@@ -163,16 +203,15 @@ internal fun layers(art: HeroArt, look: HeroLook): List<PaintedShape> {
     fun part(name: String, list: (HeroLayer) -> List<HeroShape>) {
         art.layers[name]?.let { out += paint(list(it), skin, hair, null) }
     }
+    // By pack and item: a package may name an item like a part of the hero.
+    fun layer(pack: String, item: String) = if (pack == LANTERN_ROAD) art.layers[item] else packs[pack]?.get(item)
     fun back(slot: String) {
         val (pack, info, row) = look.worn[slot] ?: return
-        // The drawing knows the items of the Lantern Road only.
-        if (pack != LANTERN_ROAD) return
-        art.layers[info.id]?.let { out += paint(it.back, skin, hair, art.virtue[row.virtue]) }
+        layer(pack, info.id)?.let { out += paint(it.back, skin, hair, art.virtue[row.virtue]) }
     }
     fun front(slot: String) {
         val (pack, info, row) = look.worn[slot] ?: return
-        if (pack != LANTERN_ROAD) return
-        art.layers[info.id]?.let { out += paint(it.frontOf(row.level), skin, hair, art.virtue[row.virtue]) }
+        layer(pack, info.id)?.let { out += paint(it.frontOf(row.level), skin, hair, art.virtue[row.virtue]) }
     }
     val hairLayer = "hair${chosen("hair")}"
     val outfit = "outfit_${look.classId}".takeIf { it in art.layers } ?: "outfit_none"
@@ -219,16 +258,18 @@ private fun paint(shapes: List<HeroShape>, skin: List<Color>?, hair: List<Color>
 @Composable
 internal fun HeroPicture(look: HeroLook, modifier: Modifier = Modifier) {
     val art = rememberHeroArt() ?: return
-    ShapesPicture(remember(art, look) { layers(art, look) }, art.bounds, modifier)
+    val packs = rememberPackLayers(look.worn.values.mapTo(mutableSetOf()) { it.pack })
+    ShapesPicture(remember(art, look, packs) { layers(art, look, packs) }, art.bounds, modifier)
 }
 
 /** One item alone, cut to its box. Nothing without its drawing. */
 @Composable
-internal fun ItemPicture(itemId: String, virtue: String, level: Long, modifier: Modifier = Modifier) {
+internal fun ItemPicture(pack: String, itemId: String, virtue: String, level: Long, modifier: Modifier = Modifier) {
     val art = rememberHeroArt() ?: return
-    val layer = art.layers[itemId] ?: return
+    val packs = rememberPackLayers(setOf(pack))
+    val layer = (if (pack == LANTERN_ROAD) art.layers[itemId] else packs[pack]?.get(itemId)) ?: return
     val box = layer.box ?: return
-    ShapesPicture(remember(art, itemId, virtue, level) { itemLayers(art, layer, virtue, level) }, box, modifier)
+    ShapesPicture(remember(art, layer, virtue, level) { itemLayers(art, layer, virtue, level) }, box, modifier)
 }
 
 /** Draws the part [box] of the drawing as large as it fits, in the middle. */

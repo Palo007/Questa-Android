@@ -12,12 +12,20 @@ import com.example.QuestaApplication
 import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
 import com.example.saga.Collected
-import com.example.saga.SagaBook
+import com.example.saga.PackChoice
+import com.example.saga.PackProblem
+import com.example.saga.PackResult
+import com.example.saga.PackStore
 import com.example.saga.SagaPrefs
 import com.example.saga.SagaRepository
 import com.example.saga.SagaView
 import com.example.saga.SagaWrites
 import com.example.saga.SharedSaga
+import com.example.saga.data.LanternDatabase
+import com.example.saga.data.LanternStore
+import com.example.saga.shared.LANTERN_CONTENT
+import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.shared.pack
 import com.example.ui.SAVE_FAILED_TOAST
 import com.example.ui.settings.saveFile
 import kotlinx.coroutines.CancellationException
@@ -35,6 +43,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
@@ -43,11 +52,12 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * State and actions of The Lantern Road. While the switch is off nothing is loaded, the game
+ * State and actions of the stories. While the switch is off nothing is loaded, the game
  * database is not created and nothing is written. A failure in the game is logged, never thrown.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,13 +65,14 @@ class SagaViewModel(
     private val app: QuestaApplication,
     /** The repository the sync uses too. */
     private val shared: SharedSaga = app.saga,
+    /** The files of the story packages; the ones [shared] reads. */
+    private val packs: PackStore = app.packStore,
     /** Called after each action of the player, so a sync can be asked for. */
     private val afterAction: () -> Unit = {},
 ) : ViewModel() {
     private val prefs = SagaPrefs.forApp(app)
     private val loaded = MutableStateFlow<SagaRepository?>(null)
     private val _isOpen = MutableStateFlow(false)
-    private val _book = MutableStateFlow<SagaBook?>(null)
 
     val enabled: StateFlow<Boolean> = prefs.enabled
 
@@ -82,15 +93,23 @@ class SagaViewModel(
     val drafts = mutableMapOf<String, String>()
     val isOpen: StateFlow<Boolean> = _isOpen.asStateFlow()
 
-    /** Null until the story files are read. */
-    val book: StateFlow<SagaBook?> = _book.asStateFlow()
-
     val view: StateFlow<SagaView> = whenEnabled(SagaView()) { it.view }
 
     /** The little the task screen shows. */
     val stripView: StateFlow<SagaView> = whenEnabled(SagaView()) { it.strip }
 
     val emberCount: StateFlow<Int> = whenEnabled(0) { it.emberCount }
+
+    /** For the stories page. */
+    val stories: StateFlow<List<StoryRow>> = whenEnabled(emptyList()) {
+        combine(games().watch(), packs.books) { stored, books -> storyRows(stored.game, books, packs::info) }
+            .flowOn(Dispatchers.IO)
+    }
+
+    private val _packWork = MutableStateFlow(PackWork())
+
+    /** The step of the stories page that runs, or what it waits for. */
+    val packWork: StateFlow<PackWork> = _packWork.asStateFlow()
 
     /** The user's tags, for linking them to virtues. */
     val tags: StateFlow<List<TagEntity>> = app.repository.allTags
@@ -152,6 +171,7 @@ class SagaViewModel(
 
     fun close() {
         _isOpen.value = false
+        dropPackage()
     }
 
     fun setEnabled(on: Boolean) {
@@ -227,6 +247,107 @@ class SagaViewModel(
         }
     }
 
+    fun playStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.PLAY, id, say) {
+        // What was done so far still strikes for the old story.
+        it.collectEmbers()
+        it.activatePack(id)
+    }
+
+    fun restartStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.RESTART, id, say) { it.restartStory(id) }
+
+    fun uninstallStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.UNINSTALL, id, say) { packs.uninstall(id) }
+
+    fun forgetStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.FORGET, id, say) {
+        packs.forget(id) { old -> app.keepGameCopy(old, damaged = false) }
+    }
+
+    /** The Lantern Road comes with the app, so it needs no file. */
+    fun installRoad(step: StoryStep, say: (String) -> Unit) = storyStep(step, LANTERN_ROAD, say) {
+        it.installPack(LANTERN_ROAD, version = 1, ROAD_TITLE, author = "", LANTERN_CONTENT)
+    }
+
+    /** One step at a time. [say] gets what to tell the user, if there is something. */
+    private fun storyStep(step: StoryStep, id: String, say: (String) -> Unit, work: suspend (SagaRepository) -> Boolean) {
+        if (!startWork(PackWork(busy = true))) return
+        viewModelScope.launch {
+            var ok = false
+            try {
+                guard("the story step $step") {
+                    ok = withContext(NonCancellable + Dispatchers.Default) {
+                        val repo = repository()
+                        // A sync may have changed the story while the page or a question was open.
+                        val now = storyRows(games().read().game, packs.books.value, packs::info).firstOrNull { it.id == id }
+                        now != null && step in now.steps && work(repo)
+                    }
+                    if (ok) afterAction()
+                }
+            } finally {
+                _packWork.value = PackWork()
+            }
+            if (!ok) say(STEP_FAILED) else if (step.installs) say("Installed: $ROAD_TITLE")
+        }
+    }
+
+    /** Checks the chosen file; then the page asks, or says what is wrong. */
+    fun checkPackage(uri: Uri) {
+        if (!startWork(PackWork(busy = true, checking = true))) return
+        open() // closed when Android restarted the app behind the file choice
+        viewModelScope.launch {
+            var found: PackResult = PackProblem.NoGame
+            try {
+                guard("checking a story") { found = packs.check(uri) }
+            } finally {
+                val wanted = _packWork.value.checking
+                val got = found
+                _packWork.value = when {
+                    !wanted -> PackWork()
+                    got is PackChoice -> PackWork(question = PackQuestion(got))
+                    else -> PackWork(problem = got as? PackProblem)
+                }
+            }
+        }
+    }
+
+    /** Yes to the package in question. */
+    fun installPackage(say: (String) -> Unit) {
+        val asked = _packWork.value.question ?: return
+        if (!startWork(PackWork(busy = true, question = asked))) return
+        viewModelScope.launch {
+            var after = PackWork(problem = PackProblem.NoGame)
+            var done = false
+            try {
+                guard("installing a story") {
+                    val label = asked.choice.manifest
+                    // A sync may have brought the story of another author since the check.
+                    val known = withContext(Dispatchers.IO) { games().read().game?.pack(label.id)?.name?.author.orEmpty() }
+                    val other = known.takeIf { it.isNotEmpty() && it != label.author }
+                    if (other != null && other != asked.otherAuthor) {
+                        after = PackWork(question = PackQuestion(asked.choice, other))
+                        return@guard
+                    }
+                    val problem = packs.install(asked.choice)
+                    after = PackWork(problem = problem)
+                    done = problem == null
+                    if (done) afterAction()
+                }
+            } finally {
+                _packWork.value = after
+            }
+            if (done) say("Installed: ${asked.choice.manifest.title}")
+        }
+    }
+
+    /** Drops the question or the message. What runs goes on, but a check then asks nothing. */
+    fun dropPackage() = _packWork.update { PackWork(busy = it.busy) }
+
+    /** False = something else runs. */
+    private fun startWork(work: PackWork): Boolean {
+        val old = _packWork.value
+        return enabled.value && !old.busy && _packWork.compareAndSet(old, work)
+    }
+
+    private fun games() = LanternStore(LanternDatabase.getDatabase(app))
+
     fun exportTo(uri: Uri) {
         viewModelScope.launch {
             saveFile(app, uri, "Game saved") {
@@ -265,7 +386,6 @@ class SagaViewModel(
     }
 
     private suspend fun repository(): SagaRepository = shared.get().also {
-        _book.value = it.book()
         loaded.value = it
     }
 
@@ -304,7 +424,7 @@ class SagaViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as QuestaApplication
-                SagaViewModel(app, app.saga) { app.gamePlayed() }
+                SagaViewModel(app, app.saga, app.packStore) { app.gamePlayed() }
             }
         }
     }

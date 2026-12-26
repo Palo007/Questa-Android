@@ -41,6 +41,7 @@ import com.example.saga.GearView
 import com.example.saga.OwnedGear
 import com.example.saga.SagaView
 import com.example.saga.Virtue
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
 import com.example.saga.shared.ref
 import com.example.saga.shared.splitRef
@@ -73,6 +74,9 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
         if (gear.gold < gear.costOf(next.payment)) actions.say("Not enough gold") else asked = next
     }
 
+    val words = sagaWords(view.pack)
+    val files = packFiles()
+
     SagaHeading("Gear")
     HeroFigure(gear)
     val bonus = Virtue.entries.filter { (gear.bonus[it] ?: 0) > 0 }.joinToString(", ") { "${it.label} +${gear.bonus[it]}" }
@@ -87,13 +91,18 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
     gear.waiting?.let { PickCard(it, actions.pickGear) }
 
     SagaHeading("Worn and carried")
-    if (gear.owned.isEmpty()) SagaNote("Nothing yet. A fallen Shade leaves something behind.")
+    if (gear.owned.isEmpty()) SagaNote("Nothing yet. A fallen ${words.opponent} leaves something behind.")
     gear.owned.forEach { (slot, items) ->
         SagaNote(SLOT_LABELS[slot].orEmpty())
         items.forEach { item ->
             key(item.ref) {
                 val open = forge == item.ref
-                OwnedCard(gear, item, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
+                val from = when (item.pack) {
+                    view.pack -> null
+                    LANTERN_ROAD -> "The Lantern Road"
+                    else -> files?.info?.invoke(item.pack)?.manifest?.title
+                }
+                OwnedCard(gear, item, from, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
             }
         }
     }
@@ -106,7 +115,7 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
             val ref = ref(pack, item.id)
             key(ref) {
                 SagaCard {
-                    ItemPart(item, item.virtue, 1)
+                    ItemPart(pack, item, item.virtue, 1)
                     SagaNote("${gear.price} gold")
                     ItemButton("Buy", "Buy ${item.name} for ${gear.price} gold", "saga_buy_$ref", !paying) {
                         ask(Asked(Payment.BUY, ref))
@@ -169,7 +178,7 @@ internal fun PickCard(pick: GearPick, onTake: (pack: String, stage: Long, itemId
         Text("${pick.shadeName} left something behind. $how", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         pick.items.forEach { item ->
             key(item.id) {
-                ItemPart(item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1)
+                ItemPart(pick.pack, item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1)
                 ItemButton("Take this one", "Take this one: ${item.name}", "saga_take_${item.id}") { onTake(pick.pack, pick.stage, item.id) }
             }
         }
@@ -181,6 +190,8 @@ internal fun PickCard(pick: GearPick, onTake: (pack: String, stage: Long, itemId
 private fun OwnedCard(
     gear: GearView,
     item: OwnedGear,
+    /** The title of its story, when that is not the active one. */
+    from: String?,
     onWear: (slot: String, ref: String?) -> Unit,
     forgeOpen: Boolean,
     paying: Boolean,
@@ -191,7 +202,8 @@ private fun OwnedCard(
     val row = item.row
     val ref = item.ref
     SagaCard(Modifier.testTag("saga_owned_$ref")) {
-        ItemPart(info, row.virtue, row.level)
+        ItemPart(item.pack, info, row.virtue, row.level)
+        from?.let { SagaNote("From $it") }
         if (item.worn) {
             SagaNote("Worn")
             ItemButton("Take off", "Take off: ${info.name}", "saga_wear_$ref") { onWear(info.slot, null) }
@@ -228,9 +240,9 @@ private fun OwnedCard(
 
 /** Picture, name, what it gives and its line. */
 @Composable
-private fun ItemPart(info: GearInfo, virtue: String, level: Long) {
+private fun ItemPart(pack: String, info: GearInfo, virtue: String, level: Long) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ItemPicture(info.id, virtue, level, Modifier.size(72.dp))
+        ItemPicture(pack, info.id, virtue, level, Modifier.size(72.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(info.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             val gives = Virtue.of(virtue)?.let { "${it.label} +$level" } ?: "No bonus"

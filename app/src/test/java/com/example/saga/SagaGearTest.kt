@@ -15,9 +15,11 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,7 +35,9 @@ import com.example.saga.ui.HeroShape
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaScreen
 import com.example.saga.ui.heroDescription
+import com.example.saga.ui.HeroLayer
 import com.example.saga.ui.itemLayers
+import com.example.saga.ui.parsePackLayers
 import com.example.saga.ui.layers
 import com.example.saga.ui.parseHeroArt
 import com.example.ui.freshMainDispatcher
@@ -47,7 +51,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
+import java.util.zip.ZipInputStream
 
 /** The gear page and the order and colours of the hero's drawing. */
 @RunWith(RobolectricTestRunner::class)
@@ -337,6 +344,56 @@ class SagaGearTest {
         assertEquals(Color(0xFF331111), painted.getValue("hammer").fill)
         assertEquals(Color(0xFF010203), painted.getValue("face1").fill)
         assertEquals(0.5f, painted.getValue("body").shape.opacity)
+    }
+
+    /** The layers of the `hero.json` of a sample package. */
+    private fun sampleLayers(name: String): Map<String, HeroLayer> =
+        ZipInputStream(javaClass.getResourceAsStream("/lantern/samples/$name.questapack")!!).use { zip ->
+            while (zip.nextEntry!!.name != "hero.json") Unit
+            parsePackLayers(Json.parseToJsonElement(zip.readBytes().decodeToString()) as JsonObject)
+        }
+
+    @Test fun `a layer of a package lies where its item is worn`() {
+        val art = parseHeroArt(artJson())
+        val moss = sampleLayers("good-moss")
+        val look = HeroLook("Bard", mapOf("head" to worn(GearRow("hat", "wit", 2, 1, 1), "head", "moss")), mapOf("hair" to 0))
+        val painted = layers(art, look, mapOf("moss" to moss))
+        assertEquals("on top of the face", moss.getValue("hat").front.single(), painted.last().shape)
+        assertEquals("the hat of the Lantern Road stays away", listOf("body", "outfit_Bard", "face1"), painted.dropLast(1).map { art.nameOf(it.shape) })
+        assertEquals("in the colour of its virtue", art.virtue.getValue("wit")[0], painted.last().fill)
+    }
+
+    @Test fun `gear named body does not hit the body of the hero`() {
+        val art = parseHeroArt(artJson())
+        val body = sampleLayers("good-gear-body")
+        val look = HeroLook(null, mapOf("cloak" to worn(GearRow("body", "heart", 1, 1, 1), "cloak", "moss-body")), mapOf("hair" to 0))
+        val painted = layers(art, look, mapOf("moss-body" to body))
+        assertEquals("behind the hero", body.getValue("body").back.single(), painted.first().shape)
+        assertEquals(listOf("body", "outfit_none", "face1"), painted.drop(1).map { art.nameOf(it.shape) })
+        assertEquals("without its layers it is not drawn", 3, layers(art, look).size)
+    }
+
+    @Test fun `two packages with the same item id keep their own drawing`() {
+        val art = parseHeroArt(artJson())
+        val packs = mapOf("moss" to sampleLayers("good-moss"), "fern" to sampleLayers("good-moss"))
+        fun drawn(pack: String) =
+            layers(art, HeroLook(null, mapOf("head" to worn(GearRow("hat", "wit", 1, 1, 1), "head", pack))), packs).last().shape
+        assertEquals(packs.getValue("moss").getValue("hat").front.single(), drawn("moss"))
+        assertEquals(packs.getValue("fern").getValue("hat").front.single(), drawn("fern"))
+    }
+
+    @Test fun `gear of another story than the active one says from where`() {
+        val moss = GearInfo("hat", "head", "wit", name = "Rain Hat", text = "Dry.")
+        val owned = mapOf(
+            "hand" to listOf(OwnedGear(LANTERN_ROAD, hammer, GearRow("hammer", "might", 1, 1, 0), worn = false)),
+            "head" to listOf(OwnedGear("moss", moss, GearRow("hat", "wit", 1, 1, 0), worn = false)),
+        )
+        rule.setContent {
+            SagaScreen(SagaView(ready = true, pack = "moss", gear = GearView(owned = owned)), SagaBook(), SagaActions(), onClose = {})
+        }
+        rule.onNodeWithTag("saga_gear").performScrollTo().performClick()
+        rule.onNodeWithText("From The Lantern Road").assertExists()
+        rule.onAllNodesWithText("From ", substring = true).assertCountEquals(1)
     }
 
     @Test fun `an item alone has its gold edge from level 2`() {

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.saga.Collected
+import com.example.saga.NextStep
 import com.example.saga.SagaView
 import com.example.saga.ShadeView
 import com.example.saga.TaskRef
@@ -53,8 +54,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
 private val Round = RoundedCornerShape(OptiDims.CARD_RADIUS.dp)
-
-private fun count(n: Int, one: String, many: String = one + "s"): String = "$n " + if (n == 1) one else many
 
 /** How far the Shade is worn down. Read out by the text next to it. */
 @Composable
@@ -72,13 +71,17 @@ private fun ShadeBar(shade: ShadeView, modifier: Modifier = Modifier) {
 fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (!view.ready) return
     val shade = view.shade
-    val embers = count(view.embers, "ember")
+    val words = sagaWords(view.pack)
+    val embers = words.embers(view.embers)
+    val road = if (words.lantern) "Lantern Road" else words.road
+    val why = (view.next as? NextStep.None)?.why
     val line = when {
-        shade == null -> if (view.walked >= view.roadLength) "The Lantern Road goes on" else "The Lantern Road is open"
+        why != null -> noStoryTexts(why, view.storyTitle(), view.pack).first
+        shade == null -> if (view.walked >= view.roadLength) "The $road goes on" else "The $road is open"
         shade.fallen -> "${shade.name} has fallen. The way is open."
         else -> shade.name
     }
-    val state = if (shade != null && !shade.fallen) "${shade.damage} of ${count(shade.health, "strike")}" else ""
+    val state = if (shade != null && !shade.fallen) "${shade.damage} of ${counted(shade.health, "strike")}" else ""
     Row(
         modifier
             .fillMaxWidth()
@@ -86,7 +89,7 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             .clip(Round)
             .background(OptiRootTokens.Panel)
             .border(OptiDims.CARD_BORDER.dp, OptiRootTokens.Line, Round)
-            .clickable(role = Role.Button, onClickLabel = "Open The Lantern Road", onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = if (words.lantern) "Open The Lantern Road" else "Open ${view.book?.title ?: "Stories"}", onClick = onClick)
             .testTag("saga_strip")
             .semantics(mergeDescendants = true) {
                 contentDescription = listOf(line, state, embers).filter { it.isNotEmpty() }.joinToString(", ")
@@ -95,7 +98,7 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (shade != null) SagaPicture(shade.picture, null, Modifier.width(30.dp))
+        if (shade != null) SagaPicture(shade.picture, null, Modifier.width(30.dp), view.pack)
         Column(Modifier.weight(1f).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -108,20 +111,20 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             }
             if (shade != null && !shade.fallen) ShadeBar(shade)
         }
-        Text("\uD83C\uDFEE${view.embers}", color = OptiRootTokens.Gold, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {})
+        Text(if (words.lantern) "\uD83C\uDFEE${view.embers}" else embers, color = OptiRootTokens.Gold, fontSize = 13.sp, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
 /** The Shade on the road page. */
 @Composable
-internal fun ShadePart(shade: ShadeView) {
+internal fun ShadePart(shade: ShadeView, pack: String) {
     SagaCard(Modifier.testTag("saga_shade"), border = if (shade.fallen) OptiRootTokens.Gold else OptiRootTokens.Line) {
         SagaHeading(if (shade.fallen) "${shade.name} has fallen" else shade.name)
         if (!shade.fallen) {
             ShadeBar(shade)
-            SagaNote("${shade.damage} of ${count(shade.health, "strike")}. It guards the last scene of this stage.")
+            SagaNote("${shade.damage} of ${counted(shade.health, "strike")}. It guards the last scene of this stage.")
         }
-        SagaPicture(shade.picture, shade.pictureAlt, Modifier.widthIn(max = 180.dp).align(Alignment.CenterHorizontally))
+        SagaPicture(shade.picture, shade.pictureAlt, Modifier.widthIn(max = 180.dp).align(Alignment.CenterHorizontally), pack)
         SagaBody(shade.text)
         shade.vow?.let { SagaNote("Your chosen task: $it. It strikes double.") }
     }
@@ -129,43 +132,43 @@ internal fun ShadePart(shade: ShadeView) {
 
 /** What today's real tasks did, and what the next one can do. */
 @Composable
-internal fun TodayPart(today: TodayView, shade: ShadeView?) {
+internal fun TodayPart(today: TodayView, shade: ShadeView?, words: SagaWords, canStrike: Boolean = true) {
     SagaHeading("Today")
     SagaCard(Modifier.testTag("saga_today")) {
-        if (today.strikes.isEmpty()) {
+        if (today.strikes.isEmpty() && canStrike) {
             SagaBody("No strikes yet. Tick a daily, tap + on a habit or finish a to-do.")
         }
         today.strikes.forEach { s ->
             Column {
-                Text("${s.title}: ${count(s.strikes, "strike")}", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+                Text("${s.title}: ${counted(s.strikes, "strike")}", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
                 if (s.notes.isNotEmpty()) SagaNote(s.notes.joinToString(", ") { it.label }.replaceFirstChar { it.uppercase() })
             }
         }
         today.toNextEmber.let {
-            SagaNote(if (it == null) "All of today's embers are lit." else "Next ember: ${count(it, "more task")}.")
+            SagaNote(if (it == null) "All of today's ${words.ember}s are lit." else "Next ${words.ember}: ${counted(it, "more task")}.")
         }
         val useful = shade != null && (!shade.fallen || shade.moreToCome)
         if (useful && !today.fullLantern && (today.dailiesLeft ?: 0) > 0) {
             SagaNote("All of today's dailies done gives 3 more strikes. Still open: ${today.dailiesLeft}.")
         }
-        today.toFind?.let { SagaNote("Something to find on the road: ${count(it, "more task")}.") }
-        if (shade?.fallen == true && shade.moreToCome) SagaNote("Strikes you land now help against the next Shade.")
+        today.toFind?.let { SagaNote("Something to find on the ${words.road}: ${counted(it, "more task")}.") }
+        if (shade?.fallen == true && shade.moreToCome) SagaNote("Strikes you land now help against the next ${words.opponent}.")
     }
     today.find?.let {
         SagaCard(Modifier.testTag("saga_find"), border = OptiRootTokens.Gold) {
-            SagaNote("Found on the road today")
+            SagaNote("Found on the ${words.road} today")
             SagaBody(it)
         }
     }
 }
 
 @Composable
-internal fun StrikeRules() {
+internal fun StrikeRules(words: SagaWords) {
     SagaCard(Modifier.testTag("saga_rules")) {
-        Text("Your tasks light this road", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        Text("Your tasks light this ${words.road}", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         SagaBody(
-            "Every stage has a Shade in the way. Finishing your real tasks wears it down. " +
-                "They also give embers, and an ember opens the next scene.",
+            "Every stage has ${withArticle(words.opponent)} in the way. Finishing your real tasks wears it down. " +
+                "They also give ${words.ember}s, and ${withArticle(words.ember)} opens the next scene.",
         )
         SagaNote("+ on a habit: 1 strike, up to 3 a day")
         SagaNote("A daily: 2 strikes, or 3 with a 7-day streak")
@@ -218,18 +221,18 @@ internal fun VowPart(tasks: List<TaskRef>, onVow: (taskId: String) -> Unit) {
 }
 
 /** The one short message after a task, or null when there is nothing to say. */
-internal fun chipText(c: Collected): String? {
+internal fun chipText(c: Collected, words: SagaWords = SagaWords.of(c.pack, emptyMap())): String? {
     val parts = mutableListOf<String>()
-    if (c.embers > 0) parts += "+${count(c.embers, "ember")}"
+    if (c.embers > 0) parts += "+${words.embers(c.embers)}"
     val name = c.shadeName
     if (name != null && c.fell) {
         parts += "$name has fallen!"
     } else if (name != null && c.strikes > 0) {
         val full = if (c.fullLantern) "All dailies done! " else ""
-        val target = if (c.forNext) " for the next Shade" else ", $name ${c.damage}/${c.health}"
-        parts += full + count(c.strikes, "strike") + target
+        val target = if (c.forNext) " for the next ${words.opponent}" else ", $name ${c.damage}/${c.health}"
+        parts += full + counted(c.strikes, "strike") + target
     }
-    if (c.find) parts += "A find on the road"
+    if (c.find) parts += "A find on the ${words.road}"
     return if (parts.isEmpty()) null else parts.joinToString("\n")
 }
 
@@ -239,9 +242,10 @@ fun SagaChipHost(chips: Flow<Collected>, modifier: Modifier = Modifier) {
     var text by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(0) }
     var visible by remember { mutableStateOf(false) }
+    val files = packFiles()
     LaunchedEffect(chips) {
         chips.collect { c ->
-            chipText(c)?.let {
+            chipText(c, files.words(c.pack))?.let {
                 text = it
                 visible = true
                 shown++

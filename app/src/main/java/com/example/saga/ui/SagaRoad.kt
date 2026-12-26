@@ -16,13 +16,23 @@ import com.example.saga.SagaBook
 import com.example.saga.SagaContent
 import com.example.saga.SagaView
 import com.example.saga.Stage
+import com.example.saga.shared.CanPlay
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.ui.theme.OptiRootTokens
 
 /** Home: where the hero is, the road walked, and the one next thing to do. */
 @Composable
-internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, showStory: () -> Unit) {
+internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, showStory: () -> Unit) {
     val open = view.scene
     val next = view.next
+    val words = sagaWords(view.pack)
+    if (book == null || next is NextStep.None) {
+        val why = (next as? NextStep.None)?.why ?: CanPlay.OFF
+        NoStory(noStoryTexts(why, view.storyTitle(), view.pack), actions.openStories)
+        view.gear.waiting?.let { PickCard(it, actions.pickGear) }
+        TodayPart(view.today, null, words, canStrike = why != CanPlay.OFF)
+        return
+    }
     fun title(id: String) = book.scene(id)?.let { SagaContent.fill(it.title, view.words) }.orEmpty()
 
     SagaCard {
@@ -39,12 +49,12 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
             next is NextStep.Prologue -> SagaHeading(title(next.sceneId))
             next is NextStep.Extra -> SagaHeading(title(next.sceneId))
             next is NextStep.ChooseClass -> SagaHeading("Who sets out?")
-            else -> SagaHeading(title(book.roadGoesOn).ifEmpty { "The road goes on" })
+            else -> SagaHeading(title(book.roadGoesOn).ifEmpty { "The ${words.road} goes on" })
         }
     }
 
-    if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength)
-    if (view.classId == null) StrikeRules()
+    if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength, words.road)
+    if (view.classId == null) StrikeRules(words)
 
     when {
         open != null -> SagaButton("Return to the scene", showStory, Modifier.fillMaxWidth().testTag("saga_next"))
@@ -61,35 +71,68 @@ internal fun RoadPage(view: SagaView, book: SagaBook, actions: SagaActions, show
         next is NextStep.ChooseClass -> SagaButton("Choose your class", showStory, Modifier.fillMaxWidth().testTag("saga_next"))
         next is NextStep.Road -> {
             SagaButton(
-                "Open the next scene (1 ember)",
+                "Open the next scene (1 ${words.ember})",
                 { actions.openNext(); showStory() },
                 Modifier.fillMaxWidth().testTag("saga_next"),
                 enabled = view.embers > 0 && !next.guarded,
             )
             if (next.guarded) {
-                SagaNote("${view.shade?.name ?: "A Shade"} stands in the way. Your tasks wear it down.", Modifier.testTag("saga_guarded"))
+                val who = view.shade?.name ?: capital(withArticle(words.opponent))
+                SagaNote("$who stands in the way. Your tasks wear it down.", Modifier.testTag("saga_guarded"))
             } else if (view.embers <= 0) {
+                val goal = if (words.lantern) "to light the lantern" else "for the next ${words.ember}"
                 SagaNote(
                     when (val n = view.today.toNextEmber) {
-                        null -> "All of today's embers are lit. Your first task tomorrow brings the next."
-                        1 -> "Finish a task you have not done today to light the lantern."
-                        else -> "Finish $n more different tasks today to light the lantern."
+                        null -> "All of today's ${words.ember}s are lit. Your first task tomorrow brings the next."
+                        1 -> "Finish a task you have not done today $goal."
+                        else -> "Finish $n more different tasks today $goal."
                     },
                 )
             }
         }
         else -> book.scene(book.roadGoesOn)?.let { end ->
-            SagaPicture(end.picture, end.pictureAlt)
+            SagaPicture(end.picture, end.pictureAlt, pack = view.pack)
             SagaBody(SagaContent.fill(end.text, view.words))
         }
     }
 
     view.shade?.let { shade ->
-        ShadePart(shade)
+        ShadePart(shade, view.pack)
         if (view.classId != null && !shade.fallen && shade.vow == null) VowPart(view.tasks.filter { it.canStrike }, actions.vow)
     }
     view.gear.waiting?.let { PickCard(it, actions.pickGear) }
-    TodayPart(view.today, view.shade)
+    TodayPart(view.today, view.shade, words)
+}
+
+/** Heading, text and button of the card for a story that can't be played. */
+internal fun noStoryTexts(why: CanPlay, title: String, pack: String): Triple<String, String, String> = when (why) {
+    CanPlay.NO_FILES -> Triple(
+        "$title is not on this device",
+        "Your tasks still count. Install the story here to read on.",
+        "Go to your stories",
+    )
+    CanPlay.UPDATE -> Triple(
+        "$title needs its newer version",
+        // The Lantern Road comes with the app.
+        if (pack == LANTERN_ROAD) "Update Questa to continue the game here"
+        else "You have already read on with a newer version of this story. Install that one here to go on.",
+        "Go to your stories",
+    )
+    else -> Triple(
+        "No story chosen",
+        "Your tasks still bring embers, but nothing strikes until you choose a story.",
+        "Choose a story",
+    )
+}
+
+@Composable
+private fun NoStory(texts: Triple<String, String, String>, openStories: () -> Unit) {
+    val (heading, text, button) = texts
+    SagaCard(Modifier.testTag("saga_no_story")) {
+        SagaHeading(heading)
+        SagaBody(text)
+        SagaButton(button, openStories, Modifier.fillMaxWidth().testTag("saga_next"))
+    }
 }
 
 private fun numberIn(stage: Stage, book: SagaBook, sceneId: String): Int =
@@ -102,13 +145,13 @@ private fun Where(stage: Stage, book: SagaBook, number: Int) {
 }
 
 @Composable
-private fun RoadDrawing(walked: Int, length: Int) {
+private fun RoadDrawing(walked: Int, length: Int, road: String) {
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(24.dp)
             .testTag("saga_road")
-            .semantics { contentDescription = "Road: $walked of $length scenes walked" },
+            .semantics { contentDescription = "${capital(road)}: $walked of $length scenes walked" },
     ) {
         val pad = 8.dp.toPx()
         val y = size.height / 2

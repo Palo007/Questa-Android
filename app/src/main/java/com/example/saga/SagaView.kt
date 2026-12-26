@@ -16,6 +16,8 @@ data class SagaView(
     val newer: Boolean = false,
     /** The active story, "" = none. Its parts below are empty when it can't be played, see [NextStep.None]. */
     val pack: String = "",
+    /** Its title as the game remembers it, for a story without files. */
+    val title: String = "",
     /** The book of [pack]; null when it can't be played here. */
     val book: SagaBook? = null,
     val embers: Int = 0,
@@ -144,6 +146,8 @@ data class Collected(
     val find: Boolean = false,
     /** When the newest counted event happened; 0 = nothing new. */
     val newestAt: Long = 0,
+    /** The story that is played, for its words; "" = none. */
+    val pack: String = "",
 )
 
 sealed interface NextStep {
