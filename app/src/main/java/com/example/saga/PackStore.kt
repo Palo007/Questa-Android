@@ -14,6 +14,7 @@ import com.example.saga.packs.PackError
 import com.example.saga.packs.PackInstalled
 import com.example.saga.packs.PackKind
 import com.example.saga.packs.PackZip
+import com.example.saga.packs.PackZipWriter
 import com.example.saga.packs.StrictJson
 import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
@@ -45,6 +46,7 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -96,7 +98,10 @@ class PackLabel(
     val accent: String? = null,
     val words: Map<String, String> = emptyMap(),
     val files: List<PackFile>,
-)
+) {
+    /** For an exported story. */
+    val fileName: String get() = "$id-v$version.questapack"
+}
 
 /** [size] = bytes of all files. */
 class PackInfo(val manifest: PackLabel, val hero: JsonObject?, val credits: String, val size: Long)
@@ -355,6 +360,32 @@ class PackStore internal constructor(
     } catch (e: Exception) {
         warn("game", e)
         false
+    }
+
+    // ---------------------------------------------------------------- export
+
+    /**
+     * Writes an installed story as a package to what [open] gives. Null = done. E_HASH = a file of the story is
+     * damaged: that is seen before [open] is called, so nothing half is written.
+     */
+    suspend fun export(id: String, open: () -> OutputStream?): PackProblem? = try {
+        load()
+        alone {
+            val pack = packs?.get(id) ?: throw IOException("$id is not here")
+            val dir = folder(id, pack.row.version)
+            val files = listOf(MANIFEST to pack.row.manifestSha) + pack.info.manifest.files.map { it.path to it.sha256 }
+            fun read(path: String, sha: String) = readFile(dir, path, sha) ?: throw PackError(PackCode.E_HASH, path)
+            for ((path, sha) in files) read(path, sha)
+            // One file after the other: a package may be big.
+            (open() ?: throw IOException("The file could not be opened")).buffered().use { out ->
+                val zip = PackZipWriter(out)
+                for ((path, sha) in files) zip.add(path, read(path, sha))
+                zip.finish()
+            }
+            null
+        }
+    } catch (e: Throwable) {
+        problemOf(e)
     }
 
     // ---------------------------------------------------------------- uninstall, forget, clean-up

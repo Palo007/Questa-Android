@@ -1,5 +1,9 @@
 package com.example.saga.packs
 
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.util.zip.CRC32
+
 /** Why a package is refused (CONTRACT-PACKAGES.md 1.5). */
 enum class PackCode {
     E_TOO_BIG, E_ZIP, E_ZIP_PACKED, E_PATH, E_DUPLICATE, E_LIMIT, E_NO_MANIFEST, E_JSON, E_NEWER, E_ID,
@@ -15,6 +19,52 @@ class PackError(val code: PackCode, val path: String = "") : Exception("$code $p
 /** A path from a stranger, made safe to show. */
 internal fun shownPath(path: String): String =
     buildString { for (c in path.take(100)) append(if (c in ' '..'~') c else '?') }
+
+/**
+ * Writes the zip of a package (1.1). Nothing in it depends on the clock or the device, so phone and web make the same
+ * bytes from the same files. [out] stays open.
+ */
+internal class PackZipWriter(private val out: OutputStream) {
+    private val directory = ByteArrayOutputStream()
+    private var count = 0
+    private var at = 0
+
+    private fun OutputStream.u16(vararg values: Int) = values.forEach { write(it); write(it shr 8) }
+
+    private fun OutputStream.u32(vararg values: Int) = values.forEach { u16(it, it ushr 16) }
+
+    fun add(path: String, bytes: ByteArray) {
+        val name = path.toByteArray()
+        val crc = CRC32().apply { update(bytes) }.value.toInt()
+        val head = ByteArrayOutputStream()
+        // Version 2.0, no flags, stored, 2026-01-01 00:00; then the lengths of the name and of no extra field.
+        head.u16(20, 0, 0, 0, 0x5C21)
+        head.u32(crc, bytes.size, bytes.size)
+        head.u16(name.size, 0)
+
+        directory.u32(0x02014B50)
+        directory.u16(20)
+        head.writeTo(directory)
+        directory.u16(0, 0, 0) // comment, disk, kind
+        directory.u32(0, at)
+        directory.write(name)
+
+        head.write(name)
+        out.u32(0x04034B50)
+        head.writeTo(out)
+        out.write(bytes)
+        at += 4 + head.size() + bytes.size
+        count++
+    }
+
+    fun finish() {
+        directory.writeTo(out)
+        out.u32(0x06054B50)
+        out.u16(0, 0, count, count)
+        out.u32(directory.size(), at)
+        out.u16(0)
+    }
+}
 
 /**
  * Own reader for the stored-only zip of a package (1.1). Every offset and size is read as unsigned

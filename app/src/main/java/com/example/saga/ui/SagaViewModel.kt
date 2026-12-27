@@ -2,6 +2,7 @@ package com.example.saga.ui
 
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -24,11 +25,13 @@ import com.example.saga.SagaWrites
 import com.example.saga.SharedSaga
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
+import com.example.saga.packs.PackCode
 import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.activePack
 import com.example.saga.shared.pack
 import com.example.ui.SAVE_FAILED_TOAST
+import com.example.ui.settings.deleteFailedSave
 import com.example.ui.settings.saveFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -362,6 +365,31 @@ class SagaViewModel(
                 _packWork.value = after
             }
             if (done) say("Installed: ${asked.choice.manifest.title}")
+        }
+    }
+
+    /** Saves an installed story as a file. The answer is a system message: the page may be closed by now. */
+    fun exportStory(id: String, uri: Uri) {
+        val free = startWork(PackWork(busy = true))
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                var begun = false
+                var problem: PackProblem? = PackProblem.NoStorage
+                try {
+                    if (free) {
+                        problem = packs.export(id) { app.contentResolver.openOutputStream(uri, "wt").also { begun = it != null } }
+                    }
+                    if (problem != null) withContext(Dispatchers.IO) { deleteFailedSave(app, uri, begun) }
+                } finally {
+                    if (free) _packWork.value = PackWork()
+                }
+                val text = when {
+                    problem == null -> "Exported: ${packs.info(id)?.manifest?.title ?: id}"
+                    (problem as? PackProblem.Refused)?.code == PackCode.E_HASH -> EXPORT_DAMAGED
+                    else -> STEP_FAILED
+                }
+                Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+            }
         }
     }
 

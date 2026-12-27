@@ -89,6 +89,7 @@ data class SagaActions(
 fun SagaHost(viewModel: SagaViewModel) {
     // Before the page is open: the chosen file may come back after Android restarted the app.
     val pickFile = rememberPackagePicker(viewModel)
+    val exportStory = rememberStoryExport(viewModel)
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
     val open by viewModel.isOpen.collectAsStateWithLifecycle()
     if (!enabled || !open) return
@@ -135,6 +136,7 @@ fun SagaHost(viewModel: SagaViewModel) {
         pickFile = pickFile,
         installFile = { viewModel.installPackage(say) },
         drop = viewModel::dropPackage,
+        export = exportStory,
     )
     Dialog(
         onDismissRequest = viewModel::close,

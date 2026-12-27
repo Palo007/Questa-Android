@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -168,6 +169,7 @@ class SagaPacksTest {
         play = { id, then -> done += "play $id"; enter = then }, restart = { done += "restart $it" }, uninstall = { done += "uninstall $it" },
         forget = { done += "forget $it" }, installRoad = { done += "road $it" }, pickFile = { done += "file" },
         installFile = { done += "install" }, drop = { done += "drop" },
+        export = { done += "export ${it.fileName}" },
     )
 
     private fun row(state: StoryState, title: String = "The Moss Stair", info: PackInfo? = null) =
@@ -322,6 +324,22 @@ class SagaPacksTest {
         rule.onNodeWithText("Version 1").assertDoesNotExist()
     }
 
+    @Test fun `a story with files here can be exported`() {
+        show { listOf(row(StoryState.READY, info = info())) }
+        rule.onNodeWithTag("saga_export_moss").assertDoesNotExist()
+        tap("saga_about_moss")
+        rule.onNodeWithTag("saga_export_moss").assertContentDescriptionEquals("Export this story: The Moss Stair")
+        rule.onNodeWithText("Makes a file to keep or to pass on. Your game is not in it.").assertExists()
+        tap("saga_export_moss")
+        assertEquals(listOf("export ${info().manifest.fileName}"), done)
+    }
+
+    @Test fun `nothing is exported while something else runs`() {
+        show(PackWork(busy = true)) { listOf(row(StoryState.READY, info = info())) }
+        tap("saga_about_moss")
+        rule.onNodeWithTag("saga_export_moss").assertIsNotEnabled()
+    }
+
     @Test fun `without packages nothing is said about their size`() {
         show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.PLAYING)) }
         rule.onNodeWithText("Stories use", substring = true).assertDoesNotExist()
@@ -419,6 +437,8 @@ class SagaPacksTest {
                 "saga_install_file",
             ),
         )
+        tap("saga_about_moss")
+        roomFor(listOf("saga_export_moss"))
     }
 
     @Test

@@ -354,7 +354,8 @@ internal suspend fun saveFile(
     Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
 }
 
-private fun deleteFailedSave(context: Context, uri: Uri, begun: Boolean) {
+/** Deletes the file the user made for a save that failed; one with older content only when it was [begun]. */
+internal fun deleteFailedSave(context: Context, uri: Uri, begun: Boolean) {
     try {
         val resolver = context.contentResolver
         if (begun || resolver.openFileDescriptor(uri, "r")?.use { it.statSize } == 0L) DocumentsContract.deleteDocument(resolver, uri)

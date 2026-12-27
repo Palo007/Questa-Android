@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -47,6 +48,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -271,6 +273,43 @@ class SagaViewModelTest {
         mossBecomes(StoryState.READY)
         assertEquals("Questa samples", moss()!!.info!!.manifest.author)
         assertEquals("the story of the player stays the active one", LANTERN_ROAD, vm.view.value.pack)
+    }
+
+    private fun saveTo(provider: OneFileProvider) {
+        ShadowToast.reset()
+        vm.exportStory("moss", Uri.parse("content://questa.test.export/document/1"))
+        assertTrue("one step at a time", vm.packWork.value.busy)
+        expect("the export says how it went") { ShadowToast.shownToastCount() == 1 }
+        ready()
+        assertFalse("not on the main thread", provider.openedOnMain)
+    }
+
+    @Test fun anExportedStory_isTheFileItCameFrom() = withStories {
+        install("good-moss")
+        told = 0
+        val provider = Robolectric.buildContentProvider(OneFileProvider::class.java).create("questa.test.export").get()
+        val bytes = javaClass.getResourceAsStream("/lantern/samples/good-moss.questapack")!!.readBytes()
+        provider.file = File.createTempFile("story", ".questapack")
+        try {
+            provider.file.writeBytes(ByteArray(bytes.size + 100)) // an older, longer file
+            saveTo(provider)
+            assertEquals("Exported: The Moss Stair", ShadowToast.getTextOfLatestToast())
+            assertArrayEquals(bytes, provider.file.readBytes())
+            assertEquals(emptyList<String?>(), provider.deleted)
+            assertEquals("nothing to sync", 0, told)
+
+            // Damaged: an older file at that place stays, the empty one the system made goes.
+            File(app.noBackupFilesDir, "packs/moss/1/art/cover.webp").writeText("x")
+            saveTo(provider)
+            assertEquals("A file of this story is damaged. Install the story again, then export it.", ShadowToast.getTextOfLatestToast())
+            assertArrayEquals(bytes, provider.file.readBytes())
+            assertEquals(emptyList<String?>(), provider.deleted)
+            provider.file.writeBytes(ByteArray(0))
+            saveTo(provider)
+            assertEquals(1, provider.deleted.size)
+        } finally {
+            provider.file.delete()
+        }
     }
 
     @Test fun theSameFileIsARepair_andANewerOneAnUpdate() = withStories {

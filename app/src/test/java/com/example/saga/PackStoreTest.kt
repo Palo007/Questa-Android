@@ -54,6 +54,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.OutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -223,6 +225,54 @@ class PackStoreTest {
         val file = File(packsDir, "moss/1/art/cover.webp")
         file.writeBytes(file.readBytes().also { it[it.size - 1] = (it.last() + 1).toByte() })
         assertNull("other bytes are not shown", store.picture("moss", "art/cover.webp"))
+    }
+
+    // ---------------------------------------------------------------- export
+
+    private suspend fun export(id: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        assertNull(id, store.export(id) { out })
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `an exported story is the package it came from, byte for byte`() = test {
+        for (name in listOf("good-moss", "good-moss-v2", "good-gear-body", "good-html-text", "good-odd-ids")) {
+            val choice = pick(name)
+            assertNull(name, store.install(choice))
+            assertArrayEquals(name, sample(name), export(choice.manifest.id))
+        }
+        add("good-moss-v3")
+        restart()
+        assertArrayEquals("after a new start", sample("good-moss-v3"), export("moss"))
+        assertEquals("moss-v3.questapack", store.info("moss")!!.manifest.fileName)
+    }
+
+    @Test
+    fun `a damaged story is not exported, and no file is begun`() = test {
+        add("good-moss")
+        val file = File(packsDir, "moss/1/art/cover.webp")
+        file.writeBytes(file.readBytes().also { it[it.size - 1] = (it.last() + 1).toByte() })
+        assertEquals(PackProblem.Refused(PackCode.E_HASH, "art/cover.webp"), store.export("moss") { throw AssertionError("begun") })
+        file.delete()
+        assertEquals(PackProblem.Refused(PackCode.E_HASH, "art/cover.webp"), store.export("moss") { throw AssertionError("begun") })
+        add("good-moss")
+        assertArrayEquals("installed again", sample("good-moss"), export("moss"))
+    }
+
+    @Test
+    fun `an export that can't be written or found says so`() = test {
+        add("good-moss")
+        val full = object : OutputStream() {
+            override fun write(b: Int) = throw IOException("full")
+        }
+        assertEquals(PackProblem.NoStorage, store.export("moss") { full })
+        assertEquals(PackProblem.NoStorage, store.export("moss") { null })
+        assertEquals(PackProblem.NoStorage, store.export("moss") { throw SecurityException("no") })
+        for (id in listOf("nobody", "../moss", LANTERN_ROAD)) {
+            assertEquals(id, PackProblem.NoStorage, store.export(id) { throw AssertionError("begun") })
+        }
+        assertArrayEquals("the story is as before", sample("good-moss"), export("moss"))
     }
 
     // ---------------------------------------------------------------- refused

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.sync.SafetyCopies
+import com.example.saga.PackLabel
 import com.example.ui.settings.AppearanceTexts
 import com.example.ui.settings.ColTitle
 import com.example.ui.settings.ConfirmOp
@@ -69,6 +71,20 @@ internal fun rememberPackagePicker(viewModel: SagaViewModel): () -> Unit {
     }
     // Every type: nobody knows .questapack, so each file app calls it something else.
     return { picker.launch(arrayOf("*/*")) }
+}
+
+/** Asks where to save a story as a file. Call where the composition always runs, see [rememberSagaFiles]. */
+@Composable
+internal fun rememberStoryExport(viewModel: SagaViewModel): (PackLabel) -> Unit {
+    var id by rememberSaveable { mutableStateOf("") } // Android may restart the app behind the file choice
+    // No type of its own, so nothing is added to the name.
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) viewModel.exportStory(id, uri)
+    }
+    return {
+        id = it.id
+        saver.launch(it.fileName)
+    }
 }
 
 /** The game's part of the Settings sheet: the switch, loading a save file, the safety copy and the art credits. */

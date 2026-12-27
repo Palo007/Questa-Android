@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.example.saga.PackBook
 import com.example.saga.PackChoice
 import com.example.saga.PackInfo
+import com.example.saga.PackLabel
 import com.example.saga.PackProblem
 import com.example.saga.packs.PackCode
 import com.example.saga.packs.PackKind
@@ -51,6 +52,7 @@ import com.example.ui.visuals.OptiDims
 
 internal const val ROAD_TITLE = "The Lantern Road"
 internal const val STEP_FAILED = "That did not work. Nothing was changed."
+internal const val EXPORT_DAMAGED = "A file of this story is damaged. Install the story again, then export it."
 
 /** What a card offers. */
 enum class StoryStep(val label: String, val means: String = "") {
@@ -130,6 +132,8 @@ class StoryActions(
     val installFile: () -> Unit = {},
     /** Drops the question or the message. */
     val drop: () -> Unit = {},
+    /** Saves an installed story as a file. */
+    val export: (story: PackLabel) -> Unit = {},
 )
 
 /** The active story first, then the installed ones, then those that are only remembered, each by title. */
@@ -218,7 +222,7 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
     var fold by rememberSaveable { mutableStateOf("") } // only one part of one card is open at a time
     stories.forEach { row ->
         key(row.id) {
-            StoryCard(row, work.busy, fold, { fold = if (fold == it) "" else it }) { step ->
+            StoryCard(row, work.busy, fold, { fold = if (fold == it) "" else it }, actions.export) { step ->
                 when {
                     step.installs -> if (row.id == LANTERN_ROAD) actions.installRoad(step) else actions.pickFile()
                     step == StoryStep.PLAY -> onPlay(row.id)
@@ -245,7 +249,9 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
 private val Banner = Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(CardShape).wrapContentHeight(unbounded = true)
 
 @Composable
-private fun StoryCard(row: StoryRow, busy: Boolean, fold: String, onFold: (String) -> Unit, onStep: (StoryStep) -> Unit) {
+private fun StoryCard(
+    row: StoryRow, busy: Boolean, fold: String, onFold: (String) -> Unit, onExport: (PackLabel) -> Unit, onStep: (StoryStep) -> Unit,
+) {
     val label = row.info?.manifest
     // The check of the package lets only #rrggbb through.
     val border = label?.accent?.let { Color(0xFF000000 or it.drop(1).toLong(16)) } ?: OptiRootTokens.Line
@@ -271,7 +277,17 @@ private fun StoryCard(row: StoryRow, busy: Boolean, fold: String, onFold: (Strin
             if (row.info != null) FoldButton("About", "About this story: ${row.title}", fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
             if (managed.isNotEmpty()) FoldButton("Manage", "Manage: ${row.title}", fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
         }
-        if (row.info != null && fold == about) StoryAbout(row.info)
+        if (row.info != null && fold == about) {
+            StoryAbout(row.info)
+            SagaButton(
+                "Export this story",
+                { onExport(row.info.manifest) },
+                Modifier.fillMaxWidth().testTag("saga_export_${row.id}").semantics { contentDescription = "Export this story: ${row.title}" },
+                enabled = !busy,
+                primary = false,
+            )
+            SagaNote("Makes a file to keep or to pass on. Your game is not in it.")
+        }
         if (managed.isNotEmpty() && fold == manage) {
             managed.forEach { ManagedStep(it, row, busy) { onStep(it) } }
             SagaNote("Your tasks, gold, level and other stories always stay as they are.")
