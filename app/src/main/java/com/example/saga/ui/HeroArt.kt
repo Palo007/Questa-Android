@@ -227,10 +227,11 @@ internal fun layers(art: HeroArt, look: HeroLook, packs: Map<String, Map<String,
     back("hand")
     back("head")
     part("body") { it.front }
-    // A hand closes round what is drawn in it.
+    // A hand closes round what is drawn in it: with the grip made for that item, else as a fist.
     fun hand(side: String, slot: String) {
-        val holds = look.worn[slot]?.let { layer(it.pack, it.info.id) } != null
-        part("hand_${side}_" + if (holds) "fist" else "open") { it.front }
+        val held = look.worn[slot]?.takeIf { layer(it.pack, it.info.id) != null }
+        val own = held?.takeIf { it.pack == LANTERN_ROAD }?.let { "hand_${side}_${it.info.id}" }?.takeIf { it in art.layers }
+        part(own ?: if (held != null) "hand_${side}_fist" else "hand_${side}_open") { it.front }
     }
     hand("l", "off")
     hand("r", "hand")

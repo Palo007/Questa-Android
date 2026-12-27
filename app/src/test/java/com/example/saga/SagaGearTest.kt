@@ -258,7 +258,7 @@ class SagaGearTest {
         fun rows(keys: List<String>, digit: Int) = keys.joinToString(",") { """"$it": ["#$digit${digit}0000", "#$digit${digit}1111", "#$digit${digit}2222"]""" }
         val six = (1..6).map { "$it" }
         val names = listOf("body", "face1", "face2", "hair1", "outfit_Bard", "outfit_none", "hammer", "shield", "hat", "cape",
-            "hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist")
+            "hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist", "book", "hand_l_book")
         val layers = names.joinToString(",") { name ->
             val shapes = """[{"d": "M0 0L10 0A5 5 0 0 1 10 10Z", "f": "${fill(name)}", "s": "skin1", "w": 2, "o": 0.5}]"""
             """"$name": {"box": [1, 2, 30, 40], "back": $shapes, "front": $shapes, "trim": $shapes}"""
@@ -267,7 +267,9 @@ class SagaGearTest {
             "virtue": {${rows(Virtue.entries.map { it.id }, 3)}}}, "layers": {$layers}}"""
     }
 
-    private fun HeroArt.nameOf(shape: HeroShape): String = layers.firstNotNullOf { (name, layer) ->
+    private fun HeroArt.nameOf(shape: HeroShape): String = nameOfOrNull(shape)!!
+
+    private fun HeroArt.nameOfOrNull(shape: HeroShape): String? = layers.firstNotNullOfOrNull { (name, layer) ->
         when {
             layer.back.any { it === shape } -> "$name back"
             layer.front.any { it === shape } -> name
@@ -296,6 +298,16 @@ class SagaGearTest {
             ),
             layers(art, HeroLook("Bard", worn, mapOf("face" to 2))).map { art.nameOf(it.shape) },
         )
+    }
+
+    @Test fun `an item with its own grip is held with it, but only the one of the Lantern Road`() {
+        val art = parseHeroArt(artJson())
+        val book = GearRow("book", "wit", 1, 1, 1)
+        fun hands(pack: String, packs: Map<String, Map<String, HeroLayer>> = emptyMap()) =
+            layers(art, HeroLook(null, mapOf("off" to worn(book, "off", pack))), packs).map { art.nameOfOrNull(it.shape) }.filter { it?.startsWith("hand_") == true }
+        assertEquals(listOf("hand_l_book", "hand_r_open"), hands(LANTERN_ROAD))
+        val moss = mapOf("moss" to mapOf("book" to sampleLayers("good-moss").getValue("hat")))
+        assertEquals("a book of another story", listOf("hand_l_fist", "hand_r_open"), hands("moss", moss))
     }
 
     @Test fun `no class, no hair and an unknown item`() {
@@ -420,7 +432,9 @@ class SagaGearTest {
         val book = SagaContent.load(listOf(File("src/main/assets/${SagaContent.DIR}/gear.json").readText()))
         assertTrue(book.gear.isNotEmpty())
         val looks = (1..5).map { "hair$it" } + (1..5).map { "face$it" } +
-            listOf("hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist")
+            listOf("hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist") +
+            listOf("margin_book", "ferry_rope", "window_lantern", "moon_mirror").map { "hand_l_$it" } +
+            listOf("kettle_hammer", "question_staff", "first_promise", "porch_lute").map { "hand_r_$it" }
         val outfits = listOf("Warrior", "Mage", "Ranger", "Bard", "none").map { "outfit_$it" }
         assertEquals(emptyList<String>(), (listOf("body") + looks + outfits + book.gear.map { it.id }).filter { it !in art.layers })
         book.gear.forEach { assertNotNull(it.id, art.layers.getValue(it.id).box) }
