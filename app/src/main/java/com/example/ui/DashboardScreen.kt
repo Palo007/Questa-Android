@@ -359,6 +359,7 @@ fun DashboardScreen(
                         val lanternOn by sagaViewModel.enabled.collectAsStateWithLifecycle()
                         val embers by sagaViewModel.emberCount.collectAsStateWithLifecycle()
                         val lanternStrip by sagaViewModel.stripView.collectAsStateWithLifecycle()
+                        val hero by sagaViewModel.hero.collectAsStateWithLifecycle()
                         LaunchedEffect(character.needsDeathAcknowledge, lanternOn) {
                             sagaViewModel.onCharacter(character.needsDeathAcknowledge)
                         }
@@ -367,6 +368,7 @@ fun DashboardScreen(
                             onAvatarClick = if (lanternOn) sagaViewModel::open else null,
                             embers = embers,
                             emberWord = sagaWords(lanternStrip.pack).ember,
+                            hero = hero,
                             onGear = { viewModel.openSettings(SettingsRoute.Root) },
                             onRefresh = { settingsViewModel.syncNow() },
                             paused = settingsUi.paused,

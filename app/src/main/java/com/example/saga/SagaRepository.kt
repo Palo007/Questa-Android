@@ -196,6 +196,13 @@ class SagaRepository(
         .map { stored -> stored.game?.let { balance(it).toInt() } ?: 0 }
         .distinctUntilChanged()
 
+    /** The hero for the header of the app; null without a game. */
+    val hero: Flow<HeroLook?> = combine(store.watch(), packs.books) { stored, books ->
+        stored.game?.takeIf { !stored.broken }?.let { heroLook(it, Shelf(books).books) }
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
     /** A story that can't be played stays as it is, or it would no longer show why. */
     private fun Stored.withoutStory(shelf: Shelf): Stored {
         val game = game?.takeIf { shelf.play(it) != null } ?: return this
@@ -1075,12 +1082,15 @@ class SagaRepository(
     private fun linkMap(links: List<LanternLink>): Map<String, String> =
         links.filter { it.virtue.isNotEmpty() }.associate { it.key to it.virtue }
 
+    private fun heroLook(game: LanternGame, books: Map<String, SagaBook>) =
+        HeroLook(game.heroClass.id.ifEmpty { null }, LanternGear.worn(game, books), LanternGear.looks(game))
+
     private fun gearView(game: LanternGame, books: Map<String, SagaBook>, gold: Double): GearView {
         val worn = LanternGear.worn(game, books)
         val owned = LanternGear.owned(game, books)
             .map { OwnedGear(it.pack, it.info, it.row, worn = worn[it.info.slot]?.ref == it.ref) }
         return GearView(
-            hero = HeroLook(game.heroClass.id.ifEmpty { null }, worn, LanternGear.looks(game)),
+            hero = heroLook(game, books),
             bonus = Virtue.entries.associateWith { LanternGear.bonus(game, books, it.id) },
             waiting = LanternGear.waiting(game, books)?.let {
                 val book = books.getValue(it.pack)

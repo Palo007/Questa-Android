@@ -58,6 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.saga.HeroLook
+import com.example.saga.ui.HERO_FACE
+import com.example.saga.ui.HeroPicture
+import com.example.saga.ui.rememberHeroArt
 import com.example.data.local.entities.CharacterEntity
 import com.example.data.RpgEngine
 import com.example.ui.settings.AvatarImage
@@ -94,6 +98,8 @@ fun OptiHeader(
     embers: Int = 0,
     /** What the story being played calls one of them. */
     emberWord: String = "ember",
+    /** Drawn instead of the emoji; an uploaded picture goes first. */
+    hero: HeroLook? = null,
 ) {
     val low = isLowHp(character.hp, character.maxHp)
     // Read while drawing only, so the pulse does not recompose the header.
@@ -122,7 +128,7 @@ fun OptiHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OptiDims.AVATAR_GAP.dp)) {
             if (onAvatarClick == null) Avatar(character.face, avatar, paused, animate)
-            else LanternAvatar(embers, emberWord, onAvatarClick) { Avatar(character.face, avatar, paused, animate) }
+            else LanternAvatar(embers, emberWord, onAvatarClick) { Avatar(character.face, avatar, paused, animate, hero) }
             Column(Modifier.weight(1f)) {
                 Text(character.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("char_name"))
                 Text(
@@ -234,9 +240,10 @@ private fun GearButton(stale: Boolean, animate: Boolean, onClick: () -> Unit) {
 
 /** `.avatar` (index.html:36-38): 46 dp, radius 10, `--panel2`, line border, the face at 24 sp. */
 @Composable
-fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: Boolean = true) {
+fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: Boolean = true, hero: HeroLook? = null) {
     val shape = RoundedCornerShape(OptiDims.AVATAR_RADIUS.dp)
     val bmp = rememberDecoded(image)
+    val drawn = hero?.takeIf { image == null && rememberHeroArt() != null }
     Box(
         modifier = Modifier
             .size(OptiDims.AVATAR.dp)
@@ -249,11 +256,13 @@ fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: 
             // background-size:cover; background-position:center (app.js:3108-3109)
             Image(bmp, contentDescription = "Avatar image", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(shape).testTag("avatar_image"))
         }
+        // clip is a layer of its own, so the low HP pulse does not draw the hero again.
+        if (drawn != null) HeroPicture(drawn, Modifier.fillMaxSize().clip(shape).testTag("avatar_hero"), HERO_FACE)
         // The face (textContent is '' with an image) and `.avatar.paused::after` (index.html:40):
         // ' Zzz' 10 sp muted, margin-left 2, `zzz` 1.5 s (opacity .4 -> 1, up 2 dp). The avatar has
         // no overflow:hidden, so the text may spill past the 46 dp box, as in Opti.
         Row(Modifier.wrapContentWidth(unbounded = true), verticalAlignment = Alignment.CenterVertically) {
-            if (bmp == null) Text(face, fontSize = OptiDims.AVATAR_SP.sp, softWrap = false, modifier = Modifier.testTag("avatar_face"))
+            if (bmp == null && drawn == null) Text(face, fontSize = OptiDims.AVATAR_SP.sp, softWrap = false, modifier = Modifier.testTag("avatar_face"))
             if (paused) {
                 val pulse = if (animate) {
                     val tr = rememberInfiniteTransition(label = "zzz")

@@ -257,7 +257,8 @@ class SagaGearTest {
     private fun artJson(fill: (layer: String) -> String = { "#010203" }): String {
         fun rows(keys: List<String>, digit: Int) = keys.joinToString(",") { """"$it": ["#$digit${digit}0000", "#$digit${digit}1111", "#$digit${digit}2222"]""" }
         val six = (1..6).map { "$it" }
-        val names = listOf("body", "face1", "face2", "hair1", "outfit_Bard", "outfit_none", "hammer", "shield", "hat", "cape")
+        val names = listOf("body", "face1", "face2", "hair1", "outfit_Bard", "outfit_none", "hammer", "shield", "hat", "cape",
+            "hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist")
         val layers = names.joinToString(",") { name ->
             val shapes = """[{"d": "M0 0L10 0A5 5 0 0 1 10 10Z", "f": "${fill(name)}", "s": "skin1", "w": 2, "o": 0.5}]"""
             """"$name": {"box": [1, 2, 30, 40], "back": $shapes, "front": $shapes, "trim": $shapes}"""
@@ -291,7 +292,7 @@ class SagaGearTest {
         assertEquals(
             listOf(
                 "cape back", "hair1 back", "shield back", "hammer back", "hat back",
-                "body", "outfit_Bard", "cape", "face2", "hair1", "hat", "hat trim", "shield", "hammer", "hammer trim",
+                "body", "hand_l_fist", "hand_r_fist", "outfit_Bard", "cape", "face2", "hair1", "hat", "hat trim", "shield", "hammer", "hammer trim",
             ),
             layers(art, HeroLook("Bard", worn, mapOf("face" to 2))).map { art.nameOf(it.shape) },
         )
@@ -300,14 +301,14 @@ class SagaGearTest {
     @Test fun `no class, no hair and an unknown item`() {
         val art = parseHeroArt(artJson())
         val look = HeroLook(null, mapOf("hand" to worn(GearRow("from_the_future", "might", 1, 1, 1), "hand")), mapOf("hair" to 0))
-        assertEquals(listOf("body", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
-        assertEquals("outfit_none", art.nameOf(layers(art, look.copy(classId = "Baker"))[1].shape))
+        assertEquals("a hand without a drawn item is open", listOf("body", "hand_l_open", "hand_r_open", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
+        assertTrue("outfit_none" in layers(art, look.copy(classId = "Baker")).map { art.nameOf(it.shape) })
     }
 
     @Test fun `an item of another story is not drawn as one of the Lantern Road`() {
         val art = parseHeroArt(artJson())
         val look = HeroLook(null, mapOf("hand" to worn(GearRow("hammer", "might", 2, 1, 1), "hand", "lost-bell")), mapOf("hair" to 0))
-        assertEquals(listOf("body", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
+        assertEquals(listOf("body", "hand_l_open", "hand_r_open", "outfit_none", "face1"), layers(art, look).map { art.nameOf(it.shape) })
     }
 
     @Test fun `the same item of two stories stays apart`() {
@@ -359,7 +360,7 @@ class SagaGearTest {
         val look = HeroLook("Bard", mapOf("head" to worn(GearRow("hat", "wit", 2, 1, 1), "head", "moss")), mapOf("hair" to 0))
         val painted = layers(art, look, mapOf("moss" to moss))
         assertEquals("on top of the face", moss.getValue("hat").front.single(), painted.last().shape)
-        assertEquals("the hat of the Lantern Road stays away", listOf("body", "outfit_Bard", "face1"), painted.dropLast(1).map { art.nameOf(it.shape) })
+        assertEquals("the hat of the Lantern Road stays away", listOf("body", "hand_l_open", "hand_r_open", "outfit_Bard", "face1"), painted.dropLast(1).map { art.nameOf(it.shape) })
         assertEquals("in the colour of its virtue", art.virtue.getValue("wit")[0], painted.last().fill)
     }
 
@@ -369,8 +370,8 @@ class SagaGearTest {
         val look = HeroLook(null, mapOf("cloak" to worn(GearRow("body", "heart", 1, 1, 1), "cloak", "moss-body")), mapOf("hair" to 0))
         val painted = layers(art, look, mapOf("moss-body" to body))
         assertEquals("behind the hero", body.getValue("body").back.single(), painted.first().shape)
-        assertEquals(listOf("body", "outfit_none", "face1"), painted.drop(1).map { art.nameOf(it.shape) })
-        assertEquals("without its layers it is not drawn", 3, layers(art, look).size)
+        assertEquals(listOf("body", "hand_l_open", "hand_r_open", "outfit_none", "face1"), painted.drop(1).map { art.nameOf(it.shape) })
+        assertEquals("without its layers it is not drawn", 5, layers(art, look).size)
     }
 
     @Test fun `two packages with the same item id keep their own drawing`() {
@@ -418,7 +419,8 @@ class SagaGearTest {
         val art = parseHeroArt(file.readText())
         val book = SagaContent.load(listOf(File("src/main/assets/${SagaContent.DIR}/gear.json").readText()))
         assertTrue(book.gear.isNotEmpty())
-        val looks = (1..5).map { "hair$it" } + (1..3).map { "face$it" }
+        val looks = (1..5).map { "hair$it" } + (1..6).map { "face$it" } +
+            listOf("hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist")
         val outfits = listOf("Warrior", "Mage", "Ranger", "Bard", "none").map { "outfit_$it" }
         assertEquals(emptyList<String>(), (listOf("body") + looks + outfits + book.gear.map { it.id }).filter { it !in art.layers })
         book.gear.forEach { assertNotNull(it.id, art.layers.getValue(it.id).box) }

@@ -46,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import com.example.QuestaApplication
 import com.example.saga.PackInfo
 import com.example.saga.SagaView
@@ -226,6 +228,8 @@ internal fun virtueLabel(id: String?): String = Virtue.of(id)?.label.orEmpty()
 internal class PackFiles(
     val picture: suspend (pack: String, path: String) -> ByteArray?,
     val info: (pack: String) -> PackInfo?,
+    /** Emits when other files are installed. */
+    val changes: Flow<Any?> = emptyFlow(),
 )
 
 /** Set by tests; the app reads its own store. */
@@ -235,7 +239,7 @@ internal val LocalPackFiles = staticCompositionLocalOf<PackFiles?> { null }
 internal fun packFiles(): PackFiles? {
     LocalPackFiles.current?.let { return it }
     val store = (LocalContext.current.applicationContext as? QuestaApplication)?.packStore ?: return null
-    return remember(store) { PackFiles(store::picture, store::info) }
+    return remember(store) { PackFiles(store::picture, store::info, store.books) }
 }
 
 /**

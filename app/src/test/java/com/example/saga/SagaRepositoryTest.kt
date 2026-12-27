@@ -962,6 +962,19 @@ class SagaRepositoryTest {
     }
 
     @Test
+    fun `the header gets the hero of the gear page`() = runBlocking {
+        assertNull("no game yet", saga.hero.first())
+        throughPrologue("Mage")
+        shadeFell(1)
+        val item = view().gear.waiting!!.items.first { !it.rare }
+        saga.pickGear(LANTERN_ROAD, 1, item.id)
+        saga.wearGear(item.slot, item.id)
+        val hero = saga.hero.first()!!
+        assertEquals("Mage" to setOf(item.slot), hero.classId to hero.worn.keys)
+        assertEquals(view().gear.hero, hero)
+    }
+
+    @Test
     fun `one of three is picked after a Shade fell, and the roll counts it`() = runBlocking {
         throughPrologue()
         assertNull(view().gear.waiting)

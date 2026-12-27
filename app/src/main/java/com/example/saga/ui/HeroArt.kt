@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -148,7 +149,11 @@ private object PackArtFiles {
 @Composable
 private fun rememberPackLayers(packs: Set<String>): Map<String, Map<String, HeroLayer>> {
     val files = packFiles()
-    val infos = packs.filter { it != LANTERN_ROAD }.mapNotNull { pack -> files?.info?.invoke(pack)?.let { pack to it } }.toMap()
+    // Read here, so that new files are asked for again.
+    val installed = files?.let { it.changes.collectAsState(null).value }
+    val infos = remember(files, packs, installed) {
+        packs.filter { it != LANTERN_ROAD }.mapNotNull { pack -> files?.info?.invoke(pack)?.let { pack to it } }.toMap()
+    }
     val layers = produceState(emptyMap<String, Map<String, HeroLayer>>(), infos) {
         value = withContext(Dispatchers.Default) { infos.mapValues { PackArtFiles.layers(it.value) } }
     }
@@ -222,6 +227,13 @@ internal fun layers(art: HeroArt, look: HeroLook, packs: Map<String, Map<String,
     back("hand")
     back("head")
     part("body") { it.front }
+    // A hand closes round what is drawn in it.
+    fun hand(side: String, slot: String) {
+        val holds = look.worn[slot]?.let { layer(it.pack, it.info.id) } != null
+        part("hand_${side}_" + if (holds) "fist" else "open") { it.front }
+    }
+    hand("l", "off")
+    hand("r", "hand")
     part(outfit) { it.front }
     front("cloak")
     part("face${chosen("face")}") { it.front }
@@ -254,12 +266,15 @@ private fun paint(shapes: List<HeroShape>, skin: List<Color>?, hair: List<Color>
 
 // ---------------------------------------------------------------- drawing
 
-/** The hero as he looks now. Nothing without the drawings. */
+/** Head and shoulders in the drawing, for the header. The web app cuts out the same part. */
+internal val HERO_FACE = Rect(44f, 6f, 156f, 118f)
+
+/** The hero as he looks now, or only the part [box]. Nothing without the drawings. */
 @Composable
-internal fun HeroPicture(look: HeroLook, modifier: Modifier = Modifier) {
+internal fun HeroPicture(look: HeroLook, modifier: Modifier = Modifier, box: Rect? = null) {
     val art = rememberHeroArt() ?: return
     val packs = rememberPackLayers(look.worn.values.mapTo(mutableSetOf()) { it.pack })
-    ShapesPicture(remember(art, look, packs) { layers(art, look, packs) }, art.bounds, modifier)
+    ShapesPicture(remember(art, look, packs) { layers(art, look, packs) }, box ?: art.bounds, modifier)
 }
 
 /** One item alone, cut to its box. Nothing without its drawing. */

@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.QuestaApplication
 import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
+import com.example.saga.HeroLook
 import com.example.saga.Collected
 import com.example.saga.PackChoice
 import com.example.saga.PackProblem
@@ -98,6 +99,9 @@ class SagaViewModel(
 
     /** The little the task screen shows. */
     val stripView: StateFlow<SagaView> = whenEnabled(SagaView()) { it.strip }
+
+    /** The hero for the header; null while the game is off, not read yet or not started. */
+    val hero: StateFlow<HeroLook?> = whenEnabled(null) { it.hero }
 
     val emberCount: StateFlow<Int> = whenEnabled(0) { it.emberCount }
 
