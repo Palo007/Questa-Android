@@ -2,6 +2,7 @@ package com.example.saga
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The book of a story: The Lantern Road from `assets/saga/<language>/` (json files), others from their package.
@@ -153,6 +154,9 @@ object SagaContent {
     /** The folder under `assets/`. */
     const val DIR = "saga/en"
 
+    /** Holds [DIR] and, for every other language, `LL/text.json`. */
+    const val ROOT = "saga"
+
     /** For a book without classes: the texts of The Lantern Road. */
     val CLASSES = listOf(
         ClassInfo("Warrior", "might", "Does the hard thing first.", "You like challenge, training and effort you can see.", "Stand Firm"),
@@ -167,6 +171,9 @@ object SagaContent {
     fun classOf(book: SagaBook?, id: String?): ClassInfo? = book?.classInfo(id) ?: CLASSES.firstOrNull { it.id == id }
 
     fun parsePart(text: String): SagaBook = json.decodeFromString(SagaBook.serializer(), text)
+
+    /** A book already read into one tree. */
+    fun fromTree(tree: JsonObject): SagaBook = json.decodeFromJsonElement(SagaBook.serializer(), tree)
 
     /** Joins the parts of a book: lists are appended, single values come from the part that sets them. */
     fun merge(parts: List<SagaBook>): SagaBook = SagaBook(

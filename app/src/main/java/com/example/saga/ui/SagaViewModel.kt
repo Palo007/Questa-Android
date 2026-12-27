@@ -22,10 +22,12 @@ import com.example.saga.SagaPrefs
 import com.example.saga.SagaRepository
 import com.example.saga.SagaView
 import com.example.saga.SagaWrites
+import com.example.saga.Speak
 import com.example.saga.SharedSaga
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternStore
 import com.example.saga.packs.PackCode
+import com.example.saga.packs.PackLang
 import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.activePack
@@ -84,6 +86,9 @@ class SagaViewModel(
     /** Whether the Shade is shown above the tasks. */
     val strip: StateFlow<Boolean> = prefs.strip
 
+    /** The language the player reads stories in, with the device's languages. */
+    val language: StateFlow<Speak> = prefs.language
+
     private val _paying = MutableStateFlow(false)
 
     /** A payment for gear runs. */
@@ -110,7 +115,9 @@ class SagaViewModel(
 
     /** For the stories page. */
     val stories: StateFlow<List<StoryRow>> = whenEnabled(emptyList()) {
-        combine(games().watch(), packs.books) { stored, books -> storyRows(stored.game, books, packs::info) }
+        combine(games().watch(), packs.books, prefs.language) { stored, books, speak ->
+            storyRows(stored.game, books, speak, packs::info)
+        }
             .flowOn(Dispatchers.IO)
     }
 
@@ -186,6 +193,15 @@ class SagaViewModel(
     }
 
     fun setStrip(on: Boolean) = prefs.setStrip(on)
+
+    /** "" = as this device. Kept on the device only. */
+    fun setStoryLanguage(code: String) = prefs.setStoryLanguage(code)
+
+    private fun roadTitle(): String {
+        val road = packs.books.value[LANTERN_ROAD] ?: return ROAD_TITLE
+        val lang = prefs.shownLanguage(road.languages)
+        return if (lang == PackLang.EN) ROAD_TITLE else road.shown(lang).title.ifEmpty { ROAD_TITLE }
+    }
 
     fun close() {
         _isOpen.value = false
@@ -306,7 +322,7 @@ class SagaViewModel(
                     ok = withContext(NonCancellable + Dispatchers.Default) {
                         val repo = repository()
                         // A sync may have changed the story while the page or a question was open.
-                        val now = storyRows(games().read().game, packs.books.value, packs::info).firstOrNull { it.id == id }
+                        val now = storyRows(games().read().game, packs.books.value, prefs.language.value, packs::info).firstOrNull { it.id == id }
                         now != null && step in now.steps && work(repo)
                     }
                     if (ok) afterAction()
@@ -314,7 +330,7 @@ class SagaViewModel(
             } finally {
                 _packWork.value = PackWork()
             }
-            if (!ok) say(STEP_FAILED) else if (step.installs) say("Installed: $ROAD_TITLE")
+            if (!ok) say(STEP_FAILED) else if (step.installs) say("Installed: ${roadTitle()}")
             if (ok) then()
         }
     }
@@ -364,7 +380,7 @@ class SagaViewModel(
             } finally {
                 _packWork.value = after
             }
-            if (done) say("Installed: ${asked.choice.manifest.title}")
+            if (done) say("Installed: ${asked.choice.title(prefs.shownLanguage(asked.choice.languages))}")
         }
     }
 
@@ -384,7 +400,7 @@ class SagaViewModel(
                     if (free) _packWork.value = PackWork()
                 }
                 val text = when {
-                    problem == null -> "Exported: ${packs.info(id)?.manifest?.title ?: id}"
+                    problem == null -> "Exported: ${packs.info(id)?.let { it.title(prefs.shownLanguage(it.languages)) } ?: id}"
                     (problem as? PackProblem.Refused)?.code == PackCode.E_HASH -> EXPORT_DAMAGED
                     else -> STEP_FAILED
                 }

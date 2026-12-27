@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,10 +78,9 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
     val road = if (words.lantern) "Lantern Road" else words.road
     val why = (view.next as? NextStep.None)?.why
     val line = when {
-        why != null -> noStoryTexts(why, view.storyTitle(), view.pack).first
-        shade == null -> if (view.walked >= view.roadLength) "The $road goes on" else "The $road is open"
-        shade.fallen -> "${shade.name} has fallen. The way is open."
-        else -> shade.name
+        why != null -> AnnotatedString(noStoryTexts(why, view.storyTitle(), view.pack).first)
+        shade == null -> AnnotatedString(if (view.walked >= view.roadLength) "The $road goes on" else "The $road is open")
+        else -> story(shade.name, after = if (shade.fallen) " has fallen. The way is open." else "", lang = view.lang)
     }
     val state = if (shade != null && !shade.fallen) "${shade.damage} of ${counted(shade.health, "strike")}" else ""
     Row(
@@ -92,7 +93,8 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             .clickable(role = Role.Button, onClickLabel = if (words.lantern) "Open The Lantern Road" else "Open ${view.book?.title ?: "Stories"}", onClick = onClick)
             .testTag("saga_strip")
             .semantics(mergeDescendants = true) {
-                contentDescription = listOf(line, state, embers).filter { it.isNotEmpty() }.joinToString(", ")
+                // As text, for a content description can't say its language.
+                text = line + AnnotatedString(listOf(state, embers).filter { it.isNotEmpty() }.joinToString("") { ", $it" })
             }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -124,13 +126,13 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 internal fun ShadePart(shade: ShadeView, pack: String) {
     SagaCard(Modifier.testTag("saga_shade"), border = if (shade.fallen) OptiRootTokens.Gold else OptiRootTokens.Line) {
-        SagaHeading(if (shade.fallen) "${shade.name} has fallen" else shade.name)
+        SagaHeading(story(shade.name, after = if (shade.fallen) " has fallen" else ""))
         if (!shade.fallen) {
             ShadeBar(shade)
             SagaNote("${shade.damage} of ${counted(shade.health, "strike")}. It guards the last scene of this stage.")
         }
         SagaPicture(shade.picture, shade.pictureAlt, Modifier.widthIn(max = 180.dp).align(Alignment.CenterHorizontally), pack)
-        SagaBody(shade.text)
+        SagaBody(story(shade.text))
         shade.vow?.let { SagaNote("Your chosen task: $it. It strikes double.") }
     }
 }
@@ -162,7 +164,7 @@ internal fun TodayPart(today: TodayView, shade: ShadeView?, words: SagaWords, ca
     today.find?.let {
         SagaCard(Modifier.testTag("saga_find"), border = OptiRootTokens.Gold) {
             SagaNote("Found on the ${words.road} today")
-            SagaBody(it)
+            InStory(today.findPack) { SagaBody(story(it)) }
         }
     }
 }

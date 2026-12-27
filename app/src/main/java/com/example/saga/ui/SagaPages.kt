@@ -54,12 +54,10 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
             Text(className(info.id), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             if (info.id == suggested) Text("Suggested for you", color = OptiRootTokens.Gold)
             if (selected) SagaNote("Selected")
-            SagaBody(SagaContent.fill(info.line, view.words))
+            SagaBody(story(SagaContent.fill(info.line, view.words)))
             SagaNote("Virtue: ${virtueLabel(info.virtue)}")
-            SagaNote(SagaContent.fill(info.fit, view.words))
-            SagaNote(
-                "${info.skill}: adds ${SagaEngine.SKILL_BONUS} to one roll per chapter",
-            )
+            SagaNote(story(SagaContent.fill(info.fit, view.words)))
+            SagaNote(story(info.skill, after = ": adds ${SagaEngine.SKILL_BONUS} to one roll per chapter"))
         }
     }
     val choice = picked
@@ -81,7 +79,7 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     if (info == null) {
         SagaNote("Your class is chosen at the end of the prologue.")
     } else {
-        SagaBody(SagaContent.fill(info.line, view.words))
+        SagaBody(story(SagaContent.fill(info.line, view.words)))
         SagaNote("To change it, use the Orb of Rebirth on the Rewards tab.")
     }
 
@@ -141,15 +139,15 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
 
     SagaHeading("Memories")
     if (view.memories.isEmpty()) SagaNote("None yet. The ${words.road} gives them.")
-    view.memories.mapNotNull(book::memoryLine).forEach { SagaCard { SagaBody(SagaContent.fill(it, view.words)) } }
+    view.memories.mapNotNull(book::memoryLine).forEach { SagaCard { SagaBody(story(SagaContent.fill(it, view.words))) } }
 
     SagaHeading("Items")
     if (view.items.isEmpty()) SagaNote("Your pockets are light for now.")
     view.items.mapNotNull(book::item).forEach { item ->
         SagaCard {
             SagaPicture(item.picture, SagaContent.fill(item.name, view.words), pack = view.pack)
-            Text(SagaContent.fill(item.name, view.words), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            SagaNote(SagaContent.fill(item.text, view.words))
+            Text(story(SagaContent.fill(item.name, view.words)), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            SagaNote(story(SagaContent.fill(item.text, view.words)))
         }
     }
 }
@@ -205,19 +203,19 @@ internal fun ChroniclePage(view: SagaView) {
     if (view.chronicle.isEmpty()) SagaNote("Your story starts with the first choice.")
     view.chronicle.forEach { entry ->
         SagaCard {
-            Text(entry.title, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            SagaNote("You chose: ${entry.choiceText}")
+            Text(story(entry.title), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            SagaNote(story(entry.choiceText, before = "You chose: "))
             entry.tier?.let { SagaNote(it.label) }
-            SagaBody(entry.resultText)
+            SagaBody(story(entry.resultText))
         }
     }
     if (view.fallen.isNotEmpty()) SagaHeading("${capital(words.opponent)}s that fell")
     view.fallen.forEach { shade ->
         SagaCard {
-            Text(shade.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            SagaBody(shade.text)
+            Text(story(shade.name), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            SagaBody(story(shade.text))
         }
     }
     if (view.finds.isNotEmpty()) SagaHeading("Found on the ${words.road}")
-    view.finds.forEach { SagaCard { SagaBody(it) } }
+    view.finds.forEach { SagaCard { SagaBody(story(it)) } }
 }

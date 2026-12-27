@@ -21,6 +21,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +43,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -107,8 +114,36 @@ internal fun SagaCard(
     )
 }
 
+/** The language of the story texts below; the interface stays English. */
+internal val LocalStoryLang = compositionLocalOf { "en" }
+
+/** The stories of the page: a pack that is not the active one may be read in another language. */
+internal val LocalStories = compositionLocalOf<List<StoryRow>> { emptyList() }
+
+/** What [content] shows is of the story [pack]. */
 @Composable
-internal fun SagaHeading(text: String) {
+internal fun InStory(pack: String, content: @Composable () -> Unit) {
+    val lang = LocalStories.current.firstOrNull { it.id == pack }?.lang ?: LocalStoryLang.current
+    CompositionLocalProvider(LocalStoryLang provides lang, content = content)
+}
+
+/**
+ * [text] of a story, marked with its language for a screen reader, also English on a device with another one.
+ * [before] and [after] are words of the interface.
+ */
+@Composable
+internal fun story(text: String, before: String = "", after: String = "", lang: String = LocalStoryLang.current): AnnotatedString =
+    buildAnnotatedString {
+        append(before)
+        withStyle(SpanStyle(localeList = LocaleList(lang))) { append(text) }
+        append(after)
+    }
+
+@Composable
+internal fun SagaHeading(text: String) = SagaHeading(AnnotatedString(text))
+
+@Composable
+internal fun SagaHeading(text: AnnotatedString) {
     Text(
         text,
         color = OptiRootTokens.Ink,
@@ -119,12 +154,18 @@ internal fun SagaHeading(text: String) {
 }
 
 @Composable
-internal fun SagaBody(text: String) {
+internal fun SagaBody(text: String) = SagaBody(AnnotatedString(text))
+
+@Composable
+internal fun SagaBody(text: AnnotatedString) {
     Text(text, color = OptiRootTokens.Ink, fontSize = 16.sp)
 }
 
 @Composable
-internal fun SagaNote(text: String, modifier: Modifier = Modifier) {
+internal fun SagaNote(text: String, modifier: Modifier = Modifier) = SagaNote(AnnotatedString(text), modifier)
+
+@Composable
+internal fun SagaNote(text: AnnotatedString, modifier: Modifier = Modifier) {
     Text(text, color = OptiRootTokens.Muted, fontSize = 13.sp, modifier = modifier)
 }
 

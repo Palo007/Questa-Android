@@ -4,12 +4,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +41,10 @@ import com.example.saga.PackChoice
 import com.example.saga.PackInfo
 import com.example.saga.PackLabel
 import com.example.saga.PackProblem
+import com.example.saga.Speak
 import com.example.saga.packs.PackCode
 import com.example.saga.packs.PackKind
+import com.example.saga.packs.PackLang
 import com.example.saga.shared.CanPlay
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGame
@@ -48,6 +55,7 @@ import com.example.saga.shared.pack
 import com.example.ui.settings.AppearanceTexts
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.OptiDims
+import java.util.Locale
 
 /** The stories page. Its words are the same as on the web, see SCREENS-PACKAGES.md. */
 
@@ -104,6 +112,10 @@ data class StoryRow(
     val begun: Boolean = false,
     /** Of a package whose files are here. */
     val info: PackInfo? = null,
+    /** The language [title] is in, and the story's other texts. */
+    val lang: String = PackLang.EN,
+    /** The languages of a story that is on and has its files here; else none. */
+    val languages: Set<String> = emptySet(),
 ) {
     val steps: List<StoryStep> get() = state.steps.filter { it != StoryStep.RESTART || begun }
 
@@ -137,10 +149,17 @@ class StoryActions(
     val drop: () -> Unit = {},
     /** Saves an installed story as a file. */
     val export: (story: PackLabel) -> Unit = {},
+    /** The language of the stories, "" = as this device. */
+    val language: (code: String) -> Unit = {},
 )
 
 /** The active story first, then the installed ones, then those that are only remembered, each by title. */
-internal fun storyRows(game: LanternGame?, books: Map<String, PackBook>, info: (String) -> PackInfo?): List<StoryRow> {
+internal fun storyRows(
+    game: LanternGame?,
+    books: Map<String, PackBook>,
+    speak: Speak = Speak(),
+    info: (String) -> PackInfo?,
+): List<StoryRow> {
     if (game == null) return emptyList()
     val active = game.activePack()?.id
     fun group(row: StoryRow) = when {
@@ -149,12 +168,14 @@ internal fun storyRows(game: LanternGame?, books: Map<String, PackBook>, info: (
         else -> 2
     }
     return (game.packs.map { it.id } + LANTERN_ROAD).distinct()
-        .map { id -> storyRow(game, id, books[id], id == active, info) }
+        .map { id -> storyRow(game, id, books[id], id == active, speak, info) }
         .filter { it.state != StoryState.GONE || it.id == LANTERN_ROAD }
         .sortedWith(compareBy<StoryRow>(::group, { it.title.lowercase() }, { it.id }))
 }
 
-private fun storyRow(game: LanternGame, id: String, here: PackBook?, active: Boolean, info: (String) -> PackInfo?): StoryRow {
+private fun storyRow(
+    game: LanternGame, id: String, here: PackBook?, active: Boolean, speak: Speak, info: (String) -> PackInfo?,
+): StoryRow {
     val pack = game.pack(id)
     val road = id == LANTERN_ROAD
     val state = when {
@@ -166,13 +187,25 @@ private fun storyRow(game: LanternGame, id: String, here: PackBook?, active: Boo
         }
     }
     val files = if (pack?.on == true && !road) info(id) else null
+    val languages = when {
+        pack?.on != true -> emptySet()
+        road -> here?.languages.orEmpty()
+        else -> files?.languages.orEmpty()
+    }
+    // Its title stays translated when The Lantern Road is removed, though it no longer counts for the choice.
+    val lang = speak.of(if (road) here?.languages.orEmpty() else languages)
+    // The Lantern Road has no manifest: its title in another language is that of its book.
+    val roadTitle = if (lang == PackLang.EN) null else here?.shown(lang)?.title?.ifEmpty { null }
     return StoryRow(
         id = id,
-        title = if (road) ROAD_TITLE else files?.manifest?.title ?: pack?.name?.title.orEmpty().ifEmpty { "This story" },
+        title = if (road) roadTitle ?: ROAD_TITLE
+        else files?.title(lang) ?: pack?.name?.title.orEmpty().ifEmpty { "This story" },
         author = if (road) "" else files?.manifest?.author ?: pack?.name?.author.orEmpty(),
         state = state,
         begun = pack?.story?.let { it.open != null || it.choices.isNotEmpty() || it.prologueWalked > 0 || it.walked > 0 } == true,
         info = files,
+        lang = lang,
+        languages = languages,
     )
 }
 
@@ -205,10 +238,12 @@ internal fun problemText(problem: PackProblem): Pair<String, String> = when (pro
 }
 
 @Composable
-internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: StoryActions, onPlay: (id: String) -> Unit) {
+internal fun StoriesPage(
+    stories: List<StoryRow>, work: PackWork, actions: StoryActions, speak: Speak = Speak(), onPlay: (id: String) -> Unit,
+) {
     SagaHeading("Stories")
     work.question?.let {
-        InstallQuestion(it, work.busy, actions)
+        InstallQuestion(it, work.busy, speak, actions)
         return
     }
     if (work.checking) SagaNote("Checking the story...", Modifier.testTag("saga_checking").semantics { liveRegion = LiveRegionMode.Polite })
@@ -237,6 +272,7 @@ internal fun StoriesPage(stories: List<StoryRow>, work: PackWork, actions: Story
             }
         }
     }
+    LanguageRow(stories, speak.choice, actions.language)
     val packages = stories.mapNotNull { it.info }
     if (packages.isNotEmpty()) SagaNote("Stories use ${sizeText(packages.sumOf { it.size })} on this device.")
     SagaButton("Install a story from a file", actions.pickFile, Modifier.fillMaxWidth().testTag("saga_install_file"), enabled = !work.busy, primary = false)
@@ -262,7 +298,7 @@ private fun StoryCard(
     SagaCard(Modifier.testTag("saga_story_${row.id}"), border) {
         if (label != null) SagaPicture(label.cover.removePrefix("art/").removeSuffix(".webp"), null, Banner, row.id)
         else if (row.id == LANTERN_ROAD) SagaPicture("art_scene_waking_road", null, Banner)
-        Text(row.title, color = OptiRootTokens.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(story(row.title, lang = row.lang), color = OptiRootTokens.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         if (row.author.isNotEmpty()) SagaNote("by ${row.author}")
         if (row.state == StoryState.PLAYING) Text(row.state.line, color = OptiRootTokens.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         else SagaNote(row.state.line)
@@ -281,7 +317,7 @@ private fun StoryCard(
             if (managed.isNotEmpty()) FoldButton("Manage", "Manage: ${row.title}", fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
         }
         if (row.info != null && fold == about) {
-            StoryAbout(row.info)
+            StoryAbout(row.info, row.lang)
             SagaButton(
                 "Export this story",
                 { onExport(row.info.manifest) },
@@ -346,8 +382,8 @@ private fun ManagedStep(step: StoryStep, row: StoryRow, busy: Boolean, onClick: 
 
 /** What the package says about itself. */
 @Composable
-private fun StoryAbout(info: PackInfo) {
-    SagaBody(info.manifest.summary)
+private fun StoryAbout(info: PackInfo, lang: String) {
+    SagaBody(story(info.summary(lang), lang = lang))
     SagaNote("Version ${info.manifest.version}")
     StoryFacts(info.manifest.age, info.manifest.licence, info.size)
     if (info.credits.isNotEmpty()) SagaNote(info.credits)
@@ -362,9 +398,10 @@ private fun StoryFacts(age: Int, licence: String, size: Long) {
 
 /** In the place of the list, so a long summary scrolls with the page. */
 @Composable
-private fun InstallQuestion(question: PackQuestion, busy: Boolean, actions: StoryActions) {
+private fun InstallQuestion(question: PackQuestion, busy: Boolean, speak: Speak, actions: StoryActions) {
     val choice = question.choice
     val label = choice.manifest
+    val lang = speak.of(choice.languages)
     SagaCard(Modifier.testTag("saga_package")) {
         question.otherAuthor?.let {
             Text(
@@ -375,9 +412,9 @@ private fun InstallQuestion(question: PackQuestion, busy: Boolean, actions: Stor
             )
         }
         SagaBytesPicture(choice.cover, null, Banner)
-        SagaHeading(label.title)
+        SagaHeading(story(choice.title(lang), lang = lang))
         SagaNote("by ${label.author}")
-        SagaBody(label.summary)
+        SagaBody(story(choice.summary(lang), lang = lang))
         StoryFacts(label.age, label.licence, choice.size.toLong())
         val yes = when (choice.kind) {
             PackKind.NEW -> "Install"
@@ -386,6 +423,50 @@ private fun InstallQuestion(question: PackQuestion, busy: Boolean, actions: Stor
         }
         SagaButton(yes, actions.installFile, Modifier.fillMaxWidth().testTag("saga_package_yes"), enabled = !busy)
         SagaButton("Cancel", actions.drop, Modifier.fillMaxWidth().testTag("saga_package_no"), enabled = !busy, primary = false)
+    }
+}
+
+/** The platform's name of a language in that language, with a capital; the code when it has none. */
+private fun languageName(code: String): String {
+    val locale = Locale.forLanguageTag(code)
+    val name = locale.getDisplayLanguage(locale)
+    return if (name.isEmpty() || name.equals(code, ignoreCase = true)) code else name.replaceFirstChar { it.titlecase(locale) }
+}
+
+/** Only when a story here has more than one language. [choice] stays listed when no story has it any more. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanguageRow(stories: List<StoryRow>, choice: String, onPick: (String) -> Unit) {
+    if (stories.none { it.languages.size > 1 }) return
+    val others = (stories.flatMap { it.languages } + choice)
+        .filter { it.isNotEmpty() && it != PackLang.EN }
+        .distinct()
+        .sorted()
+    SagaCard(Modifier.testTag("saga_language")) {
+        Text("Story language", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaNote("For the text of the stories, on this device only.")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.selectableGroup(),
+        ) {
+            (listOf("", PackLang.EN) + others).forEach { code ->
+                val selected = choice == code
+                val label = if (code.isEmpty()) "Same as this device" else languageName(code)
+                Text(
+                    if (selected) "[$label]" else label,
+                    color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                        .testTag("saga_language_${code.ifEmpty { "device" }}")
+                        .selectable(selected = selected, role = Role.RadioButton) { onPick(code) }
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 72.dp)
+                        .wrapContentHeight()
+                        .semantics { contentDescription = "Story language: $label" },
+                )
+            }
+        }
     }
 }
 

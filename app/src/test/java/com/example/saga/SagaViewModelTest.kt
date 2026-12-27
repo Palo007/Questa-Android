@@ -442,6 +442,19 @@ class SagaViewModelTest {
         assertNotNull(moss()!!.info)
     }
 
+    @Test fun aStoryInSlovak_isNamedSoInTheMessageAndTheList() = withStories {
+        try {
+            vm.setStoryLanguage("sk")
+            install("good-moss-sk")
+            assertEquals(listOf("Installed: Machové schody"), said)
+            expect("the card is in Slovak") { moss()?.title == "Machové schody" }
+            vm.setStoryLanguage("")
+            expect("and back") { moss()?.title == "The Moss Stair" }
+        } finally {
+            vm.setStoryLanguage("")
+        }
+    }
+
     @Test fun theLanternRoad_comesBackWithoutAFile() = withStories {
         fun road() = vm.stories.value.single { it.id == LANTERN_ROAD }
         vm.uninstallStory(LANTERN_ROAD) { said += it }

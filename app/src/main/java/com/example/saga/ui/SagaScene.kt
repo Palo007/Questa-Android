@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.saga.ChoiceView
@@ -57,8 +58,8 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
     val scene = open.scene
     val result = open.result
     SagaPicture(scene.picture, scene.pictureAlt, pack = view.pack)
-    open.stageTitle?.let { SagaNote(it) }
-    SagaHeading(scene.title)
+    open.stageTitle?.let { SagaNote(story(it)) }
+    SagaHeading(story(scene.title))
     if (result != null) {
         ResultPart(scene.id, result, view, book) {
             actions.finishScene()
@@ -66,7 +67,7 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
         }
         return
     }
-    SagaBody(scene.text)
+    SagaBody(story(scene.text))
 
     // Typed lines survive a rotation and leaving the page; a blank one stands for the default.
     val typed = scene.inputs.associate { input ->
@@ -80,12 +81,12 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
                     value = it.take(input.maxLength)
                     actions.drafts[draft] = value
                 },
-                label = { Text(input.prompt) },
-                placeholder = { Text(input.default) },
+                label = { Text(story(input.prompt)) },
+                placeholder = { Text(story(input.default)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("saga_input_${input.key}"),
             )
-            input.key to value.trim().ifEmpty { input.default }
+            input.key to value   // empty stays empty: the game saves the English default
         }
     }
 
@@ -121,8 +122,9 @@ private fun ChoiceCard(
     val tag = Modifier.testTag("saga_choice_${choice.id}")
     if (c.locked) {
         SagaCard(tag.heightIn(min = 48.dp).clickable(enabled = false, role = Role.Button) {}) {
-            Text(choice.text, color = OptiRootTokens.Muted)
-            SagaNote("Locked: " + (choice.lockedHint ?: "something you do not have yet"))
+            Text(story(choice.text), color = OptiRootTokens.Muted)
+            val hint = choice.lockedHint
+            if (hint != null) SagaNote(story(hint, before = "Locked: ")) else SagaNote("Locked: something you do not have yet")
         }
         return
     }
@@ -136,21 +138,14 @@ private fun ChoiceCard(
     val odds = if (roll != null && useAlly) SagaEngine.odds(roll.target, bonus) else if (useSkill) c.oddsWithSkill else c.odds
     val sum = "${virtueLabel(roll?.virtue)} +$bonus" + if (c.gear > 0) " (gear +${c.gear})" else ""
     val word = roll?.let { targetWord(it.target) }
-    val facts = if (roll != null && odds != null) {
-        "$sum. Target ${roll.target}${word?.let { ", $it" }.orEmpty()}. ${oddsText(odds)}"
-    } else {
-        null
-    }
-    val spoken = if (facts == null) choice.text else "${choice.text}. $facts"
 
     SagaCard(
         tag
             .heightIn(min = 48.dp)
-            .clickable(role = Role.Button) { onPick(useSkill, useAlly) }
-            .semantics(mergeDescendants = true) { contentDescription = spoken },
+            .clickable(role = Role.Button) { onPick(useSkill, useAlly) },
         border = OptiRootTokens.Accent,
     ) {
-        Text(choice.text, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        Text(story(choice.text), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         if (roll != null && odds != null) {
             SagaNote(sum)
             SagaNote("Target ${roll.target}" + word?.let { " ($it)" }.orEmpty())
@@ -159,14 +154,15 @@ private fun ChoiceCard(
         }
     }
     if (canBoost) {
+        val boost = ": +${SagaEngine.SKILL_BONUS} on this roll, once per chapter"
         BoostRow(
-            "${skill ?: "Class skill"}: +${SagaEngine.SKILL_BONUS} on this roll, once per chapter",
+            if (skill != null) story(skill, after = boost) else AnnotatedString("Class skill$boost"),
             wantSkill, "saga_skill_${choice.id}",
         ) { wantSkill = it }
     }
     if (roll != null && ally != null) {
         BoostRow(
-            "$ally stands with you: +${SagaEngine.ALLY_BONUS} on this roll, once per stage",
+            AnnotatedString("$ally stands with you: +${SagaEngine.ALLY_BONUS} on this roll, once per stage"),
             wantAlly, "saga_ally_${choice.id}",
         ) { wantAlly = it }
     }
@@ -174,7 +170,7 @@ private fun ChoiceCard(
 
 /** A switch under a roll: the skill, or the task that stands with the hero. */
 @Composable
-private fun BoostRow(text: String, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+private fun BoostRow(text: AnnotatedString, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -200,7 +196,7 @@ private fun OddsBar(o: Odds) {
 
 @Composable
 private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, book: SagaBook, onContinue: () -> Unit) {
-    if (result.choiceText.isNotEmpty()) SagaNote("You chose: ${result.choiceText}")
+    if (result.choiceText.isNotEmpty()) SagaNote(story(result.choiceText, before = "You chose: "))
     result.tier?.let { tier ->
         Dice(sceneId, result)
         val total = result.die1 + result.die2 + result.bonus
@@ -216,19 +212,19 @@ private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, boo
         result.ally?.let { SagaNote("$it stood with you: +${SagaEngine.ALLY_BONUS}") }
         SagaHeading(tier.label)
     }
-    SagaBody(result.outcome.text)
+    SagaBody(story(result.outcome.text))
     result.outcome.memories.mapNotNull(book::memoryLine).forEach {
         SagaCard(border = OptiRootTokens.Gold) {
             SagaNote("New memory")
-            SagaBody(SagaContent.fill(it, view.words))
+            SagaBody(story(SagaContent.fill(it, view.words)))
         }
     }
     result.outcome.items.mapNotNull(book::item).forEach {
         SagaCard(border = OptiRootTokens.Gold) {
             SagaNote("New item")
             SagaPicture(it.picture, SagaContent.fill(it.name, view.words), pack = view.pack)
-            SagaBody(SagaContent.fill(it.name, view.words))
-            SagaNote(SagaContent.fill(it.text, view.words))
+            SagaBody(story(SagaContent.fill(it.name, view.words)))
+            SagaNote(story(SagaContent.fill(it.text, view.words)))
         }
     }
     SagaButton("Continue", onContinue, Modifier.fillMaxWidth().testTag("saga_continue"))

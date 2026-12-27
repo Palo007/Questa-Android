@@ -9,9 +9,12 @@ import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
+import com.example.saga.packs.PackLang
+import com.example.saga.packs.StrictJson
 import com.example.saga.shared.CanPlay
 import com.example.saga.shared.CountContext
 import com.example.saga.shared.CountResult
+import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternChoice
 import com.example.saga.shared.LanternClass
@@ -105,14 +108,30 @@ class SharedSaga(private val make: suspend () -> SagaRepository) {
 }
 
 /** The active story with its book; made only when it can be played here. */
-private class Play(val pack: LanternPack, val story: LanternStory, val book: SagaBook, val content: Long) {
+private class Play(
+    val pack: LanternPack,
+    val story: LanternStory,
+    val book: SagaBook,
+    val content: Long,
+    private val show: () -> SagaBook,
+) {
     /** Every declared word at its default, overlaid with what the user wrote. */
     val words: Map<String, String> by lazy { wordsOf(book, story) }
+
+    /** [book] and [words] as the screens read them. */
+    val shown: SagaBook by lazy { show() }
+    val shownWords: Map<String, String> by lazy { shownWordsOf(book, shown, story) }
 }
 
 /** The books as they were when a step began, so that an install meanwhile can't change them half way. */
-private class Shelf(val packs: Map<String, PackBook>) {
+private class Shelf(val packs: Map<String, PackBook>, private val speak: Speak) {
+    /** English, for every decision. */
     val books: Map<String, SagaBook> = packs.mapValues { it.value.book }
+
+    /** For the screens only. */
+    val shown: Map<String, SagaBook> by lazy { packs.mapValues { it.value.shown(lang(it.key)) } }
+
+    fun lang(pack: String): String = speak.of(packs[pack]?.languages ?: setOf(PackLang.EN))
 
     fun why(game: LanternGame): CanPlay {
         val pack = game.activePack() ?: return CanPlay.OFF
@@ -123,7 +142,7 @@ private class Shelf(val packs: Map<String, PackBook>) {
         if (why(game) != CanPlay.OK) return null
         val pack = game.activePack() ?: return null
         val mine = packs[pack.id] ?: return null
-        return Play(pack, pack.story ?: return null, mine.book, mine.content)
+        return Play(pack, pack.story ?: return null, mine.book, mine.content) { mine.shown(lang(pack.id)) }
     }
 }
 
@@ -132,6 +151,24 @@ private fun wordsOf(book: SagaBook, story: LanternStory?): Map<String, String> {
     book.scenes.forEach { s -> s.inputs.forEach { words.putIfAbsent(it.key, it.default) } }
     if (story != null) words.putAll(story.words)
     return words
+}
+
+private fun shownWordsOf(book: SagaBook, shown: SagaBook, story: LanternStory?): Map<String, String> {
+    val words = wordsOf(book, story)
+    if (shown === book) return words
+    // Two scenes may ask for the same word with other defaults: the one that was saved counts, else the first.
+    val english = HashMap<String, String>()
+    val other = HashMap<String, String>()
+    book.scenes.zip(shown.scenes) { scene, said ->
+        scene.inputs.zip(said.inputs) { input, saidInput ->
+            val key = input.key
+            if (key !in english || (english[key] != words[key] && input.default == words[key])) {
+                english[key] = input.default
+                other[key] = saidInput.default
+            }
+        }
+    }
+    return PackLang.words(words, english, other)
 }
 
 /** The same story is active in both and stands where it stood. */
@@ -155,6 +192,8 @@ class SagaRepository(
     private val newSeed: () -> Long = { java.security.SecureRandom().nextLong() },
     /** This device's id in the event log and the game. */
     private val deviceIdNow: suspend () -> String = { "" },
+    /** The language the player reads in; only what is shown depends on it. */
+    private val speak: StateFlow<Speak> = MutableStateFlow(Speak()),
     /** Whether the game is synced; then only this device's events are counted here. */
     private val connected: () -> Boolean = { false },
 ) {
@@ -171,9 +210,9 @@ class SagaRepository(
 
     private val gold: Flow<Double> = core.character.map { it?.gold ?: 0.0 }.distinctUntilChanged()
 
-    private val shelves: Flow<Shelf> = combine(packs.books, refresh) { books, _ -> Shelf(books) }
+    private val shelves: Flow<Shelf> = combine(packs.books, refresh, speak) { books, _, speak -> Shelf(books, speak) }
 
-    private fun shelf() = Shelf(packs.books.value)
+    private fun shelf() = Shelf(packs.books.value, speak.value)
 
     /** The book of a pack whose files are on this device. */
     fun book(pack: String = LANTERN_ROAD): SagaBook? = packs.books.value[pack]?.book
@@ -185,8 +224,8 @@ class SagaRepository(
         .flowOn(Dispatchers.Default)
 
     /** Only embers, road and Shade of [view]; the task screen always has it on, so the story is not shown. */
-    val strip: Flow<SagaView> = combine(store.watch(), packs.books) { stored, books ->
-        val shelf = Shelf(books)
+    val strip: Flow<SagaView> = combine(store.watch(), packs.books, speak) { stored, books, speak ->
+        val shelf = Shelf(books, speak)
         buildView(stored.withoutStory(shelf), shelf, emptyList(), gold = 0.0)
     }
         .flowOn(Dispatchers.Default)
@@ -197,8 +236,8 @@ class SagaRepository(
         .distinctUntilChanged()
 
     /** The hero for the header of the app; null without a game. */
-    val hero: Flow<HeroLook?> = combine(store.watch(), packs.books) { stored, books ->
-        stored.game?.takeIf { !stored.broken }?.let { heroLook(it, Shelf(books).books) }
+    val hero: Flow<HeroLook?> = combine(store.watch(), packs.books, speak) { stored, books, speak ->
+        stored.game?.takeIf { !stored.broken }?.let { heroLook(it, Shelf(books, speak).shown) }
     }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
@@ -284,7 +323,7 @@ class SagaRepository(
         return Collected(
             embers = report.embers,
             strikes = if (shade == null || (fellBefore && !forNext)) 0 else report.strikes.toInt(),
-            shadeName = shade?.let { play.book.shade(it.stage.toInt()) }?.let { SagaContent.fill(it.name, play.words) },
+            shadeName = shade?.let { play.shown.shade(it.stage.toInt()) }?.let { SagaContent.fill(it.name, play.shownWords) },
             damage = shade?.let { landed(result.game, play, it) } ?: 0,
             health = shade?.health?.toInt() ?: 0,
             fell = report.fell,
@@ -585,7 +624,11 @@ class SagaRepository(
             val typed = inputs[input.key] ?: continue
             var word = typed.trim().take(input.maxLength.coerceAtLeast(0))
             if (word.isNotEmpty() && word.last().isHighSurrogate()) word = word.dropLast(1)
-            words[input.key] = word.trim().ifEmpty { input.default }
+            // A shown default is saved as the English one, so no translation gets into the game by itself.
+            val shown = play.shown.scene(scene.id)?.inputs?.firstOrNull { it.key == input.key }?.default
+            word = word.trim()
+            val isDefault = word.isEmpty() || (shown != null && shown != input.default && word == shown.trim())
+            words[input.key] = if (isDefault) input.default else word
         }
 
         val after = story.copy(
@@ -779,9 +822,11 @@ class SagaRepository(
         change: (LanternGame, Map<String, SagaBook>, Long) -> LanternGame?,
     ): String? = mutex.withLock {
         val old = playable() ?: return@withLock null
-        val books = shelf().books
+        val shelf = shelf()
+        val books = shelf.books
         val (pack, itemId) = splitRef(ref)
         val name = books[pack]?.gearInfo(itemId)?.name ?: return@withLock null
+        val shownName = shelf.shown[pack]?.gearInfo(itemId)?.name ?: name
         val game = change(old.game!!, books, core.physicalNow()) ?: return@withLock null
         // Gold and gear are in two databases: a cancel must not come between them.
         withContext(NonCancellable) {
@@ -793,7 +838,7 @@ class SagaRepository(
                 throw e
             }
             core.logPurchase(name, cost.toDouble(), effect)
-            "$said: $name"
+            "$said: $shownName"
         }
     }
 
@@ -1029,11 +1074,18 @@ class SagaRepository(
         return tasks.filter { it.type == "daily" && (it.streak ?: 0) >= SagaEngine.STREAK_DAYS }.maxByOrNull { it.streak ?: 0 }?.title
     }
 
-    private fun shadeView(info: ShadeInfo, shade: LanternShade, game: LanternGame, play: Play, tasks: List<TaskEntity>) = ShadeView(
-        name = SagaContent.fill(info.name, play.words),
+    private fun shadeView(
+        info: ShadeInfo,
+        shade: LanternShade,
+        game: LanternGame,
+        play: Play,
+        tasks: List<TaskEntity>,
+        lang: String,
+    ) = ShadeView(
+        name = SagaContent.fill(info.name, play.shownWords),
         picture = info.picture,
         pictureAlt = info.pictureAlt,
-        text = shadeText(info, shade, play.words),
+        text = shadeText(info, shade, play.shownWords, lang),
         health = shade.health.toInt(),
         damage = if (shade.fellBy != null) shade.health.toInt() else landed(game, play, shade),
         fallen = shade.fellBy != null,
@@ -1042,9 +1094,9 @@ class SagaRepository(
     )
 
     // The task's title goes in last, so braces in it are left alone.
-    private fun shadeText(info: ShadeInfo, shade: LanternShade, words: Map<String, String>): String {
+    private fun shadeText(info: ShadeInfo, shade: LanternShade, words: Map<String, String>, lang: String): String {
         val fellBy = shade.fellBy ?: return SagaContent.fill(info.arrives, words)
-        return SagaContent.fill(info.falls, words).replace("{task}", "“$fellBy”")
+        return SagaContent.fill(info.falls, words).replace("{task}", PackLang.quoted(PackLang.taskTitle(fellBy, lang), lang))
     }
 
     /** "Today" in the game's zone. */
@@ -1058,25 +1110,28 @@ class SagaRepository(
         // One find a day over all packs. Without its book it has no text here.
         val find = game.packs.firstNotNullOfOrNull { pack -> pack.finds.firstOrNull { it.first == today }?.let { pack.id to it.second } }
         val toFind = shelf.play(game)?.book?.finds.orEmpty()
+        val lang = shelf.lang(game.activePack()?.id.orEmpty())
         val due = dueToday(tasks, zone())
         return TodayView(
-            strikes = rows.filter { row -> row.hits.any { it.run != DEAD_RUN } }.map { strikeLine(it, notes, tasks) },
+            strikes = rows.filter { row -> row.hits.any { it.run != DEAD_RUN } }.map { strikeLine(it, notes, tasks, lang) },
             toNextEmber = SagaEngine.tasksToNextEmber(count, day?.let { embersOf(it) } ?: 0),
             toFind = if (find != null || toFind.isEmpty()) null else (SagaEngine.FIND_AT - count).coerceAtLeast(1),
-            find = find?.let { (pack, id) -> shelf.books[pack]?.finds?.firstOrNull { it.id == id }?.text },
+            find = find?.let { (pack, id) -> shelf.shown[pack]?.finds?.firstOrNull { it.id == id }?.text },
+            findPack = find?.first.orEmpty(),
             dailiesLeft = if (due.isEmpty()) null else due.count { !it.done },
             fullLantern = rows.any { it.task.isEmpty() },
         )
     }
 
     /** The strikes for all stories; hits without a story are left out. */
-    private fun strikeLine(row: LanternRow, notes: List<TodayNote>, tasks: List<TaskEntity>): StrikeLine {
+    private fun strikeLine(row: LanternRow, notes: List<TodayNote>, tasks: List<TaskEntity>, lang: String): StrikeLine {
         val task = row.task
         val note = notes.firstOrNull { it.day == row.day && it.task == task }
-        val title = note?.title
-            ?: if (task.isEmpty()) FULL_LANTERN_TITLE else tasks.firstOrNull { it.id == task }?.title ?: NO_TITLE
+        val typed = tasks.firstOrNull { it.id == task }?.title
+        val title = note?.title ?: if (task.isEmpty()) FULL_LANTERN_TITLE else typed ?: NO_TITLE
         val names = note?.names.orEmpty().mapNotNullTo(LinkedHashSet()) { StrikeNote.of(it) }
-        return StrikeLine(title, row.hits.filter { it.run != DEAD_RUN }.sumOf { it.strikes }.toInt(), names)
+        val shown = if (title == typed) title else PackLang.taskTitle(title, lang)
+        return StrikeLine(shown, row.hits.filter { it.run != DEAD_RUN }.sumOf { it.strikes }.toInt(), names)
     }
 
     private fun linkMap(links: List<LanternLink>): Map<String, String> =
@@ -1085,7 +1140,8 @@ class SagaRepository(
     private fun heroLook(game: LanternGame, books: Map<String, SagaBook>) =
         HeroLook(game.heroClass.id.ifEmpty { null }, LanternGear.worn(game, books), LanternGear.looks(game))
 
-    private fun gearView(game: LanternGame, books: Map<String, SagaBook>, gold: Double): GearView {
+    /** [books] as shown, [english] for the words of a Shade's name. */
+    private fun gearView(game: LanternGame, books: Map<String, SagaBook>, english: Map<String, SagaBook>, gold: Double): GearView {
         val worn = LanternGear.worn(game, books)
         val owned = LanternGear.owned(game, books)
             .map { OwnedGear(it.pack, it.info, it.row, worn = worn[it.info.slot]?.ref == it.ref) }
@@ -1095,7 +1151,8 @@ class SagaRepository(
             waiting = LanternGear.waiting(game, books)?.let {
                 val book = books.getValue(it.pack)
                 val shade = book.shade(it.stage.toInt())?.name ?: NO_SHADE
-                GearPick(it.pack, it.stage, SagaContent.fill(shade, wordsOf(book, game.pack(it.pack)?.story)), it.offer)
+                val words = shownWordsOf(english.getValue(it.pack), book, game.pack(it.pack)?.story)
+                GearPick(it.pack, it.stage, SagaContent.fill(shade, words), it.offer)
             },
             owned = LanternGear.SLOTS.associateWith { slot -> owned.filter { it.info.slot == slot } }.filterValues { it.isNotEmpty() },
             shop = game.packs.flatMap { pack -> LanternGear.shop(game, books, pack.id).map { ShopGear(pack.id, it) } },
@@ -1131,9 +1188,9 @@ class SagaRepository(
                 fed[v].orEmpty().groupingBy { it.first }.eachCount().entries.sortedByDescending { it.value }
                     .mapNotNull { titles[it.key] }.take(FED_BY_SHOWN)
             },
-            gear = gearView(game, shelf.books, gold),
+            gear = gearView(game, shelf.shown, shelf.books, gold),
         )
-        return if (play == null) frame else withStory(frame, game, play, shelf.books, hero, tasks)
+        return if (play == null) frame else withStory(frame, game, play, shelf.books, hero, tasks, shelf.lang(play.pack.id))
     }
 
     /** [frame] with what belongs to the active story. */
@@ -1144,10 +1201,12 @@ class SagaRepository(
         books: Map<String, SagaBook>,
         hero: HeroFacts,
         tasks: List<TaskEntity>,
+        lang: String,
     ): SagaView {
         val story = play.story
-        val book = play.book
-        val words = play.words
+        // Ids, order and numbers are those of the English book; only the texts differ.
+        val book = play.shown
+        val words = play.shownWords
         fun fillText(text: String) = SagaContent.fill(text, words)
         fun fillOutcome(o: Outcome) = o.copy(text = fillText(o.text))
         fun fillChoice(c: Choice) = c.copy(
@@ -1159,7 +1218,7 @@ class SagaRepository(
             setback = c.setback?.let(::fillOutcome),
         )
 
-        val open = openScene(play)?.let { raw ->
+        val open = openScene(play)?.let { book.scene(it.id) }?.let { raw ->
             val scene = raw.copy(title = fillText(raw.title), text = fillText(raw.text), choices = raw.choices.map(::fillChoice))
             val result = if (story.open?.answered != true) null else {
                 val r = story.choices.lastOrNull { it.scene == raw.id }
@@ -1202,21 +1261,24 @@ class SagaRepository(
             ChronicleEntry(scene.id, fillText(scene.title), fillText(choice.text), fillText(outcome.text), tier)
         }
 
+        val next = nextStep(game, play)
         return frame.copy(
+            lang = lang,
             book = book,
             memories = story.memories,
             items = story.items,
             words = words,
             scene = open,
-            next = nextStep(game, play),
+            next = if (next !is NextStep.Road) next else
+                next.copy(stage = book.stages.firstOrNull { it.number == next.stage.number } ?: next.stage),
             chronicle = chronicle,
             walked = roadIndex(play),
             roadLength = book.road.size,
             shade = shadeOf(play)?.let { shade ->
-                book.shade(shade.stage.toInt())?.let { shadeView(it, shade, game, play, tasks) }
+                book.shade(shade.stage.toInt())?.let { shadeView(it, shade, game, play, tasks, lang) }
             },
             fallen = story.shades.filter { it.fellBy != null }.mapNotNull { row ->
-                book.shade(row.stage.toInt())?.let { FallenShade(fillText(it.name), shadeText(it, row, words)) }
+                book.shade(row.stage.toInt())?.let { FallenShade(fillText(it.name), shadeText(it, row, words, lang)) }
             },
             finds = play.pack.finds.asReversed().map { it.second }.distinct()
                 .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.text },
@@ -1234,15 +1296,38 @@ class SagaRepository(
             )
         }
 
+        /** The other languages of The Lantern Road. A damaged or incomplete file is left out: English. */
+        private fun ownTexts(context: Context, english: SagaBook): Map<String, Map<String, String>> {
+            val assets = context.assets
+            val others = assets.list(SagaContent.ROOT).orEmpty().filter { PackLang.isFile("$it/text.json") }
+            return others.mapNotNull { lang ->
+                val bytes = try {
+                    assets.open("${SagaContent.ROOT}/$lang/text.json").use { it.readBytes() }
+                } catch (e: java.io.FileNotFoundException) {
+                    return@mapNotNull null
+                }
+                PackLang.checked(StrictJson.parse(bytes), english, null)?.let { lang to it }
+            }.toMap()
+        }
+
+        /** The Lantern Road with its languages. Not on the main thread. */
+        fun ownPack(context: Context): PackBook {
+            val book = ownBook(context)
+            return PackBook(book, LANTERN_CONTENT, ownTexts(context, book))
+        }
+
         /** Opens the game's database. Not on the main thread. */
         fun open(
             context: Context,
             core: RpgRepository,
             deviceId: suspend () -> String = { "" },
             connected: () -> Boolean = { false },
-            packs: PackBooks = OwnBook(ownBook(context)),
+            packs: PackBooks = ownBook(context).let { OwnBook(it, ownTexts(context, it)) },
         ): SagaRepository =
-            SagaRepository(LanternDatabase.getDatabase(context), core, packs, deviceIdNow = deviceId, connected = connected)
+            SagaRepository(
+                LanternDatabase.getDatabase(context), core, packs, deviceIdNow = deviceId,
+                speak = SagaPrefs.forApp(context).language, connected = connected,
+            )
 
         private const val SAVE_FORMAT = "lantern-road-save"
         private const val SAVE_VERSION = 3

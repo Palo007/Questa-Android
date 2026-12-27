@@ -20,6 +20,8 @@ data class SagaView(
     val title: String = "",
     /** The book of [pack]; null when it can't be played here. */
     val book: SagaBook? = null,
+    /** The language [book] and the other story texts are in. */
+    val lang: String = "en",
     val embers: Int = 0,
     val classId: String? = null,
     val virtues: Map<Virtue, Int> = emptyMap(),
@@ -127,6 +129,8 @@ data class TodayView(
     /** Different tasks until today's find; null when [find] is set or there is nothing to find. */
     val toFind: Int? = null,
     val find: String? = null,
+    /** The story [find] is from. */
+    val findPack: String = "",
     /** Dailies due today and still open; null = none is due. */
     val dailiesLeft: Int? = null,
     val fullLantern: Boolean = false,

@@ -76,6 +76,7 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
 
     val words = sagaWords(view.pack)
     val files = packFiles()
+    val stories = LocalStories.current
 
     SagaHeading("Gear")
     HeroFigure(gear)
@@ -101,8 +102,13 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
                     view.pack -> null
                     LANTERN_ROAD -> "The Lantern Road"
                     else -> files?.info?.invoke(item.pack)?.manifest?.title
+                }?.let { english ->
+                    // The list of stories has the title as it is shown.
+                    stories.firstOrNull { it.id == item.pack }?.title ?: english
                 }
-                OwnedCard(gear, item, from, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
+                InStory(item.pack) {
+                    OwnedCard(gear, item, from, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
+                }
             }
         }
     }
@@ -115,7 +121,7 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
             val ref = ref(pack, item.id)
             key(ref) {
                 SagaCard {
-                    ItemPart(pack, item, item.virtue, 1)
+                    InStory(pack) { ItemPart(pack, item, item.virtue, 1) }
                     SagaNote("${gear.price} gold")
                     ItemButton("Buy", "Buy ${item.name} for ${gear.price} gold", "saga_buy_$ref", !paying) {
                         ask(Asked(Payment.BUY, ref))
@@ -175,10 +181,12 @@ internal fun heroDescription(gear: GearView): String {
 internal fun PickCard(pick: GearPick, onTake: (pack: String, stage: Long, itemId: String) -> Unit) {
     SagaCard(Modifier.testTag("saga_pick"), border = OptiRootTokens.Gold) {
         val how = if (pick.items.size == 3) "Pick one of three." else "Pick one."
-        Text("${pick.shadeName} left something behind. $how", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        InStory(pick.pack) {
+            Text(story(pick.shadeName, after = " left something behind. $how"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        }
         pick.items.forEach { item ->
             key(item.id) {
-                ItemPart(pick.pack, item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1)
+                InStory(pick.pack) { ItemPart(pick.pack, item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1) }
                 ItemButton("Take this one", "Take this one: ${item.name}", "saga_take_${item.id}") { onTake(pick.pack, pick.stage, item.id) }
             }
         }
@@ -203,7 +211,7 @@ private fun OwnedCard(
     val ref = item.ref
     SagaCard(Modifier.testTag("saga_owned_$ref")) {
         ItemPart(item.pack, info, row.virtue, row.level)
-        from?.let { SagaNote("From $it") }
+        from?.let { SagaNote(story(it, before = "From ")) }
         if (item.worn) {
             SagaNote("Worn")
             ItemButton("Take off", "Take off: ${info.name}", "saga_wear_$ref") { onWear(info.slot, null) }
@@ -244,12 +252,12 @@ private fun ItemPart(pack: String, info: GearInfo, virtue: String, level: Long) 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ItemPicture(pack, info.id, virtue, level, Modifier.size(72.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(info.name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            Text(story(info.name), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             val gives = Virtue.of(virtue)?.let { "${it.label} +$level" } ?: "No bonus"
             SagaNote(if (info.rare) "$gives, rare" else gives)
         }
     }
-    SagaBody(info.text)
+    SagaBody(story(info.text))
 }
 
 /** [spoken] names the item too: many of these buttons look the same. */

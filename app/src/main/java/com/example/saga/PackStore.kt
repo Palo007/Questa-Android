@@ -13,10 +13,10 @@ import com.example.saga.packs.PackCode
 import com.example.saga.packs.PackError
 import com.example.saga.packs.PackInstalled
 import com.example.saga.packs.PackKind
+import com.example.saga.packs.PackLang
 import com.example.saga.packs.PackZip
 import com.example.saga.packs.PackZipWriter
 import com.example.saga.packs.StrictJson
-import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternPack
 import kotlinx.coroutines.CancellationException
@@ -76,8 +76,16 @@ class PackChoice internal constructor(
     val otherAuthor: String?,
     val cover: ByteArray,
     internal val data: ByteArray,
+    private val texts: Map<String, Map<String, String>> = emptyMap(),
 ) : PackResult {
     val size: Int get() = data.size
+
+    val languages: Set<String> get() = texts.keys + PackLang.EN
+
+    /** The manifest's own, which is English, when the package has no other in [lang]. */
+    fun title(lang: String): String = texts[lang]?.get("manifest/title") ?: manifest.title
+
+    fun summary(lang: String): String = texts[lang]?.get("manifest/summary") ?: manifest.summary
 }
 
 @Serializable
@@ -104,7 +112,20 @@ class PackLabel(
 }
 
 /** [size] = bytes of all files. */
-class PackInfo(val manifest: PackLabel, val hero: JsonObject?, val credits: String, val size: Long)
+class PackInfo(
+    val manifest: PackLabel,
+    val hero: JsonObject?,
+    val credits: String,
+    val size: Long,
+    private val texts: Map<String, Map<String, String>> = emptyMap(),
+) {
+    val languages: Set<String> get() = texts.keys + PackLang.EN
+
+    /** As [PackChoice.title]. */
+    fun title(lang: String): String = texts[lang]?.get("manifest/title") ?: manifest.title
+
+    fun summary(lang: String): String = texts[lang]?.get("manifest/summary") ?: manifest.summary
+}
 
 /**
  * The files of the story packages on this device (CONTRACT-PACKAGES.md 5), in `packs/<id>/<version>/`. The pointer,
@@ -132,7 +153,7 @@ class PackStore internal constructor(
 
     private val root = File(context.noBackupFilesDir, "packs")
     private val pointerFile = File(context.noBackupFilesDir, "packs.json")
-    private val road by lazy { PackBook(SagaRepository.ownBook(context), LANTERN_CONTENT) }
+    private val road by lazy { SagaRepository.ownPack(context) }
 
     /** Everything that changes files runs alone. */
     private val lock = Mutex()
@@ -200,6 +221,7 @@ class PackStore internal constructor(
                 otherAuthor = known.takeIf { it.isNotEmpty() && it != job.label.author },
                 cover = job.got.files.getValue(job.label.cover),
                 data = data,
+                texts = job.got.langs,
             )
         }
     } catch (e: Throwable) {
@@ -499,13 +521,16 @@ class PackStore internal constructor(
             val story = texts.filterKeys(::isStory).toSortedMap().values.filterNotNull()
             val raw = if (story.size == texts.keys.count(::isStory)) joined(story) else null
             val whole = null !in texts.values && label.files.all { File(dir, it.path).length() == it.size }
+            val langs = texts.entries.filter { PackLang.isFile(it.key) }
+                .mapNotNull { (path, bytes) -> bytes?.let { path.take(2) to PackLang.read(it) } }.toMap()
             val info = PackInfo(
                 label,
                 hero = texts[HERO]?.let(StrictJson::parse) as JsonObject?,
                 credits = texts[CREDITS]?.decodeToString().orEmpty(),
                 size = bytes.size + label.files.sumOf { it.size },
+                texts = langs,
             )
-            Kept(row, info, raw, if (whole) PackBook(bookOf(story), label.content.toLong()) else null)
+            Kept(row, info, raw, if (whole) PackBook(bookOf(story), label.content.toLong(), langs) else null)
         }
     } catch (e: Exception) {
         warn(id, e)

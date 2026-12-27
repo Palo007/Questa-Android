@@ -1,5 +1,6 @@
 package com.example.saga.packs
 
+import com.example.saga.SagaContent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -39,6 +40,8 @@ class PackChecked(
     val files: Map<String, ByteArray>,
     val sha256: String,
     val kind: PackKind,
+    /** Language code -> key -> text, without `en`. */
+    val langs: Map<String, Map<String, String>>,
 )
 
 /** The check of a whole package, in the order of CONTRACT-PACKAGES.md 1.5: the first error stops. */
@@ -66,15 +69,16 @@ object PackCheck {
 
         val parsed = LinkedHashMap<String, JsonElement>()
         for ((path, bytes) in files) {
-            if (path.startsWith("en/") || path == HERO) {
+            if (path.startsWith("en/") || path == HERO || PackLang.isFile(path)) {
                 parsed[path] = StrictJson.parse(bytes) ?: throw PackError(PackCode.E_JSON, path)
             }
         }
         val source = IdentityHashMap<JsonElement, String>()
-        val book = joinBook(parsed.filterKeys { it != HERO }, source)
+        val book = joinBook(parsed.filterKeys { it.startsWith("en/") }, source)
         checkRefs(book, files, source)
         if (manifest.cover !in files) throw PackError(PackCode.E_REF, manifest.cover)
         checkPlay(book, source)
+        val langs = checkLanguages(manifest, book, parsed)
         val heroTree = parsed[HERO]
         if (heroTree != null) checkHero(heroTree, book.rows("gear").mapTo(HashSet()) { it.str("id") })
         for ((path, bytes) in files) {
@@ -92,7 +96,28 @@ object PackCheck {
             kind = if (manifest.version == installed.version) PackKind.REPAIR else PackKind.UPDATE
         }
         // checkHero has made sure that a hero is an object.
-        return PackChecked(manifest, book, heroTree as JsonObject?, files, sha, kind)
+        return PackChecked(manifest, book, heroTree as JsonObject?, files, sha, kind, langs)
+    }
+
+    /** A file for each language of the manifest and a language for each file, in rising order. */
+    private fun checkLanguages(
+        manifest: PackManifest,
+        book: JsonObject,
+        parsed: Map<String, JsonElement>,
+    ): Map<String, Map<String, String>> {
+        val all = (manifest.languages - PackLang.EN + parsed.keys.filter(PackLang::isFile).map { it.take(2) })
+            .toSortedSet()
+        if (all.isEmpty()) return emptyMap()
+        val english = try {
+            SagaContent.fromTree(book)
+        } catch (e: IllegalArgumentException) {
+            throw PackError(PackCode.E_SHAPE)
+        }
+        return all.associateWith { lang ->
+            val path = "$lang/text.json"
+            val texts = if (lang in manifest.languages) PackLang.checked(parsed[path], english, manifest) else null
+            texts ?: throw PackError(PackCode.E_LANG, path)
+        }
     }
 
     // ---------------------------------------------------------------- sizes, manifest, files
@@ -109,6 +134,7 @@ object PackCheck {
 
     private class Listed(val size: Long, val sha256: String)
 
+    private val LANG = Regex("[a-z]{2}")
     private val ID = Regex("[a-z0-9][a-z0-9-]{1,38}[a-z0-9]")
     private val COVER = Regex("art/[a-z0-9][a-z0-9_]{0,63}\\.webp")
     private val ACCENT = Regex("#[0-9a-f]{6}")
@@ -151,8 +177,12 @@ object PackCheck {
         val author = text("author", 80)
         val licence = string(m["licence"])
         bad(licence != null && licence in LICENCES)
-        val languages = (m["languages"] as? JsonArray)?.map { string(it) }
-        bad(languages == listOf<String?>("en"))
+        val languages = (m["languages"] as? JsonArray)?.map { string(it).orEmpty() }
+        bad(
+            languages != null && languages.size in 1..20 && languages.all { LANG.matches(it) } &&
+                languages[0] == PackLang.EN && PackLang.EN !in languages.drop(1) &&
+                languages.drop(1) == languages.drop(1).distinct().sorted(),
+        )
         val age = whole(m["age"])
         bad(age != null && (age == 0L || age == 6L || age == 12L || age == 16L))
         val cover = string(m["cover"])
@@ -200,7 +230,7 @@ object PackCheck {
             summary = summary,
             author = author,
             licence = licence!!,
-            languages = listOf("en"),
+            languages = languages!!,
             age = age!!.toInt(),
             cover = cover!!,
             accent = accent,
@@ -237,7 +267,7 @@ object PackCheck {
     private fun string(e: JsonElement?): String? = if (e is JsonPrimitive && e !is JsonNull && e.isString) e.content else null
 
     /** The text rules of 1.3. */
-    private fun clean(s: String): Boolean {
+    internal fun clean(s: String): Boolean {
         var i = 0
         while (i < s.length) {
             val c = s[i].code

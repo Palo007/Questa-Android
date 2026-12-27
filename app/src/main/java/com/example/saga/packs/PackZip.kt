@@ -7,7 +7,7 @@ import java.util.zip.CRC32
 /** Why a package is refused (CONTRACT-PACKAGES.md 1.5). */
 enum class PackCode {
     E_TOO_BIG, E_ZIP, E_ZIP_PACKED, E_PATH, E_DUPLICATE, E_LIMIT, E_NO_MANIFEST, E_JSON, E_NEWER, E_ID,
-    E_MANIFEST, E_FILES, E_HASH, E_SHAPE, E_REF, E_PLAY, E_HERO, E_PICTURE, E_OLDER, E_SAME, E_REMOVED,
+    E_MANIFEST, E_FILES, E_HASH, E_SHAPE, E_REF, E_PLAY, E_LANG, E_HERO, E_PICTURE, E_OLDER, E_SAME, E_REMOVED,
 
     /** Not enough space or writing failed: thrown by the installer, not by the check. */
     E_SPACE,
@@ -75,7 +75,7 @@ internal object PackZip {
     private const val MAX_ENTRIES = 2001
 
     private val PATH = Regex(
-        "manifest\\.json|hero\\.json|CREDITS\\.md|en/[a-z0-9][a-z0-9_-]{0,63}\\.json|art/[a-z0-9][a-z0-9_]{0,63}\\.webp",
+        "manifest\\.json|hero\\.json|CREDITS\\.md|en/[a-z0-9][a-z0-9_-]{0,63}\\.json|[a-z]{2}/text\\.json|art/[a-z0-9][a-z0-9_]{0,63}\\.webp",
     )
 
     private class Entry(

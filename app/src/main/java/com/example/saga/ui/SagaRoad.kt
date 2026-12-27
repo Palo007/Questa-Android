@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.saga.NextStep
 import com.example.saga.SagaBook
@@ -28,7 +29,9 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
     val words = sagaWords(view.pack)
     if (book == null || next is NextStep.None) {
         val why = (next as? NextStep.None)?.why ?: CanPlay.OFF
-        NoStory(noStoryTexts(why, view.storyTitle(), view.pack), actions.openStories)
+        // The list of stories has the title as it is shown, also without the book.
+        val title = LocalStories.current.firstOrNull { it.id == view.pack }?.title ?: view.storyTitle()
+        NoStory(noStoryTexts(why, title, view.pack), actions.openStories)
         view.gear.waiting?.let { PickCard(it, actions.pickGear) }
         TodayPart(view.today, null, words, canStrike = why != CanPlay.OFF)
         return
@@ -40,16 +43,19 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
             open != null -> {
                 val stage = book.stageOf(open.scene.id)
                 if (stage != null) Where(stage, book, numberIn(stage, book, open.scene.id))
-                SagaHeading(open.scene.title)
+                SagaHeading(story(open.scene.title))
             }
             next is NextStep.Road -> {
                 Where(next.stage, book, next.numberInStage)
-                SagaHeading(title(next.sceneId))
+                SagaHeading(story(title(next.sceneId)))
             }
-            next is NextStep.Prologue -> SagaHeading(title(next.sceneId))
-            next is NextStep.Extra -> SagaHeading(title(next.sceneId))
+            next is NextStep.Prologue -> SagaHeading(story(title(next.sceneId)))
+            next is NextStep.Extra -> SagaHeading(story(title(next.sceneId)))
             next is NextStep.ChooseClass -> SagaHeading("Who sets out?")
-            else -> SagaHeading(title(book.roadGoesOn).ifEmpty { "The ${words.road} goes on" })
+            else -> {
+                val end = title(book.roadGoesOn)
+                if (end.isNotEmpty()) SagaHeading(story(end)) else SagaHeading("The ${words.road} goes on")
+            }
         }
     }
 
@@ -77,8 +83,12 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
                 enabled = view.embers > 0 && !next.guarded,
             )
             if (next.guarded) {
-                val who = view.shade?.name ?: capital(withArticle(words.opponent))
-                SagaNote("$who stands in the way. Your tasks wear it down.", Modifier.testTag("saga_guarded"))
+                val rest = " stands in the way. Your tasks wear it down."
+                val name = view.shade?.name
+                SagaNote(
+                    if (name != null) story(name, after = rest) else AnnotatedString(capital(withArticle(words.opponent)) + rest),
+                    Modifier.testTag("saga_guarded"),
+                )
             } else if (view.embers <= 0) {
                 val goal = if (words.lantern) "to light the lantern" else "for the next ${words.ember}"
                 SagaNote(
@@ -92,7 +102,7 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
         }
         else -> book.scene(book.roadGoesOn)?.let { end ->
             SagaPicture(end.picture, end.pictureAlt, pack = view.pack)
-            SagaBody(SagaContent.fill(end.text, view.words))
+            SagaBody(story(SagaContent.fill(end.text, view.words)))
         }
     }
 
@@ -140,7 +150,7 @@ private fun numberIn(stage: Stage, book: SagaBook, sceneId: String): Int =
 
 @Composable
 private fun Where(stage: Stage, book: SagaBook, number: Int) {
-    SagaNote("Stage ${stage.number} of ${book.stages.size}: ${stage.title}")
+    SagaNote(story(stage.title, before = "Stage ${stage.number} of ${book.stages.size}: "))
     SagaNote("Scene $number of ${stage.scenes.size}")
 }
 

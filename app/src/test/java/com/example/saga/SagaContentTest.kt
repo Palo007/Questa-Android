@@ -1,7 +1,12 @@
 package com.example.saga
 
+import com.example.saga.packs.PackLang
+import com.example.saga.packs.StrictJson
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -18,6 +23,31 @@ class SagaContentTest {
 
     private fun Choice.all() = listOfNotNull(result, triumph, cost, setback)
     private fun wordCount(text: String) = text.trim().split(Regex("\\s+")).size
+
+    /** A damaged or incomplete file would be left out by the app without a word, so it must not get released. */
+    @Test
+    fun everyTranslationIsComplete() {
+        File("src/main/assets/${SagaContent.ROOT}").listFiles()!!
+            .filter { PackLang.isFile("${it.name}/text.json") && File(it, "text.json").exists() }
+            .forEach {
+                val tree = StrictJson.parse(File(it, "text.json").readBytes())
+                assertNotNull("${it.name}/text.json", PackLang.checked(tree, book, null))
+            }
+    }
+
+    @Test
+    fun aTranslationNeedsEveryTextAndHasNoManifest() {
+        fun checked(texts: Map<String, String>) = PackLang.checked(
+            JsonObject(mapOf("v" to JsonPrimitive(1), "texts" to JsonObject(texts.mapValues { JsonPrimitive(it.value) }))),
+            book,
+            null,
+        )
+        val english = PackLang.english(book).mapValues { it.value.first }
+        assertNotNull(checked(english))
+        assertNull(checked(english - english.keys.first()))
+        assertNull(checked(english + ("manifest/title" to "Road")))
+        assertEquals(book, PackLang.lay(book, english))
+    }
 
     @Test
     fun theBookIsSound() {

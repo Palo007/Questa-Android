@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +56,7 @@ import com.example.data.local.entities.TagEntity
 import com.example.saga.NextStep
 import com.example.saga.SagaBook
 import com.example.saga.SagaView
+import com.example.saga.Speak
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.QuestaToastHost
 import com.example.ui.visuals.rememberToastState
@@ -98,6 +101,7 @@ fun SagaHost(viewModel: SagaViewModel) {
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val paying by viewModel.paying.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val speak by viewModel.language.collectAsStateWithLifecycle()
     val packWork by viewModel.packWork.collectAsStateWithLifecycle()
     // Its own: the messages of the task screen are under this window.
     val toasts = rememberToastState()
@@ -137,6 +141,7 @@ fun SagaHost(viewModel: SagaViewModel) {
         installFile = { viewModel.installPackage(say) },
         drop = viewModel::dropPackage,
         export = exportStory,
+        language = viewModel::setStoryLanguage,
     )
     Dialog(
         onDismissRequest = viewModel::close,
@@ -146,7 +151,7 @@ fun SagaHost(viewModel: SagaViewModel) {
             SagaScreen(
                 view, view.book ?: SagaBook(), actions, viewModel::close, tags,
                 paying = paying, stories = stories, packWork = packWork, storyActions = storyActions,
-                startPage = viewModel.startPage,
+                startPage = viewModel.startPage, speak = speak,
             )
             QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
         }
@@ -180,6 +185,8 @@ fun SagaScreen(
     packWork: PackWork = PackWork(),
     storyActions: StoryActions = StoryActions(),
     startPage: SagaPage = SagaPage.ROAD,
+    /** For the stories page; the book and the texts in [view] are already in their language. */
+    speak: Speak = Speak(),
 ) {
     // A file that was chosen before a restart of the app is being checked: its question comes on the stories page.
     var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else startPage) }
@@ -211,75 +218,78 @@ fun SagaScreen(
     BackHandler(onBack = back)
     val words = sagaWords(view.pack)
 
-    Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
-        // A new page, story, scene or result starts at the top, and so do the question and the message of a package.
-        key(shown, view.pack, view.scene?.scene?.id, view.scene?.result != null, packWork.checking, packWork.question, packWork.problem) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .testTag("saga_scroll"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+    CompositionLocalProvider(LocalStoryLang provides view.lang, LocalStories provides stories) {
+        Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
+            // A new page, story, scene or result starts at the top, and so do the question and the message of a package.
+            key(shown, view.pack, view.scene?.scene?.id, view.scene?.result != null, packWork.checking, packWork.question, packWork.problem) {
                 Column(
-                    Modifier.widthIn(max = OptiRootTokens.AppWidthPx.dp).fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .testTag("saga_scroll"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = back, modifier = Modifier.size(48.dp).testTag("saga_back")) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OptiRootTokens.Ink)
+                    Column(
+                        Modifier.widthIn(max = OptiRootTokens.AppWidthPx.dp).fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = back, modifier = Modifier.size(48.dp).testTag("saga_back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OptiRootTokens.Ink)
+                            }
+                            Text(
+                                if (book.title.isNotEmpty()) story(book.title)
+                                else AnnotatedString(if (view.ready && !view.broken) "Stories" else ROAD_TITLE),
+                                color = OptiRootTokens.Ink,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f).semantics { heading() },
+                            )
                         }
                         Text(
-                            book.title.ifEmpty { if (view.ready && !view.broken) "Stories" else ROAD_TITLE },
-                            color = OptiRootTokens.Ink,
-                            fontSize = 18.sp,
+                            words.embers(view.embers),
+                            color = OptiRootTokens.Gold,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
                         )
-                    }
-                    Text(
-                        words.embers(view.embers),
-                        color = OptiRootTokens.Gold,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = navColumns(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        @Composable
-                        fun tab(text: String, tag: String, open: () -> Unit) =
-                            SagaButton(text, open, Modifier.weight(1f).testTag(tag), primary = false, narrow = true)
-                        tab("Hero", "saga_hero") { go(SagaPage.HERO) }
-                        tab("Gear", "saga_gear") { go(SagaPage.GEAR) }
-                        tab("Chronicle", "saga_chronicle") { go(SagaPage.CHRONICLE) }
-                        tab("Stories", "saga_stories", pageActions.openStories)
-                    }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = navColumns(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            @Composable
+                            fun tab(text: String, tag: String, open: () -> Unit) =
+                                SagaButton(text, open, Modifier.weight(1f).testTag(tag), primary = false, narrow = true)
+                            tab("Hero", "saga_hero") { go(SagaPage.HERO) }
+                            tab("Gear", "saga_gear") { go(SagaPage.GEAR) }
+                            tab("Chronicle", "saga_chronicle") { go(SagaPage.CHRONICLE) }
+                            tab("Stories", "saga_stories", pageActions.openStories)
+                        }
 
-                    trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
-                    if (!view.ready) {
-                        SagaNote("The lantern is being lit...")
-                    } else if (!view.broken) {
-                        when (shown) {
-                            SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }
-                            SagaPage.STORY -> {
-                                val open = view.scene
-                                if (open != null) {
-                                    ScenePage(open, view, book, pageActions) { go(SagaPage.ROAD) }
-                                } else {
-                                    ClassPage((view.next as? NextStep.ChooseClass)?.suggested, view, book) {
-                                        actions.chooseClass(it)
-                                        go(SagaPage.ROAD)
+                        trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
+                        if (!view.ready) {
+                            SagaNote("The lantern is being lit...")
+                        } else if (!view.broken) {
+                            when (shown) {
+                                SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }
+                                SagaPage.STORY -> {
+                                    val open = view.scene
+                                    if (open != null) {
+                                        ScenePage(open, view, book, pageActions) { go(SagaPage.ROAD) }
+                                    } else {
+                                        ClassPage((view.next as? NextStep.ChooseClass)?.suggested, view, book) {
+                                            actions.chooseClass(it)
+                                            go(SagaPage.ROAD)
+                                        }
                                     }
                                 }
-                            }
-                            SagaPage.HERO -> HeroPage(view, book, tags, actions)
-                            SagaPage.GEAR -> GearPage(view, actions, paying)
-                            SagaPage.CHRONICLE -> ChroniclePage(view)
-                            SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions) { id ->
-                                storyActions.play(id) { onTable -> entering = id to if (onTable) SagaPage.STORY else SagaPage.ROAD }
+                                SagaPage.HERO -> HeroPage(view, book, tags, actions)
+                                SagaPage.GEAR -> GearPage(view, actions, paying)
+                                SagaPage.CHRONICLE -> ChroniclePage(view)
+                                SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions, speak) { id ->
+                                    storyActions.play(id) { onTable -> entering = id to if (onTable) SagaPage.STORY else SagaPage.ROAD }
+                                }
                             }
                         }
                     }

@@ -45,6 +45,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -620,5 +621,37 @@ class PackStoreTest {
         assertEquals(PackProblem.NoStorage, look("good-moss"))
         assertEquals(PackProblem.NoStorage, store.install(choice))
         store.clean()
+    }
+
+    // ---------------------------------------------------------------- other languages
+
+    @Test
+    fun `a package with a second language gives its texts, and the game keeps the English title`() = test {
+        val choice = pick("good-moss-sk")
+        assertEquals(setOf("en", "sk"), choice.languages)
+        assertEquals("Machové schody", choice.title("sk"))
+        assertEquals("The Moss Stair", choice.title("en"))
+        assertEquals("A short climb up a mossy stair.", choice.summary("cs"))
+        assertNull(store.install(choice))
+
+        val moss = store.books.value.getValue("moss")
+        assertEquals("A Damp Morning", moss.book.scene("p1")!!.title)
+        assertEquals("Vlhké ráno", moss.shown("sk").scene("p1")!!.title)
+        assertSame("laid once", moss.shown("sk"), moss.shown("sk"))
+        assertSame(moss.book, moss.shown("cs"))
+        assertEquals("The Moss Stair", packRow("moss")!!.name.title)
+        assertEquals("Machové schody", store.info("moss")!!.title("sk"))
+        assertArrayEquals(sample("good-moss-sk"), export("moss"))
+
+        restart()
+        assertEquals("Vlhké ráno", store.books.value.getValue("moss").shown("sk").scene("p1")!!.title)
+
+        // The language file is a listed file like any other.
+        File(packsDir, "moss/4/sk/text.json").appendText(" ")
+        restart()
+        assertEquals("", books())
+        assertEquals("moss4", missing())
+        add("good-moss-sk")
+        assertEquals("moss", books())
     }
 }

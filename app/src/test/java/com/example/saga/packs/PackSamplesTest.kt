@@ -70,6 +70,18 @@ class PackSamplesTest {
         assertEquals("${failed.size} of ${all.size} failed", "", failed.joinToString("\n"))
     }
 
+    @Test
+    fun otherLanguages() {
+        assertEquals(setOf("sk"), check(resource("good-moss-sk.questapack"), null).langs.keys)
+        assertEquals(emptySet<String>(), check(resource("good-en-text.questapack"), null).langs.keys)
+        // The message names the language file, also a missing one.
+        for (name in listOf("lang-missing-key", "lang-no-file", "lang-not-listed")) {
+            val error = runCatching { check(resource("$name.questapack"), null) }.exceptionOrNull() as PackError
+            assertEquals(name, PackCode.E_LANG, error.code)
+            assertEquals(name, true, PackLang.isFile(error.path))
+        }
+    }
+
     // ---------------------------------------------------------------- recipes (README.md of the samples)
 
     private fun build(make: JsonObject): ByteArray {

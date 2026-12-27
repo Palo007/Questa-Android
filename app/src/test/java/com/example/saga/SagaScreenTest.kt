@@ -10,12 +10,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -114,7 +115,6 @@ class SagaScreenTest {
             v.copy(scene = v.scene!!.copy(choices = listOf(ChoiceView(rollChoice, locked = false, bonus = 3, gear = 1, odds = odds))))
         })
         rule.onNodeWithText("Wit +3 (gear +1)").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithContentDescription("Wit +3 (gear +1). Target 9", substring = true).assertExists()
     }
 
     @Test fun `a target without a word of its own shows only the number`() {
@@ -182,7 +182,7 @@ class SagaScreenTest {
     @Test fun `the strip names the shade and opens the game`() {
         var opened = 0
         rule.setContent { SagaStrip(SagaView(ready = true, embers = 1, shade = shade), onClick = { opened++ }) }
-        rule.onNodeWithContentDescription("The Fogling, 9 of 15 strikes, 1 ember").assertIsDisplayed().performClick()
+        rule.onNodeWithText("The Fogling, 9 of 15 strikes, 1 ember").assertIsDisplayed().performClick()
         assertEquals(1, opened)
     }
 
@@ -320,5 +320,32 @@ class SagaScreenTest {
         rule.onNodeWithText("Chronicle").assertExists()
         rule.onNodeWithTag("saga_stories").performScrollTo().performClick()
         rule.onNodeWithTag("saga_install_file").assertExists()
+    }
+
+    @Test fun `another language changes an open scene at once and keeps what was typed`() {
+        val input = NameInput("keepsake", "Name a keepsake", "a brass button")
+        val english = scene.copy(inputs = listOf(input))
+        val slovak = english.copy(
+            title = "Posledn\u00e1 lampa",
+            text = "Lampa hor\u00ed.",
+            inputs = listOf(input.copy(prompt = "Pomenuj drobnos\u0165", default = "mosadzn\u00fd gomb\u00edk")),
+        )
+        fun viewOf(shown: Scene, lang: String) = view().copy(lang = lang, scene = view().scene!!.copy(scene = shown))
+        var current by mutableStateOf(viewOf(english, "en"))
+        val actions = SagaActions()
+        rule.setContent { SagaScreen(current, book, actions, onClose = {}) }
+        rule.onNodeWithTag("saga_next").performScrollTo().performClick()
+        fun language(text: String) = rule.onNodeWithText(text).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].single().spanStyles.single().item.localeList!![0].toLanguageTag()
+        assertEquals("en", language("A lamp burns."))
+        rule.onNodeWithTag("saga_input_keepsake").performScrollTo().performTextInput("a key")
+
+        current = viewOf(slovak, "sk")
+        rule.waitForIdle()
+        rule.onNodeWithText("A lamp burns.").assertDoesNotExist()
+        assertEquals("sk", language("Lampa hor\u00ed."))
+        assertEquals("sk", language("Posledn\u00e1 lampa"))
+        rule.onNodeWithTag("saga_input_keepsake").assertTextContains("a key")
+        rule.onNodeWithTag("saga_input_keepsake").assertTextContains("Pomenuj drobnos\u0165")
     }
 }

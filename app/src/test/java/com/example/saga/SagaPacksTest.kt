@@ -10,13 +10,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -171,13 +175,18 @@ class SagaPacksTest {
         forget = { done += "forget $it" }, installRoad = { done += "road $it" }, pickFile = { done += "file" },
         installFile = { done += "install" }, drop = { done += "drop" },
         export = { done += "export ${it.fileName}" },
+        language = { done += "language $it" },
     )
 
     private fun row(state: StoryState, title: String = "The Moss Stair", info: PackInfo? = null) =
         StoryRow("moss", title, "Ann", state, begun = true, info = info)
 
-    private fun show(work: PackWork = PackWork(), stories: () -> List<StoryRow> = { emptyList() }) = rule.setContent {
-        Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories(), work, actions) { actions.play(it) {} } }
+    private fun show(
+        work: PackWork = PackWork(),
+        speak: Speak = Speak(),
+        stories: () -> List<StoryRow> = { emptyList() },
+    ) = rule.setContent {
+        Column(Modifier.verticalScroll(rememberScrollState())) { StoriesPage(stories(), work, actions, speak) { actions.play(it) {} } }
     }
 
     private val managed = listOf("restart", "uninstall", "forget")
@@ -546,5 +555,68 @@ class SagaPacksTest {
         rule.waitForIdle()
         rule.onNodeWithTag("saga_next").assertExists()
         rule.onNodeWithText("Text.").assertDoesNotExist()
+    }
+
+    // ------------------------------------------------------------ the story language
+
+    private val slovak = mapOf("sk" to mapOf("manifest/title" to "Machové schody", "manifest/summary" to "Krátky výstup."))
+
+    private fun slovakInfo() = PackInfo(label(), null, "Drawn by Ann.", 1_572_864, slovak)
+
+    private fun inLanguages(vararg codes: String) = row(StoryState.READY).copy(languages = codes.toSet())
+
+    private fun SemanticsNodeInteraction.assertLanguage(tag: String) = assertEquals(
+        tag,
+        fetchSemanticsNode().config[SemanticsProperties.Text].single().spanStyles.single().item.localeList!![0].toLanguageTag(),
+    )
+
+    @Test fun `without a second language there is no choice`() {
+        show(speak = Speak(choice = "sk")) { listOf(inLanguages("en"), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
+        rule.onNodeWithTag("saga_language").assertDoesNotExist()
+        rule.onNodeWithText("Story language").assertDoesNotExist()
+    }
+
+    @Test fun `the choice lists the device, English and the other languages by their own names`() {
+        show { listOf(inLanguages("en", "sk")) }
+        rule.onNodeWithText("For the text of the stories, on this device only.").assertExists()
+        rule.onNodeWithTag("saga_language_device").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("saga_language_en").assertIsNotSelected()
+        rule.onNodeWithTag("saga_language_sk").assertContentDescriptionEquals("Story language: Slovenčina")
+        tap("saga_language_sk")
+        tap("saga_language_en")
+        tap("saga_language_device")
+        assertEquals(listOf("language sk", "language en", "language "), done)
+    }
+
+    @Test fun `a chosen language that no story has any more stays listed`() {
+        show(speak = Speak(choice = "cs")) { listOf(inLanguages("en", "sk")) }
+        rule.onNodeWithTag("saga_language_cs").assertIsSelected().assertContentDescriptionEquals("Story language: Čeština")
+    }
+
+    @Test fun `About is in the language of the story, the facts stay English`() {
+        show { listOf(row(StoryState.READY, "Machové schody", slovakInfo()).copy(lang = "sk")) }
+        rule.onNodeWithText("Machové schody").assertLanguage("sk")
+        tap("saga_about_moss")
+        rule.onNodeWithText("Krátky výstup.").assertLanguage("sk")
+        listOf("Version 1", "Licence: CC0", "Drawn by Ann.").forEach { rule.onNodeWithText(it).assertExists() }
+    }
+
+    @Test fun `the question of a package is in the language it would be read in`() {
+        val choice = PackChoice(label(), PackKind.NEW, 0, null, ByteArray(0), ByteArray(1), slovak)
+        show(PackWork(question = PackQuestion(choice)), Speak(device = listOf("sk-SK")))
+        rule.onNodeWithText("Machové schody").assertLanguage("sk")
+        rule.onNodeWithText("Krátky výstup.").assertLanguage("sk")
+        rule.onNodeWithText("by Ann").assertExists()
+        rule.onNodeWithText("Licence: CC0").assertExists()
+    }
+
+    @Test fun `titles and their order follow the language`() {
+        val game = road.withPack(moss())
+        val here = books + ("moss" to PackBook(SagaBook(), 1, slovak))
+        val rows = storyRows(game, here, Speak(choice = "sk")) { if (it == "moss") slovakInfo() else null }
+        val row = rows.single { it.id == "moss" }
+        assertEquals(listOf("Machové schody", "sk"), listOf(row.title, row.lang))
+        assertEquals(setOf("en", "sk"), row.languages)
+        assertEquals(listOf(LANTERN_ROAD, "moss"), rows.map { it.id })
     }
 }

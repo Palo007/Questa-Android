@@ -10,6 +10,8 @@
     <exclude domain="sharedpref" path="questa_secure_tokens.xml" />
     <!-- Which reminders this phone has shown: only true for this phone. -->
     <exclude domain="sharedpref" path="questa_reminder_memory.xml" />
+    <!-- The language of the stories is chosen on each phone. -->
+    <exclude domain="sharedpref" path="lantern_language.xml" />
     <!-- CR-KT-014: device-only prune-warning state (pruneWarnedAt) never leaves the device. -->
     <exclude domain="file" path="datastore/questa_device_maintenance.preferences_pb" />
     <!-- CR-KT-022: device-only completion-backfill flag never leaves the device. -->

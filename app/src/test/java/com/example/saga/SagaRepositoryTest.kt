@@ -29,6 +29,7 @@ import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
 import com.example.saga.data.Stored
 import com.example.saga.data.started
+import com.example.saga.packs.PackLang
 import com.example.saga.shared.CanPlay
 import com.example.saga.shared.GearRow
 import com.example.saga.shared.LANTERN_ROAD
@@ -1460,5 +1461,125 @@ class SagaRepositoryTest {
         assertTrue(saga.importSave(other))
         assertEquals(NextStep.None(CanPlay.NO_FILES), view().next)
         assertEquals("gone", mossTale().choices.last().choice)
+    }
+
+    // ------------------------------------------------------------ other languages
+
+    /** Every text with "sk " in front: enough to see which book is shown. */
+    private fun slovak(of: SagaBook) = PackLang.english(of).mapValues { "sk " + it.value.first }
+
+    private val speak = MutableStateFlow(Speak())
+
+    private fun slovakDevice() {
+        speak.value = Speak(device = listOf("sk-SK", "en-US"))
+    }
+
+    /** "moss" with Slovak texts, active. */
+    private suspend fun withSlovakMoss(moss: SagaBook = this.moss) {
+        val talk = PackBook(moss, 3, mapOf("sk" to slovak(moss)))
+        saga = SagaRepository(sagaDb, core, Shelf("moss" to talk), { ZoneId.of("UTC") }, { 42L }, speak = speak)
+        saga.collectEmbers()
+        assertTrue(saga.installPack("moss", 1, "Moss", "Ann", 3))
+        saga.activatePack("moss")
+    }
+
+    @Test
+    fun `the language changes with a scene open, and only English is saved`() = runBlocking {
+        withSlovakMoss()
+        saga.openNext()
+        val english = view()
+        val before = game()
+        assertEquals("en" to "T p1", english.lang to english.scene!!.scene.title)
+
+        slovakDevice()
+        val shown = view()
+        assertEquals("sk" to "sk T p1", shown.lang to shown.scene!!.scene.title)
+        assertEquals("sk Moss, sk Mould.", shown.scene!!.scene.text)
+        assertEquals("sk Mould", shown.scene!!.scene.inputs.single().default)
+        assertEquals("sk Mould", shown.words["nemesis"])
+        assertEquals("sk Moss", shown.book!!.title)
+        assertEquals("the game is as before", before, game())
+        assertEquals("the English book for all else", "Moss", saga.book("moss")!!.title)
+
+        saga.choose("a", false, mapOf("nemesis" to "sk Mould"))
+        assertEquals("Mould", mossTale().words.toMap()["nemesis"])
+        assertEquals("sk Done.", view().scene!!.result!!.outcome.text)
+        saga.finishScene()
+        assertEquals("sk T p1", view().chronicle.single().title)
+        assertEquals("sk Mould", view().words["nemesis"])
+
+        speak.value = speak.value.copy(choice = "en")
+        assertEquals("Mould", view().words["nemesis"])
+        assertEquals("T p1", view().chronicle.single().title)
+    }
+
+    @Test
+    fun `a word of one's own stays as typed`() = runBlocking {
+        slovakDevice()
+        withSlovakMoss()
+        saga.openNext()
+        saga.choose("a", false, mapOf("nemesis" to "Fog"))
+        assertEquals("Fog", mossTale().words.toMap()["nemesis"])
+        assertEquals("Fog", view().words["nemesis"])
+    }
+
+    @Test
+    fun `a fixed task title is translated only where it is shown`() = runBlocking {
+        withSlovakMoss()
+        val held = held()
+        val pack = held.game!!.pack("moss")!!
+        val fallen = pack.copy(story = pack.story!!.copy(shades = listOf(LanternShade(1, 20, fellBy = "A task"))))
+        LanternStore(sagaDb).write(held, held.copy(game = held.game!!.withPack(fallen)))
+        slovakDevice()
+        val shown = view()
+        assertEquals(FallenShade("sk Damp", "sk „Úloha“ dried it."), shown.fallen.single())
+        assertEquals("sk Damp", shown.gear.waiting!!.shadeName)
+        assertEquals("A task", mossTale().shades.single().fellBy)
+    }
+
+    @Test
+    fun `a task the player named like a fixed title keeps its name`() = runBlocking {
+        withSlovakMoss()
+        slovakDevice()
+        for ((id, title) in listOf("mine" to "A task", "gone" to "A task")) {
+            if (id == "mine") {
+                core.insertTask(TaskEntity(id = id, type = "habit", title = title, createdAt = 0L, updatedAt = 0L))
+            }
+            core.insertImportedLog(
+                EventLogEntity(
+                    timestamp = nowMs, kind = "complete", taskType = "habit", taskId = id, taskTitle = title, uid = "own-$id", dev = "other",
+                ),
+            )
+        }
+        saga.collectEmbers()
+        assertEquals(listOf("A task", "Úloha"), view().today.strikes.map { it.title }.sorted())
+    }
+
+    @Test
+    fun `a default of the second scene that asks for the same word is translated too`() = runBlocking {
+        val twice = moss.copy(
+            scenes = moss.scenes.map {
+                if (it.id == "r2") it.copy(inputs = listOf(NameInput("nemesis", "Name it", "Rot", maxLength = 8))) else it
+            },
+        )
+        withSlovakMoss(twice)
+        val held = held()
+        val pack = held.game!!.pack("moss")!!
+        val named = pack.copy(story = pack.story!!.copy(words = listOf("nemesis" to "Rot")))
+        LanternStore(sagaDb).write(held, held.copy(game = held.game!!.withPack(named)))
+        slovakDevice()
+        assertEquals("sk Rot", view().words["nemesis"])
+    }
+
+    @Test
+    fun `an English player sees what was there before`() = runBlocking {
+        saga.collectEmbers()
+        saga.openNext()
+        val before = view()
+        saga = SagaRepository(
+            sagaDb, core, OwnBook(book, mapOf("sk" to slovak(book))), { ZoneId.of("UTC") }, { 42L }, speak = speak,
+        )
+        speak.value = Speak(device = listOf("en-GB", "sk-SK"))
+        assertEquals(before, view())
     }
 }
