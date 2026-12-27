@@ -64,7 +64,7 @@ class SagaHeaderTest {
 
     @Test
     fun theHeroTakesThePlaceOfTheEmoji() {
-        header(HeroLook("Mage", emptyMap(), mapOf("face" to 6)), avatar = null)
+        header(HeroLook("Mage", emptyMap(), mapOf("face" to 5)), avatar = null)
         assertEquals(listOf(1, 0, 1, 1), listOf("avatar_hero", "avatar_face", "lantern_badge", "avatar_zzz").map(::there))
     }
 

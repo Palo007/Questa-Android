@@ -144,6 +144,7 @@ fun SagaHost(viewModel: SagaViewModel) {
             SagaScreen(
                 view, view.book ?: SagaBook(), actions, viewModel::close, tags,
                 paying = paying, stories = stories, packWork = packWork, storyActions = storyActions,
+                startPage = viewModel.startPage,
             )
             QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
         }
@@ -160,7 +161,7 @@ private fun trouble(view: SagaView): String? = when {
     else -> null
 }
 
-internal enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE, STORIES }
+enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE, STORIES }
 
 /** Stateless apart from which page is shown. Back goes to the road first, then calls [onClose]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -176,9 +177,10 @@ fun SagaScreen(
     stories: List<StoryRow> = emptyList(),
     packWork: PackWork = PackWork(),
     storyActions: StoryActions = StoryActions(),
+    startPage: SagaPage = SagaPage.ROAD,
 ) {
     // A file that was chosen before a restart of the app is being checked: its question comes on the stories page.
-    var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else SagaPage.ROAD) }
+    var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else startPage) }
     // The story whose page was opened: that of another one is not shown unasked.
     var openedIn by rememberSaveable { mutableStateOf("") }
     // "Play this story" worked, but the view may still be that of the old story: its id and the page to go to.

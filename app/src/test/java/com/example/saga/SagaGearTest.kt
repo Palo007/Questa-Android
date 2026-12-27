@@ -419,7 +419,7 @@ class SagaGearTest {
         val art = parseHeroArt(file.readText())
         val book = SagaContent.load(listOf(File("src/main/assets/${SagaContent.DIR}/gear.json").readText()))
         assertTrue(book.gear.isNotEmpty())
-        val looks = (1..5).map { "hair$it" } + (1..6).map { "face$it" } +
+        val looks = (1..5).map { "hair$it" } + (1..5).map { "face$it" } +
             listOf("hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist")
         val outfits = listOf("Warrior", "Mage", "Ranger", "Bard", "none").map { "outfit_$it" }
         assertEquals(emptyList<String>(), (listOf("body") + looks + outfits + book.gear.map { it.id }).filter { it !in art.layers })

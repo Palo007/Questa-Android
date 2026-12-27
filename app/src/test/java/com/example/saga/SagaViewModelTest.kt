@@ -14,6 +14,7 @@ import com.example.saga.data.LanternDatabase
 import com.example.saga.packs.PackCode
 import com.example.saga.packs.PackKind
 import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.ui.SagaPage
 import com.example.saga.ui.SagaViewModel
 import com.example.saga.ui.StoryState
 import com.example.saga.ui.StoryStep
@@ -140,6 +141,16 @@ class SagaViewModelTest {
     }
 
     /** Waits for the view model's work to end before the database closes under it. */
+    @Test fun `the avatar opens the gear page, every other way the road`() {
+        vm.setEnabled(true)
+        vm.openGear()
+        assertTrue(vm.isOpen.value)
+        assertEquals(SagaPage.GEAR, vm.startPage)
+        vm.close()
+        vm.open()
+        assertEquals(SagaPage.ROAD, vm.startPage)
+    }
+
     private fun closeGame() {
         vm.setEnabled(false)
         val job = vm.viewModelScope.coroutineContext[Job]!!

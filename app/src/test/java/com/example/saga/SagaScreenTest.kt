@@ -29,6 +29,7 @@ import com.example.saga.ui.HeroPage
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaCopyRow
 import com.example.saga.ui.SagaLoadButton
+import com.example.saga.ui.SagaPage
 import com.example.saga.ui.SagaScreen
 import com.example.saga.ui.targetWord
 import com.example.saga.ui.SagaStrip
@@ -80,6 +81,11 @@ class SagaScreenTest {
             }
         }
         rule.onNodeWithTag("saga_next").performScrollTo().performClick()
+    }
+
+    @Test fun `it can start on the gear page`() {
+        rule.setContent { SagaScreen(view(), book, SagaActions(), onClose = {}, startPage = SagaPage.GEAR) }
+        rule.onNodeWithText("Your gear on a roll", substring = true).assertExists()
     }
 
     @Test fun `a damaged game names both ways to bring in a backup`() {

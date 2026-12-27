@@ -365,7 +365,7 @@ fun DashboardScreen(
                         }
                         OptiHeader(
                             character = character,
-                            onAvatarClick = if (lanternOn) sagaViewModel::open else null,
+                            onAvatarClick = if (lanternOn) sagaViewModel::openGear else null,
                             embers = embers,
                             emberWord = sagaWords(lanternStrip.pack).ember,
                             hero = hero,

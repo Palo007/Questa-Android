@@ -158,8 +158,18 @@ class SagaViewModel(
         }
     }
 
-    fun open() {
+    /** The page the game shows when it is opened; set before [isOpen]. */
+    internal var startPage = SagaPage.ROAD
+        private set
+
+    fun open() = open(SagaPage.ROAD)
+
+    /** The avatar in the header: the hero's gear. */
+    fun openGear() = open(SagaPage.GEAR)
+
+    private fun open(page: SagaPage) {
         if (!enabled.value) return
+        startPage = page
         _isOpen.value = true
         act("counting embers", byPlayer = false) {
             it.collectEmbers()
