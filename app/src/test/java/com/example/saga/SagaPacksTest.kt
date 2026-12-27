@@ -32,6 +32,7 @@ import com.example.saga.packs.PackKind
 import com.example.saga.shared.CanPlay
 import com.example.saga.shared.GearRow
 import com.example.saga.shared.LANTERN_ROAD
+import com.example.ui.settings.AppearanceTexts
 import com.example.saga.shared.LanternActive
 import com.example.saga.shared.LanternGame
 import com.example.saga.shared.LanternName
@@ -340,11 +341,20 @@ class SagaPacksTest {
         rule.onNodeWithTag("saga_export_moss").assertIsNotEnabled()
     }
 
+    @Test fun `The Lantern Road says what it is, and can't be exported`() {
+        show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.PLAYING)) }
+        rule.onNodeWithText("Comes with Questa.").assertDoesNotExist()
+        tap("saga_about_$LANTERN_ROAD")
+        listOf("A lantern, a river and a long road. Finished tasks light embers, and embers open new scenes.", "Comes with Questa.", AppearanceTexts.LANTERN_CREDITS)
+            .forEach { rule.onNodeWithText(it).assertExists() }
+        rule.onNodeWithTag("saga_export_$LANTERN_ROAD").assertDoesNotExist()
+        rule.onNodeWithText("Version", substring = true).assertDoesNotExist()
+    }
+
     @Test fun `without packages nothing is said about their size`() {
         show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.PLAYING)) }
         rule.onNodeWithText("Stories use", substring = true).assertDoesNotExist()
         rule.onNodeWithText("by ", substring = true).assertDoesNotExist()
-        rule.onNodeWithTag("saga_about_$LANTERN_ROAD").assertDoesNotExist()
     }
 
     @Test fun `while a file is read every button is off`() {

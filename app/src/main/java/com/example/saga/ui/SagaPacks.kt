@@ -45,12 +45,15 @@ import com.example.saga.shared.LanternPack
 import com.example.saga.shared.activePack
 import com.example.saga.shared.canPlay
 import com.example.saga.shared.pack
+import com.example.ui.settings.AppearanceTexts
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.OptiDims
 
 /** The stories page. Its words are the same as on the web, see SCREENS-PACKAGES.md. */
 
 internal const val ROAD_TITLE = "The Lantern Road"
+private const val ROAD_SUMMARY =
+    "A lantern, a river and a long road. Finished tasks light embers, and embers open new scenes."
 internal const val STEP_FAILED = "That did not work. Nothing was changed."
 internal const val EXPORT_DAMAGED = "A file of this story is damaged. Install the story again, then export it."
 
@@ -274,7 +277,7 @@ private fun StoryCard(
         val about = "about:${row.id}"
         val manage = "manage:${row.id}"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (row.info != null) FoldButton("About", "About this story: ${row.title}", fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
+            if (row.info != null || row.id == LANTERN_ROAD) FoldButton("About", "About this story: ${row.title}", fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
             if (managed.isNotEmpty()) FoldButton("Manage", "Manage: ${row.title}", fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
         }
         if (row.info != null && fold == about) {
@@ -287,6 +290,11 @@ private fun StoryCard(
                 primary = false,
             )
             SagaNote("Makes a file to keep or to pass on. Your game is not in it.")
+        }
+        if (row.id == LANTERN_ROAD && fold == about) {
+            SagaBody(ROAD_SUMMARY)
+            SagaNote("Comes with Questa.")
+            SagaNote(AppearanceTexts.LANTERN_CREDITS)
         }
         if (managed.isNotEmpty() && fold == manage) {
             managed.forEach { ManagedStep(it, row, busy) { onStep(it) } }
