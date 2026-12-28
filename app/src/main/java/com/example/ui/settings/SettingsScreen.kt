@@ -200,6 +200,8 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             CatButton("⚙️", tr("Interaction"), "cat_interaction") { actions.openCategory("interaction") }
             CatButton("📋", tr("Activity Feed"), "cat_activityFeed") { actions.openCategory("activityFeed") }
         }
+        val language by SagaPrefs.forApp(LocalContext.current).storyLanguage.collectAsState()
+        MultiSetting(tr("Language"), tr("For the whole app and the stories, on this device only."), languageName(language), "multi_language") { actions.openOption("language") }
 
         Column(Modifier.bringIntoViewRequester(syncBlock)) {
             ColTitle(tr("Sync"), tr("Sync") + "\n" + SettingsTexts.SYNC_TIP)
@@ -463,8 +465,6 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             when (key) {
                 "appearance" -> {
-                    val language by SagaPrefs.forApp(LocalContext.current).storyLanguage.collectAsState()
-                    MultiSetting(tr("Language"), tr("For the whole app and the stories, on this device only."), languageName(language), "multi_language") { actions.openOption("language") }
                     MultiSetting(AppearanceTexts.NOTES_LABEL, AppearanceTexts.NOTES_DESC, AppearanceTexts.notesLabel(state.card.notesLines), "multi_notes") { actions.openOption("notes") }
                     CardThickSetting(state.card.cardThick) { actions.setCardThick(it) }
                     ToggleSetting(AppearanceTexts.STREAKS_LABEL, AppearanceTexts.STREAKS_DESC, state.card.showStreaks, "toggle_showStreaks") { actions.setShowStreaks(it) }

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.ui.CardPrefs
 import com.example.ui.freshMainDispatcher
 import org.junit.Assert.assertEquals
@@ -56,6 +57,18 @@ class AppearanceRowsScreenTest {
         rule.onNodeWithTag("multi_notes").performClick()
         rule.onNodeWithTag("toggle_showStreaks").performClick()
         assertEquals(listOf("option:notes", "showStreaks:false"), a.calls)
+    }
+
+    @Test fun language_row_is_on_the_settings_sheet_itself() {
+        val a = AppearanceActions()
+        rule.setContent { SettingsScreen(SettingsUiState(), a) }
+        rule.onNodeWithTag("multi_language").performScrollTo().performClick()
+        assertEquals(listOf("option:language"), a.calls)
+    }
+
+    @Test fun appearance_category_has_no_language_row() {
+        rule.setContent { SettingsScreen(SettingsUiState(category = "appearance"), AppearanceActions()) }
+        rule.onNode(hasTestTag("multi_language") and hasAnyAncestor(hasTestTag("category_appearance"))).assertDoesNotExist()
     }
 
     @Test fun slider_value_label_follows_the_pref() {
