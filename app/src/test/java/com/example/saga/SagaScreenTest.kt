@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,11 +28,13 @@ import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.ui.HeroPage
+import com.example.saga.ui.LocalScreenText
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaCopyRow
 import com.example.saga.ui.SagaLoadButton
 import com.example.saga.ui.SagaPage
 import com.example.saga.ui.SagaScreen
+import com.example.saga.ui.ScreenText
 import com.example.saga.ui.targetWord
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.chipText
@@ -82,6 +85,13 @@ class SagaScreenTest {
             }
         }
         rule.onNodeWithTag("saga_next").performScrollTo().performClick()
+    }
+
+    @Test fun `the top tabs speak Slovak`() {
+        val say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText()))
+        rule.setContent { CompositionLocalProvider(LocalScreenText provides say) { SagaScreen(view(), book, SagaActions(), onClose = {}) } }
+        listOf("saga_hero" to "Postava", "saga_gear" to "Výstroj", "saga_chronicle" to "Kronika", "saga_stories" to "Príbehy")
+            .forEach { (tag, text) -> rule.onNodeWithTag(tag).assertTextEquals(text) }
     }
 
     @Test fun `it can start on the gear page`() {

@@ -257,6 +257,24 @@ class SagaViewModelTest {
 
     private fun mossBecomes(state: StoryState) = expect("moss is $state") { moss()?.state == state }
 
+    @Test fun buyingInSlovak_logsTheEnglishItemAndEffect() = withStories {
+        SagaPrefs.forApp(app).setStoryLanguage("sk")
+        try {
+            runBlocking {
+                shared.get().collectEmbers()
+                app.repository.insertCharacter(app.repository.getCharacterSync().copy(gold = 50.0))
+            }
+            vm.buyGear(LANTERN_ROAD, "kettle_hammer") { said += it }
+            expect("the message") { said.isNotEmpty() }
+            assertTrue(said.single(), said.single().startsWith("Kúpené: "))
+            val event = runBlocking { app.repository.getLogsSinceSync(0L) }.single { it.kind == "purchase" }
+            assertEquals("Kettle-Smith's Hammer", event.taskTitle)
+            assertEquals("""{"effect":"Gear for the Lantern Road"}""", event.payloadJson)
+        } finally {
+            SagaPrefs.forApp(app).setStoryLanguage("")
+        }
+    }
+
     @Test fun aPackageIsChecked_thenAskedFor_thenInstalled() = withStories {
         check("good-moss")
         val question = vm.packWork.value.question!!
@@ -446,7 +464,7 @@ class SagaViewModelTest {
         try {
             vm.setStoryLanguage("sk")
             install("good-moss-sk")
-            assertEquals(listOf("Installed: Machové schody"), said)
+            assertEquals(listOf("Nainštalované: Machové schody"), said)
             expect("the card is in Slovak") { moss()?.title == "Machové schody" }
             vm.setStoryLanguage("")
             expect("and back") { moss()?.title == "The Moss Stair" }

@@ -105,7 +105,7 @@ fun SagaHost(viewModel: SagaViewModel) {
     val packWork by viewModel.packWork.collectAsStateWithLifecycle()
     // Its own: the messages of the task screen are under this window.
     val toasts = rememberToastState()
-    val say: (String) -> Unit = { toasts.show(it) }
+    val toast: (String) -> Unit = { toasts.show(it) }
     val assets = LocalContext.current.applicationContext.assets
     // Early, so the pages do not jump when the hero appears.
     LaunchedEffect(Unit) { HeroArtFile.load(assets) }
@@ -125,20 +125,20 @@ fun SagaHost(viewModel: SagaViewModel) {
         pickGear = viewModel::pickGear,
         wearGear = viewModel::wearGear,
         look = viewModel::look,
-        buyGear = { pack, item -> viewModel.buyGear(pack, item, say) },
-        attuneGear = { ref, virtue -> viewModel.attuneGear(ref, virtue, say) },
-        temperGear = { viewModel.temperGear(it, say) },
-        say = say,
+        buyGear = { pack, item -> viewModel.buyGear(pack, item, toast) },
+        attuneGear = { ref, virtue -> viewModel.attuneGear(ref, virtue, toast) },
+        temperGear = { viewModel.temperGear(it, toast) },
+        say = toast,
         drafts = viewModel.drafts,
     )
     val storyActions = StoryActions(
-        play = { id, then -> viewModel.playStory(id, say, then) },
-        restart = { viewModel.restartStory(it, say) },
-        uninstall = { viewModel.uninstallStory(it, say) },
-        forget = { viewModel.forgetStory(it, say) },
-        installRoad = { viewModel.installRoad(it, say) },
+        play = { id, then -> viewModel.playStory(id, toast, then) },
+        restart = { viewModel.restartStory(it, toast) },
+        uninstall = { viewModel.uninstallStory(it, toast) },
+        forget = { viewModel.forgetStory(it, toast) },
+        installRoad = { viewModel.installRoad(it, toast) },
         pickFile = pickFile,
-        installFile = { viewModel.installPackage(say) },
+        installFile = { viewModel.installPackage(toast) },
         drop = viewModel::dropPackage,
         export = exportStory,
         language = viewModel::setStoryLanguage,
@@ -158,7 +158,7 @@ fun SagaHost(viewModel: SagaViewModel) {
     }
 }
 
-/** Why the game is not played, and what helps; null when it is. */
+/** Why the game is not played, and what helps, in English; null when it is. */
 private fun trouble(view: SagaView): String? = when {
     view.newer -> "This game was saved by a newer Questa. Update the app to go on. " +
         "Until then nothing here is counted or played. Your tasks are not affected."
@@ -217,6 +217,7 @@ fun SagaScreen(
     }
     BackHandler(onBack = back)
     val words = sagaWords(view.pack)
+    val say = screenText(words)
 
     CompositionLocalProvider(LocalStoryLang provides view.lang, LocalStories provides stories) {
         Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
@@ -235,22 +236,25 @@ fun SagaScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = back, modifier = Modifier.size(48.dp).testTag("saga_back")) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OptiRootTokens.Ink)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = say("Back"), tint = OptiRootTokens.Ink)
                             }
                             Text(
                                 if (book.title.isNotEmpty()) story(book.title)
-                                else AnnotatedString(if (view.ready && !view.broken) "Stories" else ROAD_TITLE),
+                                else AnnotatedString(if (view.ready && !view.broken) say("Stories") else say(ROAD_TITLE)),
                                 color = OptiRootTokens.Ink,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f).semantics { heading() },
                             )
                         }
+                        val embers = say.n("{n} {ember}", "{n} {embers}", view.embers)
+                        val held = if (!words.lantern) embers
+                        else say.n("{n} ember in your lantern", "{n} embers in your lantern", view.embers)
                         Text(
-                            words.embers(view.embers),
+                            embers,
                             color = OptiRootTokens.Gold,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("saga_embers").semantics { contentDescription = words.held(view.embers) },
+                            modifier = Modifier.testTag("saga_embers").semantics { contentDescription = held },
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -261,15 +265,15 @@ fun SagaScreen(
                             @Composable
                             fun tab(text: String, tag: String, open: () -> Unit) =
                                 SagaButton(text, open, Modifier.weight(1f).testTag(tag), primary = false, narrow = true)
-                            tab("Hero", "saga_hero") { go(SagaPage.HERO) }
-                            tab("Gear", "saga_gear") { go(SagaPage.GEAR) }
-                            tab("Chronicle", "saga_chronicle") { go(SagaPage.CHRONICLE) }
-                            tab("Stories", "saga_stories", pageActions.openStories)
+                            tab(say("Hero"), "saga_hero") { go(SagaPage.HERO) }
+                            tab(say("Gear"), "saga_gear") { go(SagaPage.GEAR) }
+                            tab(say("Chronicle"), "saga_chronicle") { go(SagaPage.CHRONICLE) }
+                            tab(say("Stories"), "saga_stories", pageActions.openStories)
                         }
 
-                        trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(it) } }
+                        trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(say(it)) } }
                         if (!view.ready) {
-                            SagaNote("The lantern is being lit...")
+                            SagaNote(say("The lantern is being lit..."))
                         } else if (!view.broken) {
                             when (shown) {
                                 SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }

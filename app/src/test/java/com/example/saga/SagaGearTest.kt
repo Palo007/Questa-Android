@@ -32,8 +32,10 @@ import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
 import com.example.saga.ui.HeroArt
 import com.example.saga.ui.HeroShape
+import com.example.saga.ui.LocalScreenText
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaScreen
+import com.example.saga.ui.ScreenText
 import com.example.saga.ui.heroDescription
 import com.example.saga.ui.HeroLayer
 import com.example.saga.ui.itemLayers
@@ -88,9 +90,11 @@ class SagaGearTest {
         say = { calls += "say $it" },
     )
 
-    private fun show(gear: GearView = this.gear, paying: () -> Boolean = { false }) {
+    private fun show(gear: GearView = this.gear, say: ScreenText? = null, paying: () -> Boolean = { false }) {
         rule.setContent {
-            SagaScreen(SagaView(ready = true, classId = "Bard", gear = gear), SagaBook(), actions, onClose = {}, paying = paying())
+            CompositionLocalProvider(LocalScreenText provides say) {
+                SagaScreen(SagaView(ready = true, classId = "Bard", gear = gear), SagaBook(), actions, onClose = {}, paying = paying())
+            }
         }
         tap("saga_gear")
     }
@@ -113,6 +117,14 @@ class SagaGearTest {
         rule.onNodeWithTag("saga_gear_bonus").performScrollTo().assertIsDisplayed().assertTextEquals("Your gear on a roll: Might +1, Grit +2")
         rule.onNodeWithTag("saga_gear_gold").assertTextEquals("Your gold: 100.45")
         rule.onNodeWithText("Heart +2").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `the gear page speaks Slovak`() {
+        show(say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText())))
+        rule.onNodeWithTag("saga_gear_bonus").performScrollTo().assertTextEquals("Tvoj výstroj pri hode: Sila +1, Húževnatosť +2")
+        rule.onNodeWithTag("saga_gear_gold").assertTextEquals("Tvoje zlato: 100")
+        rule.onNodeWithContentDescription("Odložiť: Hammer").assertExists()
+        rule.onNodeWithContentDescription("Nosiť: Lute").assertExists()
     }
 
     @Test fun `without gear the page says so`() {
@@ -247,8 +259,8 @@ class SagaGearTest {
     }
 
     @Test fun `the hero is described by what is worn`() {
-        assertEquals("Your hero, wearing Hammer", heroDescription(gear))
-        assertEquals("Your hero", heroDescription(GearView()))
+        assertEquals("Your hero, wearing Hammer", heroDescription(ScreenText.ENGLISH, gear))
+        assertEquals("Your hero", heroDescription(ScreenText.ENGLISH, GearView()))
     }
 
     // ------------------------------------------------------------ the drawing

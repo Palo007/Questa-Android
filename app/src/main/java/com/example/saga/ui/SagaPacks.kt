@@ -60,6 +60,7 @@ import java.util.Locale
 /** The stories page. Its words are the same as on the web, see SCREENS-PACKAGES.md. */
 
 internal const val ROAD_TITLE = "The Lantern Road"
+private const val NO_TITLE = "This story"
 private const val ROAD_SUMMARY =
     "A lantern, a river and a long road. Finished tasks light embers, and embers open new scenes."
 internal const val STEP_FAILED = "That did not work. Nothing was changed."
@@ -199,7 +200,7 @@ private fun storyRow(
     return StoryRow(
         id = id,
         title = if (road) roadTitle ?: ROAD_TITLE
-        else files?.title(lang) ?: pack?.name?.title.orEmpty().ifEmpty { "This story" },
+        else files?.title(lang) ?: pack?.name?.title.orEmpty().ifEmpty { NO_TITLE },
         author = if (road) "" else files?.manifest?.author ?: pack?.name?.author.orEmpty(),
         state = state,
         begun = pack?.story?.let { it.open != null || it.choices.isNotEmpty() || it.prologueWalked > 0 || it.walked > 0 } == true,
@@ -207,6 +208,13 @@ private fun storyRow(
         lang = lang,
         languages = languages,
     )
+}
+
+/** The title for the screens: the two that stand in for a story's own are translated, and then in that language. */
+internal fun StoryRow.shownTitle(say: ScreenText): Pair<String, String> {
+    if (title != ROAD_TITLE && title != NO_TITLE) return title to lang
+    val shown = say(title)
+    return shown to if (shown == title) lang else say.lang
 }
 
 private fun LanternPack.remembered() = story != null || gear.isNotEmpty() || finds.isNotEmpty()
@@ -241,16 +249,19 @@ internal fun problemText(problem: PackProblem): Pair<String, String> = when (pro
 internal fun StoriesPage(
     stories: List<StoryRow>, work: PackWork, actions: StoryActions, speak: Speak = Speak(), onPlay: (id: String) -> Unit,
 ) {
-    SagaHeading("Stories")
+    val say = screenText()
+    SagaHeading(say("Stories"))
     work.question?.let {
         InstallQuestion(it, work.busy, speak, actions)
         return
     }
-    if (work.checking) SagaNote("Checking the story...", Modifier.testTag("saga_checking").semantics { liveRegion = LiveRegionMode.Polite })
+    if (work.checking) {
+        SagaNote(say("Checking the story..."), Modifier.testTag("saga_checking").semantics { liveRegion = LiveRegionMode.Polite })
+    }
     work.problem?.let {
         val (text, detail) = problemText(it)
         SagaCard(Modifier.testTag("saga_problem").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Assertive }) {
-            SagaBody(text)
+            SagaBody(say(text))
             SagaNote(detail)
         }
     }
@@ -272,10 +283,13 @@ internal fun StoriesPage(
             }
         }
     }
-    LanguageRow(stories, speak.choice, actions.language)
+    LanguageRow(stories, speak, actions.language)
     val packages = stories.mapNotNull { it.info }
-    if (packages.isNotEmpty()) SagaNote("Stories use ${sizeText(packages.sumOf { it.size })} on this device.")
-    SagaButton("Install a story from a file", actions.pickFile, Modifier.fillMaxWidth().testTag("saga_install_file"), enabled = !work.busy, primary = false)
+    if (packages.isNotEmpty()) SagaNote(say("Stories use {size} on this device.", "size" to sizeText(packages.sumOf { it.size })))
+    SagaButton(
+        say("Install a story from a file"), actions.pickFile, Modifier.fillMaxWidth().testTag("saga_install_file"),
+        enabled = !work.busy, primary = false,
+    )
 
     // A sync may have changed the story since the tap: then the question goes away.
     val asked = stories.firstOrNull { it.id == askedId && askedStep in it.steps }
@@ -295,61 +309,81 @@ private fun StoryCard(
     // The check of the package lets only #rrggbb through.
     val border = label?.accent?.let { Color(0xFF000000 or it.drop(1).toLong(16)) } ?: OptiRootTokens.Line
     val (managed, main) = row.steps.partition { it.managed }
+    val say = screenText()
+    val (title, titleLang) = row.shownTitle(say)
     SagaCard(Modifier.testTag("saga_story_${row.id}"), border) {
         if (label != null) SagaPicture(label.cover.removePrefix("art/").removeSuffix(".webp"), null, Banner, row.id)
         else if (row.id == LANTERN_ROAD) SagaPicture("art_scene_waking_road", null, Banner)
-        Text(story(row.title, lang = row.lang), color = OptiRootTokens.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        if (row.author.isNotEmpty()) SagaNote("by ${row.author}")
-        if (row.state == StoryState.PLAYING) Text(row.state.line, color = OptiRootTokens.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        else SagaNote(row.state.line)
+        Text(story(title, lang = titleLang), color = OptiRootTokens.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        if (row.author.isNotEmpty()) SagaNote(say("by {author}", "author" to row.author))
+        if (row.state == StoryState.PLAYING) {
+            Text(say(row.state.line), color = OptiRootTokens.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        } else {
+            SagaNote(say(row.state.line))
+        }
         main.forEach { step ->
+            val spoken = step.spoken(say, row)
             SagaButton(
-                row.label(step),
+                say(row.label(step)),
                 { onStep(step) },
-                Modifier.fillMaxWidth().testTag(step.tag(row)).semantics { contentDescription = step.spoken(row) },
+                Modifier.fillMaxWidth().testTag(step.tag(row)).semantics { contentDescription = spoken },
                 enabled = !busy,
             )
         }
         val about = "about:${row.id}"
         val manage = "manage:${row.id}"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (row.info != null || row.id == LANTERN_ROAD) FoldButton("About", "About this story: ${row.title}", fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
-            if (managed.isNotEmpty()) FoldButton("Manage", "Manage: ${row.title}", fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
+            if (row.info != null || row.id == LANTERN_ROAD) {
+                val spoken = say("About this story: {title}", "title" to title)
+                FoldButton(say("About"), spoken, fold == about, Modifier.weight(1f).testTag("saga_about_${row.id}")) { onFold(about) }
+            }
+            if (managed.isNotEmpty()) {
+                val spoken = say("Manage: {title}", "title" to title)
+                FoldButton(say("Manage"), spoken, fold == manage, Modifier.weight(1f).testTag("saga_manage_${row.id}")) { onFold(manage) }
+            }
         }
         if (row.info != null && fold == about) {
             StoryAbout(row.info, row.lang)
+            val spoken = say("Export this story: {title}", "title" to title)
             SagaButton(
-                "Export this story",
+                say("Export this story"),
                 { onExport(row.info.manifest) },
-                Modifier.fillMaxWidth().testTag("saga_export_${row.id}").semantics { contentDescription = "Export this story: ${row.title}" },
+                Modifier.fillMaxWidth().testTag("saga_export_${row.id}").semantics { contentDescription = spoken },
                 enabled = !busy,
                 primary = false,
             )
-            SagaNote("Makes a file to keep or to pass on. Your game is not in it.")
+            SagaNote(say("Makes a file to keep or to pass on. Your game is not in it."))
         }
         if (row.id == LANTERN_ROAD && fold == about) {
-            SagaBody(ROAD_SUMMARY)
-            SagaNote("Comes with Questa.")
-            SagaNote(AppearanceTexts.LANTERN_CREDITS)
+            SagaBody(say(ROAD_SUMMARY))
+            SagaNote(say("Comes with Questa."))
+            SagaNote(say(AppearanceTexts.LANTERN_CREDITS))
         }
         if (managed.isNotEmpty() && fold == manage) {
             managed.forEach { ManagedStep(it, row, busy) { onStep(it) } }
-            SagaNote("Your tasks, gold, level and other stories always stay as they are.")
+            SagaNote(say("Your tasks, gold, level and other stories always stay as they are."))
         }
     }
 }
 
 private fun StoryStep.tag(row: StoryRow) = "saga_${name.lowercase()}_${row.id}"
 
-private fun StoryStep.spoken(row: StoryRow) = if (this == StoryStep.UNINSTALL) "$label ${row.title}" else "${row.label(this)}: ${row.title}"
+private fun StoryStep.spoken(say: ScreenText, row: StoryRow): String {
+    val title = row.shownTitle(say).first
+    return if (this == StoryStep.UNINSTALL) "${say(label)} $title" else "${say(row.label(this))}: $title"
+}
 
 @Composable
 private fun FoldButton(text: String, spoken: String, open: Boolean, modifier: Modifier, onClick: () -> Unit) = SagaButton(
     if (open) "$text \u25B4" else "$text \u25BE",
     onClick,
-    modifier.semantics {
-        contentDescription = spoken
-        stateDescription = if (open) "Expanded" else "Collapsed"
+    run {
+        val say = screenText()
+        val state = if (open) say("Expanded") else say("Collapsed")
+        modifier.semantics {
+            contentDescription = spoken
+            stateDescription = state
+        }
     },
     primary = false,
     narrow = true,
@@ -363,6 +397,9 @@ private fun ManagedStep(step: StoryStep, row: StoryRow, busy: Boolean, onClick: 
         step == StoryStep.FORGET -> OptiRootTokens.Orange
         else -> OptiRootTokens.Ink
     }
+    val say = screenText()
+    val means = say(step.means)
+    val spoken = "${step.spoken(say, row)}. $means"
     Column(
         Modifier
             .fillMaxWidth()
@@ -370,13 +407,13 @@ private fun ManagedStep(step: StoryStep, row: StoryRow, busy: Boolean, onClick: 
             .clip(CardShape)
             .border(OptiDims.CARD_BORDER.dp, OptiRootTokens.Line, CardShape)
             .clickable(enabled = !busy, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "${step.spoken(row)}. ${step.means}" }
+            .semantics { contentDescription = spoken }
             .heightIn(min = 48.dp)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(step.label, color = color, fontWeight = FontWeight.Bold)
-        SagaNote(step.means)
+        Text(say(step.label), color = color, fontWeight = FontWeight.Bold)
+        SagaNote(means)
     }
 }
 
@@ -384,16 +421,18 @@ private fun ManagedStep(step: StoryStep, row: StoryRow, busy: Boolean, onClick: 
 @Composable
 private fun StoryAbout(info: PackInfo, lang: String) {
     SagaBody(story(info.summary(lang), lang = lang))
-    SagaNote("Version ${info.manifest.version}")
+    val say = screenText()
+    SagaNote(say("Version {version}", "version" to info.manifest.version))
     StoryFacts(info.manifest.age, info.manifest.licence, info.size)
-    if (info.credits.isNotEmpty()) SagaNote(info.credits)
+    if (info.credits.isNotEmpty()) SagaNote(story(info.credits, lang = PackLang.EN))
 }
 
 @Composable
 private fun StoryFacts(age: Int, licence: String, size: Long) {
-    SagaNote("For ages $age and up")
-    SagaNote("Licence: $licence")
-    SagaNote("Size: ${sizeText(size)}")
+    val say = screenText()
+    SagaNote(say("For ages {age} and up", "age" to age))
+    SagaNote(say("Licence: {licence}", "licence" to licence))
+    SagaNote(say("Size: {size}", "size" to sizeText(size)))
 }
 
 /** In the place of the list, so a long summary scrolls with the page. */
@@ -402,10 +441,11 @@ private fun InstallQuestion(question: PackQuestion, busy: Boolean, speak: Speak,
     val choice = question.choice
     val label = choice.manifest
     val lang = speak.of(choice.languages)
+    val say = screenText()
     SagaCard(Modifier.testTag("saga_package")) {
         question.otherAuthor?.let {
             Text(
-                "Careful: the story you had under this name was by $it. This one is by ${label.author}.",
+                say("Careful: the story you had under this name was by {other}. This one is by {author}.", "other" to it, "author" to label.author),
                 color = OptiRootTokens.Gold,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.testTag("saga_careful"),
@@ -413,16 +453,16 @@ private fun InstallQuestion(question: PackQuestion, busy: Boolean, speak: Speak,
         }
         SagaBytesPicture(choice.cover, null, Banner)
         SagaHeading(story(choice.title(lang), lang = lang))
-        SagaNote("by ${label.author}")
+        SagaNote(say("by {author}", "author" to label.author))
         SagaBody(story(choice.summary(lang), lang = lang))
         StoryFacts(label.age, label.licence, choice.size.toLong())
         val yes = when (choice.kind) {
-            PackKind.NEW -> "Install"
-            PackKind.UPDATE -> "Update to version ${label.version}"
-            PackKind.REPAIR -> "Install again"
+            PackKind.NEW -> say("Install")
+            PackKind.UPDATE -> say("Update to version {version}", "version" to label.version)
+            PackKind.REPAIR -> say("Install again")
         }
         SagaButton(yes, actions.installFile, Modifier.fillMaxWidth().testTag("saga_package_yes"), enabled = !busy)
-        SagaButton("Cancel", actions.drop, Modifier.fillMaxWidth().testTag("saga_package_no"), enabled = !busy, primary = false)
+        SagaButton(say("Cancel"), actions.drop, Modifier.fillMaxWidth().testTag("saga_package_no"), enabled = !busy, primary = false)
     }
 }
 
@@ -433,18 +473,24 @@ private fun languageName(code: String): String {
     return if (name.isEmpty() || name.equals(code, ignoreCase = true)) code else name.replaceFirstChar { it.titlecase(locale) }
 }
 
-/** Only when a story here has more than one language. [choice] stays listed when no story has it any more. */
+/**
+ * Only when a story here or, on a device that wants it, the screens have more than one language.
+ * A chosen one stays listed when no story has it any more.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LanguageRow(stories: List<StoryRow>, choice: String, onPick: (String) -> Unit) {
-    if (stories.none { it.languages.size > 1 }) return
-    val others = (stories.flatMap { it.languages } + choice)
+private fun LanguageRow(stories: List<StoryRow>, speak: Speak, onPick: (String) -> Unit) {
+    val choice = speak.choice
+    val screens = listOf(speak.copy(choice = "").of(PackLang.SCREENS), speak.of(PackLang.SCREENS)).filter { it != PackLang.EN }
+    if (screens.isEmpty() && stories.none { it.languages.size > 1 }) return
+    val others = (stories.flatMap { it.languages } + screens + choice)
         .filter { it.isNotEmpty() && it != PackLang.EN }
         .distinct()
         .sorted()
+    val say = screenText()
     SagaCard(Modifier.testTag("saga_language")) {
-        Text("Story language", color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-        SagaNote("For the text of the stories, on this device only.")
+        Text(say("Story language"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaNote(say("For the stories and their screens, on this device only."))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -452,7 +498,8 @@ private fun LanguageRow(stories: List<StoryRow>, choice: String, onPick: (String
         ) {
             (listOf("", PackLang.EN) + others).forEach { code ->
                 val selected = choice == code
-                val label = if (code.isEmpty()) "Same as this device" else languageName(code)
+                val label = if (code.isEmpty()) say("Same as this device") else languageName(code)
+                val spoken = say("Story language: {language}", "language" to label)
                 Text(
                     if (selected) "[$label]" else label,
                     color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
@@ -463,7 +510,7 @@ private fun LanguageRow(stories: List<StoryRow>, choice: String, onPick: (String
                         .heightIn(min = 48.dp)
                         .widthIn(min = 72.dp)
                         .wrapContentHeight()
-                        .semantics { contentDescription = "Story language: $label" },
+                        .semantics { contentDescription = spoken },
                 )
             }
         }
@@ -478,30 +525,38 @@ private fun StoryQuestion(step: StoryStep, row: StoryRow, onClose: () -> Unit, a
         onClose()
         act(row.id)
     }
+    val say = screenText()
+    val title = row.shownTitle(say).first
     // A new window for the second question: the second half of a double tap must not answer it.
     key(sure) {
         when {
             step == StoryStep.UNINSTALL -> SagaQuestion(
-                "Uninstall ${row.title}?",
-                "The story and its gear go from all your devices.\n\n" +
-                    "Your place, gear and finds are remembered. They come back when you install it again.",
-                onClose, "Uninstall",
+                say("Uninstall {title}?", "title" to title),
+                say(
+                    "The story and its gear go from all your devices.\n\n" +
+                        "Your place, gear and finds are remembered. They come back when you install it again.",
+                ),
+                onClose, say("Uninstall"), say("Cancel"),
             ) { answer(actions.uninstall) }
             step == StoryStep.RESTART -> SagaQuestion(
-                "Start ${row.title} again from the beginning?",
-                "Gear and finds stay. Embers you spent stay spent. This can't be undone.",
-                onClose, "Start again",
+                say("Start {title} again from the beginning?", "title" to title),
+                say("Gear and finds stay. Embers you spent stay spent. This can't be undone."),
+                onClose, say("Start again"), say("Cancel"),
             ) { answer(actions.restart) }
             sure -> SagaQuestion(
-                "Really forget ${row.title}?",
-                "Installing it again will not bring your place, gear or finds back.",
-                onClose, "Yes, forget it",
+                say("Really forget {title}?", "title" to title),
+                say("Installing it again will not bring your place, gear or finds back."),
+                onClose, say("Yes, forget it"), say("Cancel"),
             ) { answer(actions.forget) }
             else -> SagaQuestion(
-                "Forget ${row.title}?",
-                "This deletes the story, your place, its gear and your finds on all your devices. If you install it again, it starts as new.\n\n" +
-                    "Your tasks, gold, level and other stories stay. Embers you spent stay spent. A copy of the present game is kept first.",
-                onClose, "Forget",
+                say("Forget {title}?", "title" to title),
+                say(
+                    "This deletes the story, your place, its gear and your finds on all your devices. " +
+                        "If you install it again, it starts as new.\n\n" +
+                        "Your tasks, gold, level and other stories stay. Embers you spent stay spent. " +
+                        "A copy of the present game is kept first.",
+                ),
+                onClose, say("Forget"), say("Cancel"),
             ) { sure = true }
         }
     }

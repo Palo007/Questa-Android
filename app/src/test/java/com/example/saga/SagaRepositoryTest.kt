@@ -24,6 +24,7 @@ import com.example.data.local.entities.EventLogEntity
 import com.example.data.local.entities.TaskEntity
 import com.example.data.local.entities.TombstoneEntity
 import com.example.data.sync.SyncDataStore
+import com.example.saga.SagaRepository.Paid
 import com.example.saga.data.LanternDatabase
 import com.example.saga.data.LanternLocal
 import com.example.saga.data.LanternStore
@@ -902,7 +903,7 @@ class SagaRepositoryTest {
         saga.collectEmbers()
         richWith(50.5)
         val was = held()
-        assertEquals("Bought: Club", saga.buyGear(LANTERN_ROAD, "club"))
+        assertEquals(Paid.Bought("Club"), saga.buyGear(LANTERN_ROAD, "club"))
         assertEquals(10.5, character().gold, 0.0)
         val event = purchases().single()
         assertEquals(listOf("Club", 40.0, """{"effect":"Gear for the Lantern Road"}"""), listOf(event.taskTitle, event.cost, event.payloadJson))
@@ -916,7 +917,7 @@ class SagaRepositoryTest {
         assertTrue(gear.owned.getValue("hand").single().worn)
         assertEquals("a rare item is not sold", listOf("pot", "coat"), gear.shop.map { it.info.id })
 
-        assertEquals("Not enough gold", saga.buyGear(LANTERN_ROAD, "pot"))
+        assertEquals(Paid.NoGold, saga.buyGear(LANTERN_ROAD, "pot"))
         assertNull("owned already", saga.buyGear(LANTERN_ROAD, "club"))
         assertNull(saga.buyGear(LANTERN_ROAD, "star"))
         assertEquals(now, held())
@@ -929,7 +930,7 @@ class SagaRepositoryTest {
         saga.collectEmbers()
         richWith(500.0)
         val said = List(2) { async(Dispatchers.IO) { saga.buyGear(LANTERN_ROAD, "club") } }.awaitAll()
-        assertEquals(setOf(null, "Bought: Club"), said.toSet())
+        assertEquals(setOf(null, Paid.Bought("Club")), said.toSet())
         assertEquals(460.0, character().gold, 0.0)
         assertEquals(1, purchases().size)
         assertEquals(1, held().game!!.road.gear.size)
@@ -952,8 +953,8 @@ class SagaRepositoryTest {
         saga.collectEmbers()
         richWith(200.0)
         saga.buyGear(LANTERN_ROAD, "club")
-        assertEquals("Now for Grit: Club", saga.attuneGear("club", "grit"))
-        assertEquals("Tempered: Club", saga.temperGear("club"))
+        assertEquals(Paid.Attuned("Club", "grit"), saga.attuneGear("club", "grit"))
+        assertEquals(Paid.Tempered("Club"), saga.temperGear("club"))
         assertNull(saga.temperGear("club"))
         assertNull(saga.attuneGear("club", "grit"))
         assertNull(saga.attuneGear("club", "luck"))
@@ -1204,9 +1205,9 @@ class SagaRepositoryTest {
         withMoss()
         throughPrologue()
         richWith(500.0)
-        assertEquals("Bought: Club", saga.buyGear(LANTERN_ROAD, "club"))
-        assertEquals("Bought: Root", saga.buyGear("moss", "club"))
-        assertEquals("Bought: Helm", saga.buyGear("moss", "helm"))
+        assertEquals(Paid.Bought("Club"), saga.buyGear(LANTERN_ROAD, "club"))
+        assertEquals(Paid.Bought("Root"), saga.buyGear("moss", "club"))
+        assertEquals(Paid.Bought("Helm"), saga.buyGear("moss", "helm"))
         assertEquals("""{"effect":"Gear for Moss"}""", purchases().last().payloadJson)
         assertNull("not in that book", saga.buyGear(LANTERN_ROAD, "helm"))
         assertNull("no such pack", saga.buyGear("fern", "helm"))
@@ -1217,8 +1218,8 @@ class SagaRepositoryTest {
         assertEquals(setOf("club", "moss:club"), gear.owned.getValue("hand").map { it.ref }.toSet())
         assertEquals(listOf(LANTERN_ROAD to "pot", LANTERN_ROAD to "coat", "moss" to "cape"), gear.shop.map { it.pack to it.info.id })
 
-        assertEquals("Tempered: Root", saga.temperGear("moss:club"))
-        assertEquals("Now for Wit: Root", saga.attuneGear("moss:club", "wit"))
+        assertEquals(Paid.Tempered("Root"), saga.temperGear("moss:club"))
+        assertEquals(Paid.Attuned("Root", "wit"), saga.attuneGear("moss:club", "wit"))
         assertEquals(listOf(2L to "wit"), game().pack("moss")!!.gear.filter { it.item == "club" }.map { it.level to it.virtue })
         assertEquals("the other club is as it was", 1L to "might", game().road.gear.single().let { it.level to it.virtue })
         saga.wearGear("hand", "moss:club")
@@ -1553,6 +1554,19 @@ class SagaRepositoryTest {
         }
         saga.collectEmbers()
         assertEquals(listOf("A task", "Úloha"), view().today.strikes.map { it.title }.sorted())
+    }
+
+    @Test
+    fun `a fixed title is in the language of the screens, also over an English story`() = runBlocking {
+        saga = SagaRepository(sagaDb, core, shelf, { ZoneId.of("UTC") }, { 42L }, speak = speak)
+        slovakDevice()
+        core.insertImportedLog(
+            EventLogEntity(
+                timestamp = nowMs, kind = "complete", taskType = "habit", taskId = "gone", taskTitle = "A task", uid = "own-gone", dev = "other",
+            ),
+        )
+        saga.collectEmbers()
+        assertEquals(listOf("Úloha"), view().today.strikes.map { it.title })
     }
 
     @Test

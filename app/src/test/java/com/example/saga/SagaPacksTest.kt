@@ -36,6 +36,8 @@ import com.example.saga.packs.PackKind
 import com.example.saga.shared.CanPlay
 import com.example.saga.shared.GearRow
 import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.ui.LocalScreenText
+import com.example.saga.ui.ScreenText
 import com.example.ui.settings.AppearanceTexts
 import com.example.saga.shared.LanternActive
 import com.example.saga.shared.LanternGame
@@ -59,6 +61,7 @@ import com.example.saga.ui.problemText
 import com.example.saga.ui.sizeText
 import com.example.saga.ui.storyRows
 import com.example.ui.freshMainDispatcher
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -190,6 +193,22 @@ class SagaPacksTest {
     }
 
     private val managed = listOf("restart", "uninstall", "forget")
+
+    @Test fun `the page speaks Slovak`() {
+        val say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText()))
+        rule.setContent {
+            CompositionLocalProvider(LocalScreenText provides say) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    StoriesPage(listOf(row(StoryState.READY)), PackWork(), actions, Speak()) {}
+                }
+            }
+        }
+        rule.onNodeWithText("Príbehy").assertExists()
+        rule.onNodeWithText("Nainštalované.").assertExists()
+        rule.onNodeWithText("Autor: Ann").assertExists()
+        rule.onNodeWithContentDescription("Pokračovať v tomto príbehu: The Moss Stair").assertExists()
+        rule.onNodeWithContentDescription("Spravovať: The Moss Stair").assertExists()
+    }
 
     /** Opens "Manage" first when the step waits there. */
     private fun tap(tag: String) {
@@ -571,14 +590,26 @@ class SagaPacksTest {
     )
 
     @Test fun `without a second language there is no choice`() {
-        show(speak = Speak(choice = "sk")) { listOf(inLanguages("en"), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
+        show(speak = Speak(device = listOf("en-US", "de"))) { listOf(inLanguages("en"), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
         rule.onNodeWithTag("saga_language").assertDoesNotExist()
         rule.onNodeWithText("Story language").assertDoesNotExist()
     }
 
+    @Test fun `Slovak screens keep the choice without a Slovak story`() {
+        show(speak = Speak(choice = "sk")) { listOf(inLanguages("en")) }
+        rule.onNodeWithTag("saga_language_sk").assertIsSelected()
+        rule.onNodeWithTag("saga_language_en").assertExists()
+    }
+
+    @Test fun `English chosen on a Slovak phone can be taken back without a Slovak story`() {
+        show(speak = Speak(choice = "en", device = listOf("sk-SK"))) { listOf(inLanguages("en")) }
+        rule.onNodeWithTag("saga_language_en").assertIsSelected()
+        rule.onNodeWithTag("saga_language_sk").assertExists()
+    }
+
     @Test fun `the choice lists the device, English and the other languages by their own names`() {
         show { listOf(inLanguages("en", "sk")) }
-        rule.onNodeWithText("For the text of the stories, on this device only.").assertExists()
+        rule.onNodeWithText("For the stories and their screens, on this device only.").assertExists()
         rule.onNodeWithTag("saga_language_device").assertIsSelected().assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag("saga_language_en").assertIsNotSelected()
         rule.onNodeWithTag("saga_language_sk").assertContentDescriptionEquals("Story language: Slovenčina")

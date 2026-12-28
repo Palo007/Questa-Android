@@ -235,8 +235,8 @@ class SagaViewModel(
 
     fun chooseClass(classId: String) = act("choosing a class") { it.chooseClass(classId) }
 
-    /** The Orb of Rebirth from the shop: also while the game is switched off. [say] gets what to tell the user. */
-    fun rebirth(cls: String, say: (String) -> Unit) {
+    /** The Orb of Rebirth from the shop: also while the game is switched off. [tell] gets what to tell the user. */
+    fun rebirth(cls: String, tell: (String) -> Unit) {
         viewModelScope.launch {
             var said = SAVE_FAILED_TOAST
             guard("the rebirth") {
@@ -244,7 +244,7 @@ class SagaViewModel(
                 said = withContext(NonCancellable + Dispatchers.Default) { shared.get().rebirth(cls) }
                 if (enabled.value) afterAction()
             }
-            say(said)
+            tell(said)
         }
     }
 
@@ -257,34 +257,50 @@ class SagaViewModel(
 
     fun look(key: String, value: Int) = act("changing the look") { it.look(key, value) }
 
-    fun buyGear(pack: String, itemId: String, say: (String) -> Unit) = pay(say) { it.buyGear(pack, itemId) }
+    fun buyGear(pack: String, itemId: String, tell: (String) -> Unit) = pay(tell) { it.buyGear(pack, itemId) }
 
-    fun attuneGear(ref: String, virtueId: String, say: (String) -> Unit) = pay(say) { it.attuneGear(ref, virtueId) }
+    fun attuneGear(ref: String, virtueId: String, tell: (String) -> Unit) = pay(tell) { it.attuneGear(ref, virtueId) }
 
-    fun temperGear(ref: String, say: (String) -> Unit) = pay(say) { it.temperGear(ref) }
+    fun temperGear(ref: String, tell: (String) -> Unit) = pay(tell) { it.temperGear(ref) }
 
-    /** One payment at a time. [say] gets what to tell the user, if there is something. */
-    private fun pay(say: (String) -> Unit, block: suspend (SagaRepository) -> String?) {
+    /** One payment at a time. [tell] gets what to tell the user, if there is something. */
+    private fun pay(tell: (String) -> Unit, block: suspend (SagaRepository) -> SagaRepository.Paid?) {
         if (!enabled.value || !_paying.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
-            var said: String? = SAVE_FAILED_TOAST
+            var paid: SagaRepository.Paid? = null
+            var failed = true
             try {
                 guard("paying for gear") {
                     // Finished also when the app is closed in the middle, like every purchase.
-                    said = withContext(NonCancellable + Dispatchers.Default) { block(repository()) }
+                    paid = withContext(NonCancellable + Dispatchers.Default) { block(repository()) }
+                    failed = false
                     afterAction()
                 }
             } finally {
                 _paying.value = false
             }
-            said?.let(say)
+            if (failed) tell(wording()(SAVE_FAILED_TOAST)) else paid?.let { tell(worded(it)) }
+        }
+    }
+
+    /** In the language of the story screens at this moment. */
+    private fun wording() = ScreenText.load(app.assets, prefs.language.value)
+
+    private fun worded(paid: SagaRepository.Paid): String {
+        val say = wording()
+        return when (paid) {
+            is SagaRepository.Paid.Bought -> say("Bought: {item}", "item" to paid.item)
+            is SagaRepository.Paid.Tempered -> say("Tempered: {item}", "item" to paid.item)
+            is SagaRepository.Paid.Attuned ->
+                say("Now for {virtue}: {item}", "virtue" to say(virtueLabel(paid.virtue)), "item" to paid.item)
+            SagaRepository.Paid.NoGold -> say("Not enough gold")
         }
     }
 
     /** Into the story. [then] is called when it is the active one, with true when something of it is on the table. */
-    fun playStory(id: String, say: (String) -> Unit, then: (Boolean) -> Unit = {}) {
+    fun playStory(id: String, tell: (String) -> Unit, then: (Boolean) -> Unit = {}) {
         var onTable = false
-        storyStep(StoryStep.PLAY, id, say, { then(onTable) }) {
+        storyStep(StoryStep.PLAY, id, tell, { then(onTable) }) {
             // What was done so far still strikes for the old story.
             it.collectEmbers()
             val active = games().read().game?.activePack()?.id == id || it.activatePack(id)
@@ -293,24 +309,24 @@ class SagaViewModel(
         }
     }
 
-    fun restartStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.RESTART, id, say) { it.restartStory(id) }
+    fun restartStory(id: String, tell: (String) -> Unit) = storyStep(StoryStep.RESTART, id, tell) { it.restartStory(id) }
 
-    fun uninstallStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.UNINSTALL, id, say) { packs.uninstall(id) }
+    fun uninstallStory(id: String, tell: (String) -> Unit) = storyStep(StoryStep.UNINSTALL, id, tell) { packs.uninstall(id) }
 
-    fun forgetStory(id: String, say: (String) -> Unit) = storyStep(StoryStep.FORGET, id, say) {
+    fun forgetStory(id: String, tell: (String) -> Unit) = storyStep(StoryStep.FORGET, id, tell) {
         packs.forget(id) { old -> app.keepGameCopy(old, damaged = false) }
     }
 
     /** The Lantern Road comes with the app, so it needs no file. */
-    fun installRoad(step: StoryStep, say: (String) -> Unit) = storyStep(step, LANTERN_ROAD, say) {
+    fun installRoad(step: StoryStep, tell: (String) -> Unit) = storyStep(step, LANTERN_ROAD, tell) {
         it.installPack(LANTERN_ROAD, version = 1, ROAD_TITLE, author = "", LANTERN_CONTENT)
     }
 
-    /** One step at a time. [say] gets what to tell the user, if there is something. */
+    /** One step at a time. [tell] gets what to tell the user, if there is something. */
     private fun storyStep(
         step: StoryStep,
         id: String,
-        say: (String) -> Unit,
+        tell: (String) -> Unit,
         then: () -> Unit = {},
         work: suspend (SagaRepository) -> Boolean,
     ) {
@@ -330,7 +346,13 @@ class SagaViewModel(
             } finally {
                 _packWork.value = PackWork()
             }
-            if (!ok) say(STEP_FAILED) else if (step.installs) say("Installed: ${roadTitle()}")
+            val say = wording()
+            if (!ok) {
+                tell(say(STEP_FAILED))
+            } else if (step.installs) {
+                val title = roadTitle().let { if (it == ROAD_TITLE) say(it) else it }
+                tell(say("Installed: {title}", "title" to title))
+            }
             if (ok) then()
         }
     }
@@ -356,7 +378,7 @@ class SagaViewModel(
     }
 
     /** Yes to the package in question. */
-    fun installPackage(say: (String) -> Unit) {
+    fun installPackage(tell: (String) -> Unit) {
         val asked = _packWork.value.question ?: return
         if (!startWork(PackWork(busy = true, question = asked))) return
         viewModelScope.launch {
@@ -380,7 +402,10 @@ class SagaViewModel(
             } finally {
                 _packWork.value = after
             }
-            if (done) say("Installed: ${asked.choice.title(prefs.shownLanguage(asked.choice.languages))}")
+            if (done) {
+                val title = asked.choice.title(prefs.shownLanguage(asked.choice.languages))
+                tell(wording()("Installed: {title}", "title" to title))
+            }
         }
     }
 
@@ -399,10 +424,14 @@ class SagaViewModel(
                 } finally {
                     if (free) _packWork.value = PackWork()
                 }
+                val say = wording()
                 val text = when {
-                    problem == null -> "Exported: ${packs.info(id)?.let { it.title(prefs.shownLanguage(it.languages)) } ?: id}"
-                    (problem as? PackProblem.Refused)?.code == PackCode.E_HASH -> EXPORT_DAMAGED
-                    else -> STEP_FAILED
+                    problem == null -> {
+                        val title = packs.info(id)?.let { it.title(prefs.shownLanguage(it.languages)) } ?: id
+                        say("Exported: {title}", "title" to title)
+                    }
+                    (problem as? PackProblem.Refused)?.code == PackCode.E_HASH -> say(EXPORT_DAMAGED)
+                    else -> say(STEP_FAILED)
                 }
                 Toast.makeText(app, text, Toast.LENGTH_LONG).show()
             }

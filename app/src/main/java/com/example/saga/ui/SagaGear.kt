@@ -70,41 +70,42 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
     var asked by rememberSaveable { mutableStateOf<Asked?>(null) }
     var shopOpen by rememberSaveable { mutableStateOf(false) }
     var forge by rememberSaveable { mutableStateOf<String?>(null) }
+    val words = sagaWords(view.pack)
+    val say = screenText(words)
     fun ask(next: Asked) {
-        if (gear.gold < gear.costOf(next.payment)) actions.say("Not enough gold") else asked = next
+        if (gear.gold < gear.costOf(next.payment)) actions.say(say("Not enough gold")) else asked = next
     }
 
-    val words = sagaWords(view.pack)
     val files = packFiles()
     val stories = LocalStories.current
 
-    SagaHeading("Gear")
+    SagaHeading(say("Gear"))
     HeroFigure(gear)
-    val bonus = Virtue.entries.filter { (gear.bonus[it] ?: 0) > 0 }.joinToString(", ") { "${it.label} +${gear.bonus[it]}" }
+    val bonus = Virtue.entries.filter { (gear.bonus[it] ?: 0) > 0 }.joinToString(", ") { "${say(it.label)} +${gear.bonus[it]}" }
     Text(
-        "Your gear on a roll: ${bonus.ifEmpty { "Nothing yet" }}",
+        say("Your gear on a roll: {bonus}", "bonus" to bonus.ifEmpty { say("Nothing yet") }),
         color = OptiRootTokens.Ink,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.testTag("saga_gear_bonus"),
     )
-    SagaNote("Your gold: ${jsNum(floor(gear.gold * 100) / 100)}", Modifier.testTag("saga_gear_gold"))
+    SagaNote(say("Your gold: {gold}", "gold" to jsNum(floor(gear.gold * 100) / 100)), Modifier.testTag("saga_gear_gold"))
     LookPart(gear.hero.looks, actions.look)
     gear.waiting?.let { PickCard(it, actions.pickGear) }
 
-    SagaHeading("Worn and carried")
-    if (gear.owned.isEmpty()) SagaNote("Nothing yet. A fallen ${words.opponent} leaves something behind.")
+    SagaHeading(say("Worn and carried"))
+    if (gear.owned.isEmpty()) SagaNote(say("Nothing yet. A fallen {opponent} leaves something behind."))
     gear.owned.forEach { (slot, items) ->
-        SagaNote(SLOT_LABELS[slot].orEmpty())
+        SagaNote(SLOT_LABELS[slot]?.let { say(it) }.orEmpty())
         items.forEach { item ->
             key(item.ref) {
                 val open = forge == item.ref
                 val from = when (item.pack) {
                     view.pack -> null
-                    LANTERN_ROAD -> "The Lantern Road"
+                    LANTERN_ROAD -> say("The Lantern Road")
                     else -> files?.info?.invoke(item.pack)?.manifest?.title
-                }?.let { english ->
+                }?.let { fallback ->
                     // The list of stories has the title as it is shown.
-                    stories.firstOrNull { it.id == item.pack }?.title ?: english
+                    stories.firstOrNull { it.id == item.pack }?.shownTitle(say)?.first ?: fallback
                 }
                 InStory(item.pack) {
                     OwnedCard(gear, item, from, actions.wearGear, open, paying, { forge = if (open) null else item.ref }, ::ask)
@@ -113,17 +114,18 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
         }
     }
 
-    SagaHeading("For gold")
-    Fold("See what is for sale", "saga_shop", shopOpen) { shopOpen = !shopOpen }
+    SagaHeading(say("For gold"))
+    Fold(say("See what is for sale"), "saga_shop", shopOpen) { shopOpen = !shopOpen }
     if (shopOpen) {
-        if (gear.shop.isEmpty()) SagaNote("Nothing left to buy.")
+        if (gear.shop.isEmpty()) SagaNote(say("Nothing left to buy."))
         gear.shop.forEach { (pack, item) ->
             val ref = ref(pack, item.id)
             key(ref) {
                 SagaCard {
                     InStory(pack) { ItemPart(pack, item, item.virtue, 1) }
-                    SagaNote("${gear.price} gold")
-                    ItemButton("Buy", "Buy ${item.name} for ${gear.price} gold", "saga_buy_$ref", !paying) {
+                    SagaNote(say("{price} gold", "price" to gear.price))
+                    val spoken = say("Buy {item} for {price} gold", "item" to item.name, "price" to gear.price)
+                    ItemButton(say("Buy"), spoken, "saga_buy_$ref", !paying) {
                         ask(Asked(Payment.BUY, ref))
                     }
                 }
@@ -156,7 +158,7 @@ private fun GearView.costOf(payment: Payment): Int = when (payment) {
 @Composable
 internal fun HeroFigure(gear: GearView) {
     if (rememberHeroArt() == null) return
-    val spoken = heroDescription(gear)
+    val spoken = heroDescription(screenText(), gear)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         HeroPicture(
             gear.hero,
@@ -171,23 +173,27 @@ internal fun HeroFigure(gear: GearView) {
     }
 }
 
-internal fun heroDescription(gear: GearView): String {
+internal fun heroDescription(say: ScreenText, gear: GearView): String {
     val names = LanternGear.SLOTS.flatMap { gear.owned[it].orEmpty() }.filter { it.worn }.map { it.info.name }
-    return if (names.isEmpty()) "Your hero" else "Your hero, wearing ${names.joinToString(", ")}"
+    return if (names.isEmpty()) say("Your hero") else say("Your hero, wearing {items}", "items" to names.joinToString(", "))
 }
 
 /** What a fallen Shade left: on the road and on the gear page. */
 @Composable
 internal fun PickCard(pick: GearPick, onTake: (pack: String, stage: Long, itemId: String) -> Unit) {
+    val say = screenText(sagaWords(pick.pack))
     SagaCard(Modifier.testTag("saga_pick"), border = OptiRootTokens.Gold) {
-        val how = if (pick.items.size == 3) "Pick one of three." else "Pick one."
         InStory(pick.pack) {
-            Text(story(pick.shadeName, after = " left something behind. $how"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            val name = story(pick.shadeName)
+            val line = if (pick.items.size == 3) say.styled("{name} left something behind. Pick one of three.", "name" to name)
+            else say.styled("{name} left something behind. Pick one.", "name" to name)
+            Text(line, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         }
         pick.items.forEach { item ->
             key(item.id) {
                 InStory(pick.pack) { ItemPart(pick.pack, item, item.virtue, if (item.rare) LanternGear.MAX.toLong() else 1) }
-                ItemButton("Take this one", "Take this one: ${item.name}", "saga_take_${item.id}") { onTake(pick.pack, pick.stage, item.id) }
+                val spoken = say("Take this one: {item}", "item" to item.name)
+                ItemButton(say("Take this one"), spoken, "saga_take_${item.id}") { onTake(pick.pack, pick.stage, item.id) }
             }
         }
     }
@@ -209,26 +215,29 @@ private fun OwnedCard(
     val info = item.info
     val row = item.row
     val ref = item.ref
+    val say = screenText()
     SagaCard(Modifier.testTag("saga_owned_$ref")) {
         ItemPart(item.pack, info, row.virtue, row.level)
-        from?.let { SagaNote(story(it, before = "From ")) }
+        from?.let { SagaNote(say.styled("From {title}", "title" to story(it))) }
         if (item.worn) {
-            SagaNote("Worn")
-            ItemButton("Take off", "Take off: ${info.name}", "saga_wear_$ref") { onWear(info.slot, null) }
+            SagaNote(say("Worn"))
+            ItemButton(say("Take off"), say("Take off: {item}", "item" to info.name), "saga_wear_$ref") { onWear(info.slot, null) }
         } else {
-            ItemButton("Wear", "Wear: ${info.name}", "saga_wear_$ref") { onWear(info.slot, ref) }
+            ItemButton(say("Wear"), say("Wear: {item}", "item" to info.name), "saga_wear_$ref") { onWear(info.slot, ref) }
         }
-        Fold("At the forge", "saga_forge_$ref", forgeOpen, "At the forge: ${info.name}", onForge)
+        Fold(say("At the forge"), "saga_forge_$ref", forgeOpen, say("At the forge: {item}", "item" to info.name), onForge)
         if (forgeOpen) {
-            SagaNote("Change its virtue: ${gear.attunePrice} gold")
+            SagaNote(say("Change its virtue: {price} gold", "price" to gear.attunePrice))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Virtue.entries.filter { it.id != row.virtue }.forEach { v ->
+                    val virtue = say(v.label)
                     ItemButton(
-                        v.label,
-                        "Change ${info.name} to ${v.label} for ${gear.attunePrice} gold",
+                        virtue,
+                        say("Change {item} to {virtue} for {price} gold", "item" to info.name, "virtue" to virtue,
+                            "price" to gear.attunePrice),
                         "saga_attune_${ref}_${v.id}",
                         !paying,
                     ) { onAsk(Asked(Payment.ATTUNE, ref, v.id)) }
@@ -236,8 +245,8 @@ private fun OwnedCard(
             }
             if (row.level == 1L) {
                 ItemButton(
-                    "Temper to +2: ${gear.temperPrice} gold",
-                    "Temper ${info.name} to +2 for ${gear.temperPrice} gold",
+                    say("Temper to +2: {price} gold", "price" to gear.temperPrice),
+                    say("Temper {item} to +2 for {price} gold", "item" to info.name, "price" to gear.temperPrice),
                     "saga_temper_$ref",
                     !paying,
                 ) { onAsk(Asked(Payment.TEMPER, ref)) }
@@ -249,12 +258,13 @@ private fun OwnedCard(
 /** Picture, name, what it gives and its line. */
 @Composable
 private fun ItemPart(pack: String, info: GearInfo, virtue: String, level: Long) {
+    val say = screenText()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ItemPicture(pack, info.id, virtue, level, Modifier.size(72.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(story(info.name), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            val gives = Virtue.of(virtue)?.let { "${it.label} +$level" } ?: "No bonus"
-            SagaNote(if (info.rare) "$gives, rare" else gives)
+            val gives = Virtue.of(virtue)?.let { "${say(it.label)} +$level" } ?: say("No bonus")
+            SagaNote(if (info.rare) say("{bonus}, rare", "bonus" to gives) else gives)
         }
     }
     SagaBody(story(info.text))
@@ -267,25 +277,30 @@ private fun ItemButton(text: String, spoken: String, tag: String, enabled: Boole
 
 /** Opens and closes the part below it. */
 @Composable
-private fun Fold(text: String, tag: String, open: Boolean, spoken: String = text, onClick: () -> Unit) = SagaButton(
-    text,
-    onClick,
-    Modifier.fillMaxWidth().testTag(tag).semantics {
-        contentDescription = spoken
-        stateDescription = if (open) "Open" else "Closed"
-    },
-    primary = false,
-)
+private fun Fold(text: String, tag: String, open: Boolean, spoken: String = text, onClick: () -> Unit) {
+    val say = screenText()
+    val state = if (open) say("Open") else say("Closed")
+    SagaButton(
+        text,
+        onClick,
+        Modifier.fillMaxWidth().testTag(tag).semantics {
+            contentDescription = spoken
+            stateDescription = state
+        },
+        primary = false,
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LookPart(looks: Map<String, Int>, onLook: (key: String, value: Int) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Fold("Change your look", "saga_look", open) { open = !open }
+    val say = screenText()
+    Fold(say("Change your look"), "saga_look", open) { open = !open }
     if (!open) return
     val art = rememberHeroArt()
     LanternGear.LOOKS.forEach { (key, look) ->
-        SagaNote(LOOK_LABELS[key].orEmpty())
+        SagaNote(LOOK_LABELS[key]?.let { say(it) }.orEmpty())
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -308,8 +323,11 @@ private fun LookPart(looks: Map<String, Int>, onLook: (key: String, value: Int) 
 @Composable
 private fun LookChoice(key: String, value: Int, last: Int, selected: Boolean, swatch: Color?, onPick: () -> Unit) {
     val none = key == "hair" && value == 0
-    val label = if (none) "None" else "$value"
-    val spoken = LOOK_LABELS[key] + if (none) ": None" else " $value of $last"
+    val say = screenText()
+    val label = if (none) say("None") else "$value"
+    val name = LOOK_LABELS[key]?.let { say(it) }.orEmpty()
+    val spoken = if (none) say("{look}: None", "look" to name)
+    else say("{look} {value} of {last}", "look" to name, "value" to value, "last" to last)
     Row(
         Modifier
             .testTag("saga_look_${key}_$value")
@@ -347,10 +365,14 @@ private fun PaymentQuestion(gear: GearView, asked: Asked, onNo: () -> Unit, onYe
     // Gone meanwhile, as after a sync.
     val name = item?.name ?: return
     val cost = gear.costOf(asked.payment)
+    val say = screenText()
     val question = when (asked.payment) {
-        Payment.BUY -> "Buy $name for $cost gold?"
-        Payment.ATTUNE -> "Change $name to ${virtueLabel(asked.virtue)} for $cost gold?"
-        Payment.TEMPER -> "Temper $name to +2 for $cost gold?"
+        Payment.BUY -> say("Buy {item} for {price} gold?", "item" to name, "price" to cost)
+        Payment.ATTUNE -> say(
+            "Change {item} to {virtue} for {price} gold?",
+            "item" to name, "virtue" to say(virtueLabel(asked.virtue)), "price" to cost,
+        )
+        Payment.TEMPER -> say("Temper {item} to +2 for {price} gold?", "item" to name, "price" to cost)
     }
     AlertDialog(
         onDismissRequest = onNo,
@@ -362,12 +384,12 @@ private fun PaymentQuestion(gear: GearView, asked: Asked, onNo: () -> Unit, onYe
         text = { Text(question) },
         confirmButton = {
             TextButton(onClick = onYes, modifier = Modifier.heightIn(min = 48.dp).testTag("saga_pay_yes")) {
-                Text("Yes", color = PrimaryNeon, fontWeight = FontWeight.Bold)
+                Text(say("Yes"), color = PrimaryNeon, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onNo, modifier = Modifier.heightIn(min = 48.dp).testTag("saga_pay_no")) {
-                Text("Cancel", color = TextSecondary)
+                Text(say("Cancel"), color = TextSecondary)
             }
         },
     )

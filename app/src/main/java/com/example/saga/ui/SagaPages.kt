@@ -42,7 +42,8 @@ import com.example.ui.theme.OptiRootTokens
 @Composable
 internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onConfirm: (String) -> Unit) {
     var picked by rememberSaveable(suggested) { mutableStateOf(suggested) }
-    SagaHeading("Who sets out?")
+    val say = screenText()
+    SagaHeading(say("Who sets out?"))
     book.classes.forEach { info ->
         val selected = picked == info.id
         SagaCard(
@@ -51,18 +52,20 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
                 .selectable(selected = selected, role = Role.RadioButton) { picked = info.id },
             border = if (selected) OptiRootTokens.Gold else OptiRootTokens.Line,
         ) {
-            Text(className(info.id), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            if (info.id == suggested) Text("Suggested for you", color = OptiRootTokens.Gold)
-            if (selected) SagaNote("Selected")
+            Text(className(info.id).let { if (it.isEmpty()) it else say(it) }, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+            if (info.id == suggested) Text(say("Suggested for you"), color = OptiRootTokens.Gold)
+            if (selected) SagaNote(say("Selected"))
             SagaBody(story(SagaContent.fill(info.line, view.words)))
-            SagaNote("Virtue: ${virtueLabel(info.virtue)}")
+            val virtue = virtueLabel(info.virtue)
+            SagaNote(say("Virtue: {virtue}", "virtue" to if (virtue.isEmpty()) virtue else say(virtue)))
             SagaNote(story(SagaContent.fill(info.fit, view.words)))
-            SagaNote(story(info.skill, after = ": adds ${SagaEngine.SKILL_BONUS} to one roll per chapter"))
+            val skill = story(info.skill)
+            SagaNote(say.styled("{skill}: adds {bonus} to one roll per chapter", "skill" to skill, "bonus" to SagaEngine.SKILL_BONUS))
         }
     }
     val choice = picked
     SagaButton(
-        if (choice == null) "Pick a class" else "Walk as ${className(choice)}",
+        if (choice == null) say("Pick a class") else say("Walk as {class}", "class" to say(className(choice))),
         { if (choice != null) onConfirm(choice) },
         Modifier.fillMaxWidth().testTag("saga_class_confirm"),
         enabled = choice != null,
@@ -73,21 +76,22 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
 internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, actions: SagaActions) {
     // The class may come from another story, or no story is played now.
     val info = SagaContent.classOf(book, view.classId)
-    val words = sagaWords(view.pack)
-    SagaHeading(if (view.classId == null) "Your hero" else className(view.classId))
+    val say = screenText(sagaWords(view.pack))
+    val shownClass = className(view.classId)
+    SagaHeading(if (shownClass.isEmpty()) say("Your hero") else say(shownClass))
     HeroFigure(view.gear)
     if (info == null) {
-        SagaNote("Your class is chosen at the end of the prologue.")
+        SagaNote(say("Your class is chosen at the end of the prologue."))
     } else {
         SagaBody(story(SagaContent.fill(info.line, view.words)))
-        SagaNote("To change it, use the Orb of Rebirth on the Rewards tab.")
+        SagaNote(say("To change it, use the Orb of Rebirth on the Rewards tab."))
     }
 
-    SagaHeading("Virtues")
+    SagaHeading(say("Virtues"))
     Virtue.entries.forEach { v ->
         SagaCard {
             Text(
-                "${v.label} ${view.virtues[v] ?: 0} of ${SagaEngine.VIRTUE_MAX}",
+                say("{virtue} {value} of {max}", "virtue" to say(v.label), "value" to (view.virtues[v] ?: 0), "max" to SagaEngine.VIRTUE_MAX),
                 color = OptiRootTokens.Ink,
                 fontWeight = FontWeight.Bold,
             )
@@ -95,54 +99,54 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
             val done = view.virtueProgress[v] ?: 0
             val need = SagaEngine.CREDITS_PER_VIRTUE_POINT
             if (!full) {
-                SagaNote("$done of $need tasks to the next point")
+                SagaNote(say("{done} of {need} tasks to the next point", "done" to done, "need" to need))
                 Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(OptiRootTokens.Line).clearAndSetSemantics {}) {
                     if (done > 0) Box(Modifier.fillMaxWidth(done / need.toFloat()).height(6.dp).background(OptiRootTokens.Gold))
                 }
             }
-            view.fedBy[v].orEmpty().takeIf { it.isNotEmpty() }?.let { SagaNote("Fed most by: ${it.joinToString(", ")}") }
-            if (info?.virtue == v.id) SagaNote("Your class virtue: tasks without a link feed it too.")
+            view.fedBy[v].orEmpty().takeIf { it.isNotEmpty() }?.let { SagaNote(say("Fed most by: {tasks}", "tasks" to it.joinToString(", "))) }
+            if (info?.virtue == v.id) SagaNote(say("Your class virtue: tasks without a link feed it too."))
         }
     }
 
-    SagaHeading("Your habits and dailies")
+    SagaHeading(say("Your habits and dailies"))
     if (view.tasks.isEmpty()) {
-        SagaNote("You have no habits or dailies yet.")
+        SagaNote(say("You have no habits or dailies yet."))
     } else {
-        SagaNote("Optional: tap a task to pick the virtue it feeds from now on. This wins over its tags.")
+        SagaNote(say("Optional: tap a task to pick the virtue it feeds from now on. This wins over its tags."))
     }
     var openTask by rememberSaveable { mutableStateOf<String?>(null) }
     view.tasks.forEach { task ->
         key(task.id) {
             val open = openTask == task.id
-            LinkCard(task.title, "saga_task_${task.id}", view.taskLinks[task.id], "By its tags or your class", open, { openTask = if (open) null else task.id }) {
+            LinkCard(task.title, "saga_task_${task.id}", view.taskLinks[task.id], say("By its tags or your class"), open, { openTask = if (open) null else task.id }) {
                 VirtuePicker(task.title, "saga_tasklink_${task.id}", view.taskLinks[task.id]) { actions.linkTask(task.id, it) }
             }
         }
     }
 
-    SagaHeading("Your tags")
+    SagaHeading(say("Your tags"))
     if (tags.isEmpty()) {
-        SagaNote("You have no tags yet. Linking tags to virtues is optional.")
+        SagaNote(say("You have no tags yet. Linking tags to virtues is optional."))
     } else {
-        SagaNote("Optional: tap a tag to pick the virtue it feeds.")
+        SagaNote(say("Optional: tap a tag to pick the virtue it feeds."))
     }
     var openTag by rememberSaveable { mutableStateOf<String?>(null) }
     tags.forEach { tag ->
         key(tag.id) {
             val open = openTag == tag.id
-            LinkCard(tag.name, "saga_tag_${tag.id}", view.tagLinks[tag.id], "Not linked", open, { openTag = if (open) null else tag.id }) {
+            LinkCard(tag.name, "saga_tag_${tag.id}", view.tagLinks[tag.id], say("Not linked"), open, { openTag = if (open) null else tag.id }) {
                 VirtuePicker(tag.name, "saga_link_${tag.id}", view.tagLinks[tag.id]) { actions.linkTag(tag.id, it) }
             }
         }
     }
 
-    SagaHeading("Memories")
-    if (view.memories.isEmpty()) SagaNote("None yet. The ${words.road} gives them.")
+    SagaHeading(say("Memories"))
+    if (view.memories.isEmpty()) SagaNote(say("None yet. The {road} gives them."))
     view.memories.mapNotNull(book::memoryLine).forEach { SagaCard { SagaBody(story(SagaContent.fill(it, view.words))) } }
 
-    SagaHeading("Items")
-    if (view.items.isEmpty()) SagaNote("Your pockets are light for now.")
+    SagaHeading(say("Items"))
+    if (view.items.isEmpty()) SagaNote(say("Your pockets are light for now."))
     view.items.mapNotNull(book::item).forEach { item ->
         SagaCard {
             SagaPicture(item.picture, SagaContent.fill(item.name, view.words), pack = view.pack)
@@ -155,16 +159,17 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
 /** One task or tag and what it feeds. Its picker is only there after a tap, so a long list opens fast. */
 @Composable
 private fun LinkCard(name: String, tag: String, linked: String?, unlinked: String, open: Boolean, onTap: () -> Unit, picker: @Composable () -> Unit) {
+    val say = screenText()
     SagaCard {
         Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = if (open) "Close" else "Pick a virtue", onClick = onTap)
+                .clickable(role = Role.Button, onClickLabel = say(if (open) "Close" else "Pick a virtue"), onClick = onTap)
                 .testTag(tag),
         ) {
             Text(name, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            SagaNote(Virtue.of(linked)?.let { "Feeds ${it.label}" } ?: unlinked)
+            SagaNote(Virtue.of(linked)?.let { say("Feeds {virtue}", "virtue" to say(it.label)) } ?: unlinked)
         }
         if (open) picker()
     }
@@ -173,13 +178,14 @@ private fun LinkCard(name: String, tag: String, linked: String?, unlinked: Strin
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VirtuePicker(name: String, tag: String, linked: String?, onPick: (virtueId: String?) -> Unit) {
+    val say = screenText()
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         (listOf<Virtue?>(null) + Virtue.entries).forEach { v ->
             val selected = linked == v?.id
-            val label = v?.label ?: "None"
+            val label = say(v?.label ?: "None")
             Text(
                 if (selected) "[$label]" else label,
                 color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
@@ -198,24 +204,24 @@ private fun VirtuePicker(name: String, tag: String, linked: String?, onPick: (vi
 
 @Composable
 internal fun ChroniclePage(view: SagaView) {
-    val words = sagaWords(view.pack)
-    SagaHeading("Chronicle")
-    if (view.chronicle.isEmpty()) SagaNote("Your story starts with the first choice.")
+    val say = screenText(sagaWords(view.pack))
+    SagaHeading(say("Chronicle"))
+    if (view.chronicle.isEmpty()) SagaNote(say("Your story starts with the first choice."))
     view.chronicle.forEach { entry ->
         SagaCard {
             Text(story(entry.title), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            SagaNote(story(entry.choiceText, before = "You chose: "))
-            entry.tier?.let { SagaNote(it.label) }
+            SagaNote(say.styled("You chose: {choice}", "choice" to story(entry.choiceText)))
+            entry.tier?.let { SagaNote(say(it.label)) }
             SagaBody(story(entry.resultText))
         }
     }
-    if (view.fallen.isNotEmpty()) SagaHeading("${capital(words.opponent)}s that fell")
+    if (view.fallen.isNotEmpty()) SagaHeading(say("{Opponents} that fell"))
     view.fallen.forEach { shade ->
         SagaCard {
             Text(story(shade.name), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             SagaBody(story(shade.text))
         }
     }
-    if (view.finds.isNotEmpty()) SagaHeading("Found on the ${words.road}")
+    if (view.finds.isNotEmpty()) SagaHeading(say("Found on the {road}"))
     view.finds.forEach { SagaCard { SagaBody(story(it)) } }
 }

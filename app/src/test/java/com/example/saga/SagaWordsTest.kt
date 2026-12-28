@@ -24,6 +24,7 @@ import com.example.saga.ui.PackFiles
 import com.example.saga.ui.RoadPage
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaPicture
+import com.example.saga.ui.ScreenText
 import com.example.saga.ui.SagaWords
 import com.example.saga.ui.ScenePage
 import com.example.saga.ui.chipText
@@ -49,23 +50,25 @@ class SagaWordsTest {
         // Its own words win over anything a file could say.
         val words = SagaWords.of(LANTERN_ROAD, moss)
         assertEquals(listOf("ember", "Shade", "road"), listOf(words.ember, words.opponent, words.road))
-        assertEquals("1 ember in your lantern", words.held(1))
-        assertEquals("3 embers", words.embers(3))
+        val say = ScreenText.ENGLISH.of(words)
+        assertEquals("1 ember in your lantern", say.n("{n} ember in your lantern", "{n} embers in your lantern", 1))
+        assertEquals("3 embers", say.n("{n} {ember}", "{n} {embers}", 3))
     }
 
     @Test fun `a story has its own words, and plain ones where it names none`() {
         val words = SagaWords.of("moss", moss)
-        assertEquals("1 spore", words.held(1))
-        assertEquals("0 spores", words.held(0))
+        val say = ScreenText.ENGLISH.of(words)
+        assertEquals("1 spore", say.n("{n} {ember}", "{n} {embers}", 1))
+        assertEquals("0 spores", say.n("{n} {ember}", "{n} {embers}", 0))
         val plain = SagaWords.of("moss", emptyMap())
         assertEquals(listOf("ember", "opponent", "road"), listOf(plain.ember, plain.opponent, plain.road))
         assertEquals(listOf("an owl", "an Ember", "a sleeper"), listOf("owl", "Ember", "sleeper").map(::withArticle))
     }
 
     @Test fun `the message after a task uses the words of the story`() {
-        val words = SagaWords.of("moss", moss)
-        assertEquals("+2 spores\nA find on the stair", chipText(Collected(embers = 2, find = true), words))
-        assertEquals("3 strikes for the next owl", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true), words))
+        val say = ScreenText.ENGLISH.of(SagaWords.of("moss", moss))
+        assertEquals("+2 spores\nA find on the stair", chipText(Collected(embers = 2, find = true), say))
+        assertEquals("3 strikes for the next owl", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true), say))
     }
 
     private var opened = 0

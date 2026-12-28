@@ -125,6 +125,13 @@ class PackInfo(
     fun title(lang: String): String = texts[lang]?.get("manifest/title") ?: manifest.title
 
     fun summary(lang: String): String = texts[lang]?.get("manifest/summary") ?: manifest.summary
+
+    /** The number forms (one, few, other) of a word of the story in another language; null = not translated. */
+    fun wordForms(word: String, lang: String): Map<String, String>? {
+        val of = texts[lang] ?: return null
+        return listOf("one", "few", "other").mapNotNull { form -> of["manifest/words/$word/$form"]?.let { form to it } }
+            .toMap().takeIf { "one" in it && "other" in it }
+    }
 }
 
 /**

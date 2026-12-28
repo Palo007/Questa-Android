@@ -162,8 +162,8 @@ internal fun SagaLoadButton(onLoad: () -> Unit) {
 
 /** Only the look of the Settings questions is used: the answer stays here. */
 @Composable
-internal fun SagaQuestion(title: String, text: String, onNo: () -> Unit, yes: String = "Yes", onYes: () -> Unit) = SettingsModalDialogs(
-    SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text, yes)),
+internal fun SagaQuestion(title: String, text: String, onNo: () -> Unit, yes: String = "Yes", no: String = "Cancel", onYes: () -> Unit) = SettingsModalDialogs(
+    SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text, yes, no)),
     object : SettingsActions {
         override fun confirm(op: ConfirmOp) = onYes()
         override fun dismissConfirm() = onNo()

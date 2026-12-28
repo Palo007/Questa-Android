@@ -27,11 +27,12 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
     val open = view.scene
     val next = view.next
     val words = sagaWords(view.pack)
+    val say = screenText(words)
     if (book == null || next is NextStep.None) {
         val why = (next as? NextStep.None)?.why ?: CanPlay.OFF
         // The list of stories has the title as it is shown, also without the book.
-        val title = LocalStories.current.firstOrNull { it.id == view.pack }?.title ?: view.storyTitle()
-        NoStory(noStoryTexts(why, title, view.pack), actions.openStories)
+        val title = LocalStories.current.firstOrNull { it.id == view.pack }?.shownTitle(say)?.first ?: view.storyTitle(say)
+        NoStory(noStoryTexts(say, why, title, view.pack), actions.openStories)
         view.gear.waiting?.let { PickCard(it, actions.pickGear) }
         TodayPart(view.today, null, words, canStrike = why != CanPlay.OFF)
         return
@@ -51,51 +52,65 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
             }
             next is NextStep.Prologue -> SagaHeading(story(title(next.sceneId)))
             next is NextStep.Extra -> SagaHeading(story(title(next.sceneId)))
-            next is NextStep.ChooseClass -> SagaHeading("Who sets out?")
+            next is NextStep.ChooseClass -> SagaHeading(say("Who sets out?"))
             else -> {
                 val end = title(book.roadGoesOn)
-                if (end.isNotEmpty()) SagaHeading(story(end)) else SagaHeading("The ${words.road} goes on")
+                if (end.isNotEmpty()) SagaHeading(story(end)) else SagaHeading(say("The {road} goes on"))
             }
         }
     }
 
-    if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength, words.road)
+    if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength, say)
     if (view.classId == null) StrikeRules(words)
 
     when {
-        open != null -> SagaButton("Return to the scene", showStory, Modifier.fillMaxWidth().testTag("saga_next"))
+        open != null -> SagaButton(say("Return to the scene"), showStory, Modifier.fillMaxWidth().testTag("saga_next"))
         next is NextStep.Prologue -> SagaButton(
-            "Begin",
+            say("Begin"),
             { actions.openNext(); showStory() },
             Modifier.fillMaxWidth().testTag("saga_next"),
         )
         next is NextStep.Extra -> SagaButton(
-            "Read",
+            say("Read"),
             { actions.openNext(); showStory() },
             Modifier.fillMaxWidth().testTag("saga_next"),
         )
-        next is NextStep.ChooseClass -> SagaButton("Choose your class", showStory, Modifier.fillMaxWidth().testTag("saga_next"))
+        next is NextStep.ChooseClass -> SagaButton(say("Choose your class"), showStory, Modifier.fillMaxWidth().testTag("saga_next"))
         next is NextStep.Road -> {
             SagaButton(
-                "Open the next scene (1 ${words.ember})",
+                say("Open the next scene (1 {ember})"),
                 { actions.openNext(); showStory() },
                 Modifier.fillMaxWidth().testTag("saga_next"),
                 enabled = view.embers > 0 && !next.guarded,
             )
             if (next.guarded) {
-                val rest = " stands in the way. Your tasks wear it down."
                 val name = view.shade?.name
                 SagaNote(
-                    if (name != null) story(name, after = rest) else AnnotatedString(capital(withArticle(words.opponent)) + rest),
+                    if (name != null) say.styled("{name} stands in the way. Your tasks wear it down.", "name" to story(name))
+                    else AnnotatedString(say("{An opponent} stands in the way. Your tasks wear it down.")),
                     Modifier.testTag("saga_guarded"),
                 )
             } else if (view.embers <= 0) {
-                val goal = if (words.lantern) "to light the lantern" else "for the next ${words.ember}"
                 SagaNote(
                     when (val n = view.today.toNextEmber) {
-                        null -> "All of today's ${words.ember}s are lit. Your first task tomorrow brings the next."
-                        1 -> "Finish a task you have not done today $goal."
-                        else -> "Finish $n more different tasks today $goal."
+                        null -> say("All of today's {embers} are lit. Your first task tomorrow brings the next.")
+                        1 ->
+                            if (words.lantern) say("Finish a task you have not done today to light the lantern.")
+                            else say("Finish a task you have not done today for the next {ember}.")
+                        else ->
+                            if (words.lantern) {
+                                say.n(
+                                    "Finish {n} more different tasks today to light the lantern.",
+                                    "Finish {n} more different tasks today to light the lantern.",
+                                    n,
+                                )
+                            } else {
+                                say.n(
+                                    "Finish {n} more different tasks today for the next {ember}.",
+                                    "Finish {n} more different tasks today for the next {ember}.",
+                                    n,
+                                )
+                            }
                     },
                 )
             }
@@ -115,23 +130,23 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
 }
 
 /** Heading, text and button of the card for a story that can't be played. */
-internal fun noStoryTexts(why: CanPlay, title: String, pack: String): Triple<String, String, String> = when (why) {
+internal fun noStoryTexts(say: ScreenText, why: CanPlay, title: String, pack: String): Triple<String, String, String> = when (why) {
     CanPlay.NO_FILES -> Triple(
-        "$title is not on this device",
-        "Your tasks still count. Install the story here to read on.",
-        "Go to your stories",
+        say("{title} is not on this device", "title" to title),
+        say("Your tasks still count. Install the story here to read on."),
+        say("Go to your stories"),
     )
     CanPlay.UPDATE -> Triple(
-        "$title needs its newer version",
+        say("{title} needs its newer version", "title" to title),
         // The Lantern Road comes with the app.
-        if (pack == LANTERN_ROAD) "Update Questa to continue the game here"
-        else "You have already read on with a newer version of this story. Install that one here to go on.",
-        "Go to your stories",
+        if (pack == LANTERN_ROAD) say("Update Questa to continue the game here")
+        else say("You have already read on with a newer version of this story. Install that one here to go on."),
+        say("Go to your stories"),
     )
     else -> Triple(
-        "No story chosen",
-        "Your tasks still bring embers, but nothing strikes until you choose a story.",
-        "Choose a story",
+        say("No story chosen"),
+        say("Your tasks still bring embers, but nothing strikes until you choose a story."),
+        say("Choose a story"),
     )
 }
 
@@ -150,18 +165,21 @@ private fun numberIn(stage: Stage, book: SagaBook, sceneId: String): Int =
 
 @Composable
 private fun Where(stage: Stage, book: SagaBook, number: Int) {
-    SagaNote(story(stage.title, before = "Stage ${stage.number} of ${book.stages.size}: "))
-    SagaNote("Scene $number of ${stage.scenes.size}")
+    val say = screenText()
+    val title = story(stage.title)
+    SagaNote(say.styled("Stage {stage} of {stages}: {title}", "stage" to stage.number, "stages" to book.stages.size, "title" to title))
+    SagaNote(say("Scene {scene} of {scenes}", "scene" to number, "scenes" to stage.scenes.size))
 }
 
 @Composable
-private fun RoadDrawing(walked: Int, length: Int, road: String) {
+private fun RoadDrawing(walked: Int, length: Int, say: ScreenText) {
+    val spoken = say("{Road}: {walked} of {length} scenes walked", "walked" to walked, "length" to length)
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(24.dp)
             .testTag("saga_road")
-            .semantics { contentDescription = "${capital(road)}: $walked of $length scenes walked" },
+            .semantics { contentDescription = spoken },
     ) {
         val pad = 8.dp.toPx()
         val y = size.height / 2

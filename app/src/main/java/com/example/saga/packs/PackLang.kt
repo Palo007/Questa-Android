@@ -16,6 +16,9 @@ import java.util.Locale
 object PackLang {
     const val EN = "en"
 
+    /** The languages the story screens themselves have (`assets/lantern-ui/`). */
+    val SCREENS = listOf(EN, "sk")
+
     private val FILE = Regex("[a-z]{2}/text\\.json")
 
     /** The text file of another language; `en/text.json` is an ordinary story file. */

@@ -129,14 +129,11 @@ internal fun InStory(pack: String, content: @Composable () -> Unit) {
 
 /**
  * [text] of a story, marked with its language for a screen reader, also English on a device with another one.
- * [before] and [after] are words of the interface.
  */
 @Composable
-internal fun story(text: String, before: String = "", after: String = "", lang: String = LocalStoryLang.current): AnnotatedString =
+internal fun story(text: String, lang: String = LocalStoryLang.current): AnnotatedString =
     buildAnnotatedString {
-        append(before)
         withStyle(SpanStyle(localeList = LocaleList(lang))) { append(text) }
-        append(after)
     }
 
 @Composable
@@ -287,21 +284,33 @@ internal fun packFiles(): PackFiles? {
  * The three words a story has for what the game counts and shows. [lantern]: only the Lantern Road has one,
  * so only its texts name it.
  */
-internal class SagaWords(val ember: String, val opponent: String, val road: String, val lantern: Boolean = false) {
-    fun embers(n: Int): String = counted(n, ember)
+internal class SagaWords(
+    val ember: String,
+    val opponent: String,
+    val road: String,
+    val lantern: Boolean = false,
+    /** Null without files. */
+    private val files: PackInfo? = null,
+) {
+    /** [word] = ember, opponent or road. */
+    operator fun get(word: String): String = when (word) {
+        "ember" -> ember
+        "opponent" -> opponent
+        else -> road
+    }
 
-    /** The count of embers where the Lantern Road says where they are. */
-    fun held(n: Int): String = if (lantern) "${embers(n)} in your lantern" else embers(n)
+    /** The number forms of [word] in another language, or null when the story does not give them. */
+    fun forms(word: String, lang: String): Forms? = files?.wordForms(word, lang)
 
     companion object {
+        val ROAD = SagaWords("ember", "Shade", "road", lantern = true)
+
         /** "" = no story chosen: the texts stay as they were before there were packages. */
-        fun of(pack: String, words: Map<String, String>): SagaWords =
-            if (pack == LANTERN_ROAD || pack.isEmpty()) SagaWords("ember", "Shade", "road", lantern = true)
-            else SagaWords(words["ember"] ?: "ember", words["opponent"] ?: "opponent", words["road"] ?: "road")
+        fun of(pack: String, words: Map<String, String>, files: PackInfo? = null): SagaWords =
+            if (pack == LANTERN_ROAD || pack.isEmpty()) ROAD
+            else SagaWords(words["ember"] ?: "ember", words["opponent"] ?: "opponent", words["road"] ?: "road", files = files)
     }
 }
-
-internal fun counted(n: Int, one: String): String = "$n " + if (n == 1) one else "${one}s"
 
 internal fun capital(word: String): String = word.replaceFirstChar { it.uppercase() }
 
@@ -311,11 +320,11 @@ internal fun withArticle(word: String): String =
 
 /** The words of [pack] as its files here give them. */
 internal fun PackFiles?.words(pack: String): SagaWords =
-    SagaWords.of(pack, this?.info?.invoke(pack)?.manifest?.words.orEmpty())
+    this?.info?.invoke(pack).let { SagaWords.of(pack, it?.manifest?.words.orEmpty(), it) }
 
 @Composable
 internal fun sagaWords(pack: String): SagaWords = packFiles().words(pack)
 
 /** The title of a story as the screens name it, also without its book. */
-internal fun SagaView.storyTitle(): String =
-    if (pack == LANTERN_ROAD) "The Lantern Road" else book?.title?.ifEmpty { null } ?: title.ifEmpty { "This story" }
+internal fun SagaView.storyTitle(say: ScreenText): String =
+    book?.title?.ifEmpty { null } ?: if (pack == LANTERN_ROAD) say("The Lantern Road") else title.ifEmpty { say("This story") }

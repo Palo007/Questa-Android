@@ -131,6 +131,9 @@ private class Shelf(val packs: Map<String, PackBook>, private val speak: Speak) 
     /** For the screens only. */
     val shown: Map<String, SagaBook> by lazy { packs.mapValues { it.value.shown(lang(it.key)) } }
 
+    /** The language of the screens, which a story need not have. */
+    val wording: String get() = speak.of(PackLang.SCREENS)
+
     fun lang(pack: String): String = speak.of(packs[pack]?.languages ?: setOf(PackLang.EN))
 
     fun why(game: LanternGame): CanPlay {
@@ -785,25 +788,33 @@ class SagaRepository(
     suspend fun look(key: String, value: Int) =
         changeGear { game, _, now -> LanternGear.look(game, key, value.toString(), now) }
 
-    /** Returns what to tell the user; null when there was nothing to buy, as after a double tap. */
-    suspend fun buyGear(pack: String, itemId: String): String? {
+    /** How a payment went; the screens word it. [Paid.item] is the name as it is shown, `virtue` an id. */
+    sealed interface Paid {
+        data class Bought(val item: String) : Paid
+        data class Tempered(val item: String) : Paid
+        data class Attuned(val item: String, val virtue: String) : Paid
+        data object NoGold : Paid
+    }
+
+    /** Null when there was nothing to buy, as after a double tap. */
+    suspend fun buyGear(pack: String, itemId: String): Paid? {
         val title = if (pack == LANTERN_ROAD) "the Lantern Road" else book(pack)?.title
-        return payForGear(ref(pack, itemId), LanternGear.PRICE, "Gear for $title", "Bought") { game, books, now ->
+        return payForGear(ref(pack, itemId), LanternGear.PRICE, "Gear for $title", Paid::Bought) { game, books, now ->
             LanternGear.buy(game, books, pack, itemId, now)
         }
     }
 
     /** The item helps [virtueId] from now on. Returns as [buyGear]. */
-    suspend fun attuneGear(ref: String, virtueId: String): String? {
+    suspend fun attuneGear(ref: String, virtueId: String): Paid? {
         val effect = "Now for ${Virtue.of(virtueId)?.label ?: return null}"
-        return payForGear(ref, LanternGear.ATTUNE, effect, effect) { game, books, now ->
+        return payForGear(ref, LanternGear.ATTUNE, effect, { Paid.Attuned(it, virtueId) }) { game, books, now ->
             LanternGear.attune(game, books, ref, virtueId, now)
         }
     }
 
     /** From +1 to +2. Returns as [buyGear]. */
-    suspend fun temperGear(ref: String): String? =
-        payForGear(ref, LanternGear.TEMPER, "Tempered", "Tempered") { game, books, now ->
+    suspend fun temperGear(ref: String): Paid? =
+        payForGear(ref, LanternGear.TEMPER, "Tempered", Paid::Tempered) { game, books, now ->
             LanternGear.temper(game, books, ref, now)
         }
 
@@ -818,9 +829,9 @@ class SagaRepository(
         ref: String,
         cost: Int,
         effect: String,
-        said: String,
+        paid: (shownName: String) -> Paid,
         change: (LanternGame, Map<String, SagaBook>, Long) -> LanternGame?,
-    ): String? = mutex.withLock {
+    ): Paid? = mutex.withLock {
         val old = playable() ?: return@withLock null
         val shelf = shelf()
         val books = shelf.books
@@ -830,7 +841,7 @@ class SagaRepository(
         val game = change(old.game!!, books, core.physicalNow()) ?: return@withLock null
         // Gold and gear are in two databases: a cancel must not come between them.
         withContext(NonCancellable) {
-            if (!core.spendGold(cost)) return@withContext "Not enough gold"
+            if (!core.spendGold(cost)) return@withContext Paid.NoGold
             try {
                 store.write(old, old.copy(game = game))
             } catch (e: Exception) {
@@ -838,7 +849,7 @@ class SagaRepository(
                 throw e
             }
             core.logPurchase(name, cost.toDouble(), effect)
-            "$said: $shownName"
+            paid(shownName)
         }
     }
 
@@ -1110,10 +1121,9 @@ class SagaRepository(
         // One find a day over all packs. Without its book it has no text here.
         val find = game.packs.firstNotNullOfOrNull { pack -> pack.finds.firstOrNull { it.first == today }?.let { pack.id to it.second } }
         val toFind = shelf.play(game)?.book?.finds.orEmpty()
-        val lang = shelf.lang(game.activePack()?.id.orEmpty())
         val due = dueToday(tasks, zone())
         return TodayView(
-            strikes = rows.filter { row -> row.hits.any { it.run != DEAD_RUN } }.map { strikeLine(it, notes, tasks, lang) },
+            strikes = rows.filter { row -> row.hits.any { it.run != DEAD_RUN } }.map { strikeLine(it, notes, tasks, shelf.wording) },
             toNextEmber = SagaEngine.tasksToNextEmber(count, day?.let { embersOf(it) } ?: 0),
             toFind = if (find != null || toFind.isEmpty()) null else (SagaEngine.FIND_AT - count).coerceAtLeast(1),
             find = find?.let { (pack, id) -> shelf.shown[pack]?.finds?.firstOrNull { it.id == id }?.text },
