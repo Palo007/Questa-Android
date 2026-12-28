@@ -1,5 +1,7 @@
 package com.example.launcher
 
+import com.example.text.trKey
+import com.example.text.tr
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -39,7 +41,7 @@ object ShortcutPublisher {
     const val CONNECT_ID = "ql-connect"
     const val MAX_ITEMS = 4
     const val LABEL_MAX = 25
-    const val ORPHAN_MESSAGE = "Habit no longer in Questa"
+    val ORPHAN_MESSAGE = trKey("Habit no longer in Questa")
 
     /** Where the signature is kept. Default: the app DataStore key [SyncKeys.SHORTCUT_SIG]. */
     interface SigStore {
@@ -89,8 +91,9 @@ object ShortcutPublisher {
     }
 
     private fun connectSpec(reconnect: Boolean): Spec {
-        val label = if (reconnect) "Reconnect Dropbox" else "Connect Dropbox"
-        return Spec(CONNECT_ID, label, "$label for quick log", 0)
+        val label = if (reconnect) tr("Reconnect Dropbox") else tr("Connect Dropbox")
+        val long = if (reconnect) tr("Reconnect Dropbox for quick log") else tr("Connect Dropbox for quick log")
+        return Spec(CONNECT_ID, label, long, 0)
     }
 
     private val lock = Mutex()
@@ -139,7 +142,7 @@ object ShortcutPublisher {
         val pinned = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .filter { it.id.startsWith(PREFIX + "h-") }
         val gone = pinned.filter { it.isEnabled && it.id !in known }.map { it.id }
-        if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(app, gone, ORPHAN_MESSAGE)
+        if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(app, gone, tr(ORPHAN_MESSAGE))
         val back = pinned.filter { !it.isEnabled && it.id in known }
         if (back.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(app, back)
     }

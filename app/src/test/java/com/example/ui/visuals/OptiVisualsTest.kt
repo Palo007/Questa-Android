@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.entities.ReminderSpec
 import com.example.data.local.entities.TagEntity
 import com.example.data.local.entities.TaskEntity
+import com.example.text.tr
 import com.example.ui.CardPrefs
 import com.example.ui.theme.OptiRootTokens
 import org.junit.Assert.assertEquals
@@ -167,10 +168,11 @@ class OptiVisualsTest {
     }
 
     @Test fun `nav items are Opti's`() {
-        assertEquals("🔁" to "Habits", navItem("Habits"))
-        assertEquals("✅" to "To-Dos", navItem("Todos"))
-        assertEquals("🏪" to "Rewards", navItem("Rewards"))
-        assertEquals("📊" to "Analytics", navItem("Analytics"))
-        assertEquals("📋" to "Activity", navItem("Activity"))
+        fun shown(tab: String) = navItem(tab).let { (icon, label) -> icon to tr(label) }
+        assertEquals("🔁" to "Habits", shown("Habits"))
+        assertEquals("✅" to "To-Dos", shown("Todos"))
+        assertEquals("🏪" to "Rewards", shown("Rewards"))
+        assertEquals("📊" to "Analytics", shown("Analytics"))
+        assertEquals("📋" to "Activity", shown("Activity"))
     }
 }

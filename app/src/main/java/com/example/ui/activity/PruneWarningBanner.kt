@@ -1,5 +1,6 @@
 package com.example.ui.activity
 
+import com.example.text.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -84,7 +85,7 @@ fun PruneWarningBanner(title: String, onBackup: () -> Unit, onDismiss: () -> Uni
         Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onErrorContainer)
         Text(PruneWarnText.BODY, fontSize = 12.sp, color = MaterialTheme.colorScheme.onErrorContainer)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("prune_warning_dismiss")) { Text("Dismiss") }
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("prune_warning_dismiss")) { Text(tr("Dismiss")) }
             TextButton(onClick = onBackup, modifier = Modifier.testTag("prune_warning_backup")) { Text(PruneWarnText.ACTION) }
         }
     }

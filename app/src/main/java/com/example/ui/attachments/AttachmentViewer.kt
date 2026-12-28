@@ -1,5 +1,6 @@
 package com.example.ui.attachments
 
+import com.example.text.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,13 +50,11 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
-import com.example.R
 import com.example.data.attachments.Attachment
 import com.example.data.attachments.AttachmentRepository
 import com.example.data.attachments.BlobState
@@ -109,7 +108,7 @@ fun AttachmentViewer(
                     repo = repo,
                     attachment = shown,
                     active = page == pager.currentPage,
-                    description = stringResource(R.string.attach_viewer_image, page + 1, attachments.size),
+                    description = tr("Image {n} of {total}", "n" to page + 1, "total" to attachments.size),
                     onScale = { scales[shown.id] = it },
                     onDrag = { dy -> scope.launch { drag.snapTo(dy) } },
                     onDragEnd = { dy ->
@@ -127,7 +126,7 @@ fun AttachmentViewer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("attach_viewer_close")) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.attach_close), tint = Color.White)
+                    Icon(Icons.Filled.Close, contentDescription = tr("Close"), tint = Color.White)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -238,12 +237,12 @@ private fun ZoomablePage(
             )
             fullImg is Decoded.Failed && thumbImg is Decoded.Failed -> Icon(
                 Icons.Outlined.HideImage,
-                contentDescription = stringResource(R.string.attach_missing),
+                contentDescription = tr("Image not available"),
                 tint = Color.White.copy(alpha = 0.6f),
                 modifier = Modifier.size(64.dp),
             )
             else -> {
-                val loading = stringResource(R.string.attach_loading)
+                val loading = tr("Image loading")
                 CircularProgressIndicator(
                     color = Color.White.copy(alpha = 0.6f),
                     modifier = Modifier.size(32.dp).semantics { contentDescription = loading },

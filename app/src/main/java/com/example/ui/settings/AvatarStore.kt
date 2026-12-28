@@ -6,9 +6,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import com.example.text.AppText
+import com.example.text.tr
 import java.io.File
 import java.io.InputStream
-import java.util.Locale
 
 /** One stored avatar image; [version] changes on every set, so an image loader can re-read [file]. */
 data class AvatarImage(val file: File, val version: Long)
@@ -77,10 +78,10 @@ class AvatarStore(private val file: File) {
 
     companion object {
         const val MAX_BYTES = 1_048_576L
-        const val TYPE_ERROR = "Please choose a PNG, JPEG or GIF image."
-        const val READ_ERROR = "Could not read that file."
-        const val SET_TOAST = "Avatar image set"
-        const val REMOVED_TOAST = "Image removed"
+        val TYPE_ERROR: String get() = tr("Please choose a PNG, JPEG or GIF image.")
+        val READ_ERROR: String get() = tr("Could not read that file.")
+        val SET_TOAST: String get() = tr("Avatar image set")
+        val REMOVED_TOAST: String get() = tr("Image removed")
         private val MIME = Regex("^image/(jpeg|png|gif)$")
 
         /** The picker's types (Opti `accept="image/jpeg,image/png,image/gif"`). */
@@ -88,7 +89,7 @@ class AvatarStore(private val file: File) {
 
         /** Opti `(f.size / 1048576).toFixed(1)`. */
         fun sizeMessage(size: Long): String =
-            "That image is " + String.format(Locale.US, "%.1f", size / 1048576.0) + " MB. Please use one under 1 MB."
+            tr("That image is {size} MB. Please use one under 1 MB.", "size" to String.format(AppText.decimals, "%.1f", size / 1048576.0))
 
         /** The type check, then the size check (a null size is checked after reading). */
         fun rejectReason(mime: String?, size: Long?): String? = when {

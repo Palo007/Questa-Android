@@ -11,6 +11,7 @@ import com.example.data.local.entities.TaskHistoryPoint
 import com.example.data.sync.CanonicalJson
 import com.example.data.sync.SerializationEngine
 import com.example.data.sync.merge.CharTiebreak
+import com.example.text.trKey
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -157,15 +158,18 @@ object RpgEngine {
         const val FREE_FROM = 50
 
         /** Class and virtue, as in the story's book. */
-        val CLASSES = listOf("Warrior" to "Might", "Mage" to "Wit", "Ranger" to "Grit", "Bard" to "Heart")
+        val CLASSES = listOf(
+            trKey("Warrior") to trKey("Might"), trKey("Mage") to trKey("Wit"),
+            trKey("Ranger") to trKey("Grit"), trKey("Bard") to trKey("Heart"),
+        )
     }
 
     fun rebirthCost(lvl: Int): Double = if (lvl >= Rebirth.FREE_FROM) 0.0 else Rebirth.COST
 
     /** Null when it can be done, else what to tell the user. */
     fun rebirthRefused(c: CharacterEntity, cls: String): String? = when {
-        c.lvl <= 1 && c.xp <= 0 && cls == c.cls -> "You are at the start already"
-        c.gold < rebirthCost(c.lvl) -> "Not enough gold"
+        c.lvl <= 1 && c.xp <= 0 && cls == c.cls -> trKey("You are at the start already")
+        c.gold < rebirthCost(c.lvl) -> trKey("Not enough gold")
         else -> null
     }
 

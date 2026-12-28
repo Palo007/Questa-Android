@@ -1,5 +1,9 @@
 package com.example.ui.activity
 
+import com.example.text.trn
+import com.example.text.trKey
+import com.example.text.tr
+import com.example.text.AppText
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -89,7 +93,7 @@ private const val DAY = 86_400_000L
 const val ACTIVITY_PAGE_SIZE = 25
 
 /** Feed category chips (key to label), Opti app.js:5043-5049. */
-val ACTIVITY_CATEGORIES = listOf("all" to "All", "habit" to "Habits ⚡", "daily" to "Dailies 📅", "todo" to "To-dos ☑️", "system" to "System 💾")
+val ACTIVITY_CATEGORIES = listOf("all" to trKey("All"), "habit" to trKey("Habits ⚡"), "daily" to trKey("Dailies 📅"), "todo" to trKey("To-dos ☑️"), "system" to trKey("System 💾"))
 
 /**
  * The Activity date range: a snap ("7d" … "365d", "all"; Analytics' [AnalyticsCalc.SNAP_CHIPS])
@@ -213,9 +217,15 @@ private val DETAIL_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss",
 
 /** "Today", "Yesterday", else "EEE d MMM" (+ " yyyy" when not [today]'s year). */
 fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
-    today -> "Today"
-    today.minusDays(1) -> "Yesterday"
-    else -> (if (day.year == today.year) DAY_FMT else DAY_YEAR_FMT).format(day)
+    today -> tr("Today")
+    today.minusDays(1) -> tr("Yesterday")
+    else -> dayFormat(day.year == today.year).format(day)
+}
+
+private fun dayFormat(thisYear: Boolean): DateTimeFormatter {
+    if (AppText.lang == "en") return if (thisYear) DAY_FMT else DAY_YEAR_FMT
+    val skeleton = if (thisYear) "EEEdMMM" else "EEEdMMMyyyy"
+    return DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(AppText.locale, skeleton), AppText.locale)
 }
 
 /** Consecutive runs of [events] on the same local day, in the given order, with their header. */
@@ -241,22 +251,22 @@ fun rowTime(ts: Long, zone: ZoneId): String = TIME_FMT.format(Instant.ofEpochMil
 
 /** The detail sheet's rows (label to value), non-null fields only; the payload is [prettyPayload]. */
 fun eventDetailFields(e: EventLogEntity, zone: ZoneId): List<Pair<String, String>> = buildList {
-    add("Kind" to e.kind)
+    add(trKey("Kind") to e.kind)
     val task = listOfNotNull(e.taskTitle, e.taskType?.let { if (e.taskTitle != null) "($it)" else it }).joinToString(" ")
-    if (task.isNotEmpty()) add("Task" to task)
-    e.taskId?.let { add("Task ID" to it) }
-    add("Time" to DETAIL_TIME_FMT.format(Instant.ofEpochMilli(e.timestamp).atZone(zone)))
-    e.damage?.let { add("Damage" to it.toString()) }
-    e.reps?.let { add("Reps" to it.toString()) }
-    e.value?.let { add("Value" to it.toString()) }
-    e.cost?.let { add("Cost" to it.toString()) }
-    e.streak?.let { add("Streak" to it.toString()) }
-    e.direction?.let { add("Direction" to it.toString()) }
-    e.dev?.let { add("Device" to it) }
+    if (task.isNotEmpty()) add(trKey("Task") to task)
+    e.taskId?.let { add(trKey("Task ID") to it) }
+    add(trKey("Time") to DETAIL_TIME_FMT.format(Instant.ofEpochMilli(e.timestamp).atZone(zone)))
+    e.damage?.let { add(trKey("Damage") to it.toString()) }
+    e.reps?.let { add(trKey("Reps") to it.toString()) }
+    e.value?.let { add(trKey("Value") to it.toString()) }
+    e.cost?.let { add(trKey("Cost") to it.toString()) }
+    e.streak?.let { add(trKey("Streak") to it.toString()) }
+    e.direction?.let { add(trKey("Direction") to it.toString()) }
+    e.dev?.let { add(trKey("Device") to it) }
     e.uid?.let { add("UID" to it) }
-    e.imported?.let { add("Imported" to it.toString()) }
-    e.republish?.let { add("Republish" to it.toString()) }
-    if (e.synthetic) add("Synthetic" to "true")
+    e.imported?.let { add(trKey("Imported") to it.toString()) }
+    e.republish?.let { add(trKey("Republish") to it.toString()) }
+    if (e.synthetic) add(trKey("Synthetic") to "true")
 }
 
 private val PrettyJson = Json { prettyPrint = true }
@@ -307,54 +317,54 @@ fun ActivityScreen(
             listState.scrollToItem(0)
         }
     }
-    val groups = remember(res, page, zone, now) { groupByDay(res.events.drop(page * ACTIVITY_PAGE_SIZE).take(ACTIVITY_PAGE_SIZE), zone, now) }
+    val groups = remember(res, page, zone, now, AppText.lang, AppText.locale) { groupByDay(res.events.drop(page * ACTIVITY_PAGE_SIZE).take(ACTIVITY_PAGE_SIZE), zone, now) }
 
     Column(Modifier.fillMaxSize().testTag("activity_screen")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("📋 Activity", color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(tr("📋 Activity"), color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Spacer(Modifier.weight(1f))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                 if (nav.range.isCustom) {
-                    AnChip(AnalyticsCalc.fmtDate(bounds.first, zone) + " → " + (nav.range.toMs?.let { AnalyticsCalc.fmtDate(it, zone) } ?: "now"), true,
+                    AnChip(AnalyticsCalc.fmtDate(bounds.first, zone) + " → " + (nav.range.toMs?.let { AnalyticsCalc.fmtDate(it, zone) } ?: tr("now")), true,
                         modifier = Modifier.testTag("activity_range_custom")) {}
                 }
                 AnalyticsCalc.SNAP_CHIPS.forEach { (label, snap) ->
-                    AnChip(label, !nav.range.isCustom && nav.range.snap == snap, modifier = Modifier.testTag("activity_range_$snap")) {
+                    AnChip(tr(label), !nav.range.isCustom && nav.range.snap == snap, modifier = Modifier.testTag("activity_range_$snap")) {
                         onNavChange(nav.copy(range = ActivityRange(snap = snap)))
                     }
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                 ACTIVITY_CATEGORIES.forEach { (k, label) ->
-                    AnChip(label, category == k, modifier = Modifier.testTag("activity_cat_$k")) { category = k; page = 0 }
+                    AnChip(tr(label), category == k, modifier = Modifier.testTag("activity_cat_$k")) { category = k; page = 0 }
                 }
             }
             nav.task?.let { tf ->
                 val shape = RoundedCornerShape(5.dp)
                 Row(Modifier.padding(vertical = 2.dp).background(T.Panel2, shape).border(1.dp, T.Accent, shape).padding(start = 6.dp).testTag("activity_task_chip"),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("Task: ${tf.title}", color = T.Ink, fontSize = 11.sp, maxLines = 1)
+                    Text(tr("Task: {title}", "title" to tf.title), color = T.Ink, fontSize = 11.sp, maxLines = 1)
                     Text("×", color = T.Muted, fontSize = 16.sp, modifier = Modifier.clickable(role = Role.Button) { onNavChange(nav.clearTask()) }
-                        .semantics { contentDescription = "Clear task filter" }.padding(horizontal = 8.dp).testTag("activity_task_clear"))
+                        .semantics { contentDescription = tr("Clear task filter") }.padding(horizontal = 8.dp).testTag("activity_task_clear"))
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                AnInput(query, { query = it; page = 0 }, "Search events or tasks...", Modifier.weight(1f), bg = InputBg, tag = "activity_search")
+                AnInput(query, { query = it; page = 0 }, tr("Search events or tasks..."), Modifier.weight(1f), bg = InputBg, tag = "activity_search")
                 if (query.isNotEmpty()) Text("×", color = T.Muted, fontSize = 18.sp, modifier = Modifier.clickable(role = Role.Button) { query = ""; page = 0 }
-                    .semantics { contentDescription = "Clear search" }.padding(horizontal = 8.dp))
+                    .semantics { contentDescription = tr("Clear search") }.padding(horizontal = 8.dp))
             }
-            Text("${res.events.size} events shown in feed", color = T.Muted, fontSize = 11.sp)
+            Text(trn("{n} events shown in feed", "{n} events shown in feed", res.events.size), color = T.Muted, fontSize = 11.sp)
         }
         LazyColumn(Modifier.fillMaxSize().testTag("activity_list"), state = listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 30.dp)) {
             if (res.events.isEmpty()) {
                 item {
                     AnCard(Modifier.fillMaxWidth()) {
-                        CardK("From the event log")
+                        CardK(tr("From the event log"))
                         AnNote(
-                            if (logs.isEmpty()) "No events recorded yet. Tap a habit, check a subtask, or complete a daily and it will appear here."
-                            else "No matching events found. Widen the date range or clear the filters.",
+                            if (logs.isEmpty()) tr("No events recorded yet. Tap a habit, check a subtask, or complete a daily and it will appear here.")
+                            else tr("No matching events found. Widen the date range or clear the filters."),
                             align = TextAlign.Center,
                         )
                     }
@@ -370,20 +380,20 @@ fun ActivityScreen(
             }
             if (pages > 1) item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    AnMini("← Newer", enabled = page > 0) { page-- }
-                    Text("Page ${page + 1} / $pages · ${res.events.size} events", color = T.Muted, fontSize = 11.sp)
-                    AnMini("Older →", enabled = page < pages - 1) { page++ }
+                    AnMini(tr("← Newer"), enabled = page > 0) { page-- }
+                    Text(tr("Page {page} / {pages}", "page" to page + 1, "pages" to pages) + " · " + trn("{n} events", "{n} events", res.events.size), color = T.Muted, fontSize = 11.sp)
+                    AnMini(tr("Older →"), enabled = page < pages - 1) { page++ }
                 }
             }
             // Opti evDiagFooterHtml (app.js:4962-4966).
             if (feedFilters.hideSyncDiag && res.hiddenDiagnostics > 0) item {
-                DiagFooter("${res.hiddenDiagnostics} hidden (diagnostics) · ", "Show", "activity_hidden_footer", "activity_show_hidden") { onToggleDiag(false) }
+                DiagFooter(trn("{n} hidden (diagnostics)", "{n} hidden (diagnostics)", res.hiddenDiagnostics) + " · ", tr("Show"), "activity_hidden_footer", "activity_show_hidden") { onToggleDiag(false) }
             }
             if (!feedFilters.hideSyncDiag && res.shownDiagnostics > 0) item {
-                DiagFooter("Diagnostics shown · ", "Hide", "activity_shown_footer", "activity_hide_shown") { onToggleDiag(true) }
+                DiagFooter(tr("Diagnostics shown") + " · ", tr("Hide"), "activity_shown_footer", "activity_hide_shown") { onToggleDiag(true) }
             }
             val syn = res.events.count { it.synthetic }
-            if (syn > 0) item { AnNote("$syn event(s) in window backfilled from Habitica history.") }
+            if (syn > 0) item { AnNote(trn("{n} event(s) in window backfilled from Habitica history.", "{n} event(s) in window backfilled from Habitica history.", syn)) }
         }
     }
 
@@ -403,28 +413,28 @@ internal fun EventRow(e: EventLogEntity, zone: ZoneId, onTitle: (String) -> Unit
     val cat = AnalyticsCalc.eventCategory(e)
     val title = e.taskTitle ?: ""
     val (icon, badge, desc) = when {
-        e.kind == "create" -> Triple("🆕", cat, "Created ${e.taskType ?: "task"} $title")
+        e.kind == "create" -> Triple("🆕", cat, createdText(e.taskType, title))
         // Opti: 'Edited '+title+(_summ.length?' · '+_summ.join(', '):'') (CR-PWA-003 images part).
-        e.kind == "edit" -> Triple("✏️", cat, "Edited $title" + EditChangeSummary.text(e.payloadJson).let { if (it.isEmpty()) "" else " · $it" })
-        e.kind == "delete" -> Triple("🗑️", cat, "Deleted ${e.taskType ?: "task"} $title")
-        e.kind == "uncomplete" -> Triple("↩️", cat, "Reverted $title")
-        e.kind == "purchase" -> Triple("🛒", "system", "Bought $title")
-        e.kind == "subtask" -> Triple("↳", cat, "Subtask on $title")
-        cat == "habit" -> if (e.kind == "habitReps") Triple(if (e.direction == -1) "➖" else "⚡", "habit", "Logged" + (e.reps?.let { " ${abs(it)} rep" + if (abs(it) == 1) "" else "s" } ?: "") + (if ((e.direction ?: 0) < 0) " (removed)" else "") + " on $title")
-            else Triple(if (e.direction == -1) "➖" else "⚡", "habit", if (e.direction == -1) "Tapped negative on $title" else "Tapped $title" + (e.reps?.takeIf { it > 1 }?.let { " ($it reps)" } ?: ""))
-        cat == "daily" -> if (e.kind == "miss") Triple("❌", "daily", "Missed daily $title") else Triple("📅", "daily", "Completed daily $title")
-        cat == "todo" -> Triple("☑️", "todo", "Completed to-do $title")
-        cat == "conflict" -> Triple("⚖️", "conflict", "Sync conflict resolved · ${title.ifEmpty { "item" }}")
-        e.kind == "import" -> Triple("📥", "system", "Imported backup data")
-        e.kind == "export" -> Triple("📤", "system", "Exported progress data")
-        e.kind == "devicename" -> Triple("🏷️", "system", "Device name updated")
+        e.kind == "edit" -> Triple("✏️", cat, tr("Edited {title}", "title" to title) + EditChangeSummary.text(e.payloadJson).let { if (it.isEmpty()) "" else " · $it" })
+        e.kind == "delete" -> Triple("🗑️", cat, deletedText(e.taskType, title))
+        e.kind == "uncomplete" -> Triple("↩️", cat, tr("Reverted {title}", "title" to title))
+        e.kind == "purchase" -> Triple("🛒", "system", tr("Bought {title}", "title" to title))
+        e.kind == "subtask" -> Triple("↳", cat, tr("Subtask on {title}", "title" to title))
+        cat == "habit" -> if (e.kind == "habitReps") Triple(if (e.direction == -1) "➖" else "⚡", "habit", loggedText(e.reps, (e.direction ?: 0) < 0, title))
+            else Triple(if (e.direction == -1) "➖" else "⚡", "habit", if (e.direction == -1) tr("Tapped negative on {title}", "title" to title) else tappedText(e.reps, title))
+        cat == "daily" -> if (e.kind == "miss") Triple("❌", "daily", tr("Missed daily {title}", "title" to title)) else Triple("📅", "daily", tr("Completed daily {title}", "title" to title))
+        cat == "todo" -> Triple("☑️", "todo", tr("Completed to-do {title}", "title" to title))
+        cat == "conflict" -> Triple("⚖️", "conflict", if (title.isEmpty()) tr("Sync conflict resolved · item") else tr("Sync conflict resolved · {title}", "title" to title))
+        e.kind == "import" -> Triple("📥", "system", tr("Imported backup data"))
+        e.kind == "export" -> Triple("📤", "system", tr("Exported progress data"))
+        e.kind == "devicename" -> Triple("🏷️", "system", tr("Device name updated"))
         else -> Triple("⚙️", "system", title.ifEmpty { e.kind })
     }
-    val badgeName = mapOf("habit" to "Habit", "daily" to "Daily", "todo" to "To-do", "system" to "System", "conflict" to "Conflict")[badge] ?: "Event"
+    val badgeName = tr(mapOf("habit" to trKey("badge|Habit"), "daily" to trKey("badge|Daily"), "todo" to trKey("badge|To-do"), "system" to trKey("badge|System"), "conflict" to trKey("badge|Conflict"))[badge] ?: trKey("badge|Event"))
     val right: Pair<String, Color>? = when {
         e.kind == "purchase" && (e.cost ?: 0.0) != 0.0 -> "-" + AnalyticsCalc.fixed1(abs(e.cost!!)) + "G" to T.Hp
-        cat == "habit" && e.kind == "habitReps" && (e.reps ?: 0) != 0 -> (if ((e.direction ?: 0) < 0) "-" else "+") + abs(e.reps!!) + " reps" to T.Accent
-        (cat == "daily" && e.kind == "miss") || (e.kind == "habitTap" && e.direction == -1) -> (e.damage?.let { "-" + AnalyticsCalc.fixed1(it) + " HP" } ?: "HP Loss") to T.Hp
+        cat == "habit" && e.kind == "habitReps" && (e.reps ?: 0) != 0 -> trn("{sign}{n} reps", "{sign}{n} reps", abs(e.reps!!), "sign" to if ((e.direction ?: 0) < 0) "-" else "+") to T.Accent
+        (cat == "daily" && e.kind == "miss") || (e.kind == "habitTap" && e.direction == -1) -> (e.damage?.let { "-" + AnalyticsCalc.fixed1(it) + " HP" } ?: tr("HP Loss")) to T.Hp
         else -> null
     }
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).testTag("activity_row_${e.id}").padding(vertical = 5.dp),
@@ -436,29 +446,57 @@ internal fun EventRow(e: EventLogEntity, zone: ZoneId, onTitle: (String) -> Unit
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(badgeName, color = T.Ink, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(T.Panel2, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
                 Text(rowTime(e.timestamp, zone), color = T.Muted, fontSize = 10.sp)
-                if (e.synthetic) Text("~ backfill", color = T.Muted, fontSize = 10.sp)
+                if (e.synthetic) Text(tr("~ backfill"), color = T.Muted, fontSize = 10.sp)
             }
         }
         right?.let { (t, c) -> Text(t, color = c, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
     }
 }
 
+private fun createdText(type: String?, title: String): String = when (type) {
+    "habit" -> tr("Created habit {title}", "title" to title)
+    "daily" -> tr("Created daily {title}", "title" to title)
+    "todo" -> tr("Created todo {title}", "title" to title)
+    "reward" -> tr("Created reward {title}", "title" to title)
+    null, "task" -> tr("Created task {title}", "title" to title)
+    else -> tr("Created {type} {title}", "type" to type, "title" to title)
+}
+
+private fun deletedText(type: String?, title: String): String = when (type) {
+    "habit" -> tr("Deleted habit {title}", "title" to title)
+    "daily" -> tr("Deleted daily {title}", "title" to title)
+    "todo" -> tr("Deleted todo {title}", "title" to title)
+    "reward" -> tr("Deleted reward {title}", "title" to title)
+    null, "task" -> tr("Deleted task {title}", "title" to title)
+    else -> tr("Deleted {type} {title}", "type" to type, "title" to title)
+}
+
+private fun loggedText(reps: Int?, removed: Boolean, title: String): String = when {
+    reps == null -> if (removed) tr("Logged (removed) on {title}", "title" to title) else tr("Logged on {title}", "title" to title)
+    removed -> trn("Logged {n} rep (removed) on {title}", "Logged {n} reps (removed) on {title}", abs(reps), "title" to title)
+    else -> trn("Logged {n} rep on {title}", "Logged {n} reps on {title}", abs(reps), "title" to title)
+}
+
+private fun tappedText(reps: Int?, title: String): String =
+    if (reps != null && reps > 1) trn("Tapped {title} ({n} rep)", "Tapped {title} ({n} reps)", reps, "title" to title)
+    else tr("Tapped {title}", "title" to title)
+
 /** The read-only "Event detail" sheet body. [onCopy] gets the pretty-printed payload JSON. */
 @Composable
 fun EventDetailContent(e: EventLogEntity, zone: ZoneId, onCopy: (String) -> Unit) {
     val payload = prettyPayload(e.payloadJson)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("event_detail")) {
-        Text("Event detail", color = T.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        Text(tr("Event detail"), color = T.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
         eventDetailFields(e, zone).forEach { (k, v) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("event_detail_$k"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(k, color = T.Muted, fontSize = 12.sp, modifier = Modifier.width(90.dp))
+                Text(tr(k), color = T.Muted, fontSize = 12.sp, modifier = Modifier.width(90.dp))
                 Text(v, color = T.Ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
             }
         }
         if (payload != null) {
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Payload", color = T.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                AnMini("Copy", modifier = Modifier.testTag("event_detail_copy")) { onCopy(payload) }
+                Text(tr("Payload"), color = T.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                AnMini(tr("Copy"), modifier = Modifier.testTag("event_detail_copy")) { onCopy(payload) }
             }
             SelectionContainer(Modifier.fillMaxWidth().padding(top = 6.dp).testTag("event_detail_Payload")) {
                 Text(payload, color = T.Ink, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
@@ -480,7 +518,7 @@ private fun DiagFooter(text: String, action: String, tag: String, actionTag: Str
 private fun copyJson(context: Context, json: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText("Questa event", json))
-    Toast.makeText(context, "Event JSON copied", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, tr("Event JSON copied"), Toast.LENGTH_SHORT).show()
 }
 
 /**

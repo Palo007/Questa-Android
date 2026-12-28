@@ -1,5 +1,7 @@
 package com.example.data.sync
 
+import com.example.text.trn
+import com.example.text.tr
 import com.example.QuestaApplication
 import com.example.saga.SagaPrefs
 import com.example.saga.SagaRepository
@@ -56,17 +58,21 @@ interface LanternBackup {
  * "Moss: stage 1, 2 of 5 scenes; The Lantern Road: stage 2, 7 of 12 scenes".
  */
 internal fun standing(game: LanternGame, stages: (pack: String) -> List<LanternStage>?): String {
-    fun stage(number: Long?) = if (number == null || number == 0L) "" else "stage $number, "
-    fun scenes(count: Long) = "$count" + if (count == 1L) " scene" else " scenes"
+    fun scenes(count: Long) = trn("{n} scene", "{n} scenes", count.toInt())
+    fun staged(number: Long?, scenes: String) =
+        if (number == null || number == 0L) scenes else tr("stage {stage}, {scenes}", "stage" to number, "scenes" to scenes)
     val rows = progressRows(game, stages)
     if (rows.isEmpty()) {
-        if (game.pack(LANTERN_ROAD)?.on != true) return "no story"
-        return stage(stages(LANTERN_ROAD)?.firstOrNull()?.number) + scenes(0)
+        if (game.pack(LANTERN_ROAD)?.on != true) return tr("no story")
+        return staged(stages(LANTERN_ROAD)?.firstOrNull()?.number, scenes(0))
     }
-    rows.singleOrNull()?.takeIf { it.pack == LANTERN_ROAD }?.let { return stage(it.stage) + scenes(it.walked) }
+    rows.singleOrNull()?.takeIf { it.pack == LANTERN_ROAD }?.let { return staged(it.stage, scenes(it.walked)) }
     return rows.joinToString("; ") {
-        "${it.title.ifEmpty { it.pack }}: " + stage(it.stage) +
-            if (it.scenes == 0L) scenes(it.walked) else "${it.walked} of ${scenes(it.scenes)}"
+        "${it.title.ifEmpty { it.pack }}: " + staged(
+            it.stage,
+            if (it.scenes == 0L) scenes(it.walked)
+            else trn("{walked} of {n} scene", "{walked} of {n} scenes", it.scenes.toInt(), "walked" to it.walked),
+        )
     }
 }
 
@@ -77,13 +83,18 @@ object NoLanternBackup : LanternBackup {
     override suspend fun wipe() = Unit
 }
 
-fun gameTrouble(read: GameRead.Unreadable): String = "The Lantern Road could not be read: ${read.reason}."
+fun gameTrouble(read: GameRead.Unreadable): String = when (read.reason) {
+    "it needs a newer Questa" -> tr("The Lantern Road could not be read: it needs a newer Questa.")
+    "the stored game is damaged" -> tr("The Lantern Road could not be read: the stored game is damaged.")
+    else -> tr("The Lantern Road could not be read: {reason}.", "reason" to read.reason)
+}
 
 /** The game of an import file: taken out of the data before anything else sees it. */
 class LanternPart(val game: LanternGame? = null, val problem: String? = null)
 
-internal fun skipped(newer: Boolean) = "The Lantern Road in this file " +
-    (if (newer) "needs a newer Questa" else "is damaged") + " and was skipped."
+internal fun skipped(newer: Boolean): String =
+    if (newer) tr("The Lantern Road in this file needs a newer Questa and was skipped.")
+    else tr("The Lantern Road in this file is damaged and was skipped.")
 
 fun lanternPart(value: JsonElement?): LanternPart {
     if (value == null || value is JsonNull) return LanternPart()
@@ -100,15 +111,15 @@ suspend fun LanternBackup.preview(game: LanternGame): Pair<String, Boolean> {
     val own = (read as? GameRead.Ok)?.game
     val newer = (read as? GameRead.Unreadable)?.newer
     val here = when {
-        newer != null -> "Here: " + (if (newer) "a game from a newer Questa" else "a damaged game") +
-            ". It will be replaced; a safety copy is kept. "
-        own != null -> "Here: ${where(own)}. "
+        newer == true -> tr("Here: a game from a newer Questa. It will be replaced; a safety copy is kept.") + " "
+        newer == false -> tr("Here: a damaged game. It will be replaced; a safety copy is kept.") + " "
+        own != null -> tr("Here: {where}.", "where" to where(own)) + " "
         else -> ""
     }
     // Compared on the story the file plays.
     val played = game.activePack()?.id ?: LANTERN_ROAD
     val further = own != null && progress(own.pack(played)?.story, game.pack(played)?.story) > 0
-    return (here + "In the file: ${where(game)}.") to (newer == true || further)
+    return (here + tr("In the file: {where}.", "where" to where(game))) to (newer == true || further)
 }
 
 /** An old "lantern-road-save" file; null when [file] is none. */

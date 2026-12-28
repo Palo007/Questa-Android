@@ -16,6 +16,9 @@ import com.example.data.LocalDay
 import com.example.data.boot.BootGate
 import com.example.data.clock.DayStamp
 import com.example.data.sync.SyncDataStore
+import com.example.text.tr
+import com.example.text.trKey
+import com.example.text.trn
 import com.example.ui.gestures.GestureSpec
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -48,19 +51,19 @@ data class RyaSheetState(
 
 /** §5.0 B12 step 6 (T-4): Opti's toast, app.js:2768 ("daily" / "dailies"). */
 fun ryaToastText(credited: Int): String =
-    "Credited " + credited + (if (credited == 1) " daily" else " dailies") + " from yesterday"
+    trn("Credited {n} daily from yesterday", "Credited {n} dailies from yesterday", credited)
 
 /** §5.0 B13: Opti's gated-input toast (app.js:2464, :3078, :5828). */
-const val SYNCING_TOAST = "Syncing…"
+val SYNCING_TOAST = trKey("Syncing…")
 
 /** The web app's toast for the first tap after midnight. */
-const val NEW_DAY_TOAST = "New day, loading today's board"
+val NEW_DAY_TOAST = trKey("New day, loading today's board")
 
 /** A change of the user could not be written. */
-const val SAVE_FAILED_TOAST = "That could not be saved"
+val SAVE_FAILED_TOAST = trKey("That could not be saved")
 
 /** The editor was saved after a sync round deleted its task (the web app's text). */
-const val TASK_GONE_TOAST = "That task no longer exists"
+val TASK_GONE_TOAST = trKey("That task no longer exists")
 
 /** The search text and the scroll positions are written this long after their last change. */
 internal const val UI_SAVE_DELAY_MS = 400L
@@ -131,7 +134,7 @@ class MainViewModel(
             throw e
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "write failed", e)
-            _toasts.tryEmit(SAVE_FAILED_TOAST)
+            _toasts.tryEmit(tr(SAVE_FAILED_TOAST))
         }
     }
 
@@ -395,13 +398,13 @@ class MainViewModel(
     /** B13: the first statement of every gated card action (Opti app.js:2464, :3078, :5828). */
     private fun gated(taskId: String): Boolean {
         if (BootGate.blocksInput()) {
-            _toasts.tryEmit(SYNCING_TOAST)
+            _toasts.tryEmit(tr(SYNCING_TOAST))
             return true
         }
         // F3: the first tap after midnight on yesterday's board starts the new day and does not
         // count for it. A to-do has no day (also one that a filter hides just now).
         if (taskRows.replayCache.lastOrNull()?.find { it.id == taskId }?.type == "todo" || !BootGate.tapStartsNewDay()) return false
-        _toasts.tryEmit(NEW_DAY_TOAST)
+        _toasts.tryEmit(tr(NEW_DAY_TOAST))
         return true
     }
 
@@ -500,7 +503,7 @@ class MainViewModel(
         SheetBind.holder = this
 
         viewModelScope.launch {
-            BootGate.startDayError.collect { if (it != null) _toasts.emit("The new day could not be started: $it") }
+            BootGate.startDayError.collect { if (it != null) _toasts.emit(tr("The new day could not be started: {error}", "error" to it)) }
         }
         viewModelScope.launch { loadUiState() }
     }
@@ -569,7 +572,7 @@ class MainViewModel(
                 _rewardBursts.tryEmit(RewardBurst(r.xp, r.gold))
             } else if (applyDueTodayGate && task.type == "daily" && !task.done && !RpgEngine.isDailyDueOn(task, dow)) {
                 // PWA blocked-tap toast parity: "Not due today"
-                _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "Not due today", false))
+                _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, tr("Not due today"), false))
             }
         }
     }
@@ -677,7 +680,7 @@ class MainViewModel(
             val task = row ?: return@write
             val r = RpgEngine.completionReward(task.difficulty, task.value)
             _buzzes.tryEmit(GestureSpec.BUZZ_POSITIVE_MS) // app.js:2486 (log), :2499 (up)
-            if (isLogHabit(task)) { _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, "logged", true)); return@write }
+            if (isLogHabit(task)) { _floatingFeedbacks.tryEmit(FloatingFeedback(taskId, tr("logged"), true)); return@write }
             _rewardBursts.tryEmit(RewardBurst(r.xp, r.gold))
         }
     }
@@ -692,7 +695,7 @@ class MainViewModel(
             // app.js:2486: a log habit's minus is a tally (buzz 50); :2506 a real minus buzzes 100.
             val log = isLogHabit(task)
             _buzzes.tryEmit(if (log) GestureSpec.BUZZ_POSITIVE_MS else GestureSpec.BUZZ_NEGATIVE_MS)
-            _floatingFeedbacks.tryEmit(if (log) FloatingFeedback(taskId, "logged", true) else FloatingFeedback(taskId, "-$dmg HP", false))
+            _floatingFeedbacks.tryEmit(if (log) FloatingFeedback(taskId, tr("logged"), true) else FloatingFeedback(taskId, "-$dmg HP", false))
         }
     }
 
@@ -769,7 +772,7 @@ class MainViewModel(
             // CR-KT-008: known tag names become ids on this user save; unknown tokens stay.
             val tags = tagTokensToIds(task.tags, repository.getAllTagsSync())
             val saved = task.copy(tags = tags, updatedAt = repository.hlcClock.now())
-            if (!repository.saveTaskEdit(base, saved, attachmentDelta, editedCUp, editedCDown)) _toasts.tryEmit(TASK_GONE_TOAST)
+            if (!repository.saveTaskEdit(base, saved, attachmentDelta, editedCUp, editedCDown)) _toasts.tryEmit(tr(TASK_GONE_TOAST))
         }
     }
 
@@ -793,8 +796,12 @@ class MainViewModel(
             val n = if (isPositive) reps else -reps
             repository.addHabitReps(taskId, n) ?: return@write
             // WP-8.16: Opti addReps toasts, with no floating text (app.js:2531).
-            _toasts.tryEmit((if (isPositive) "+" else "-") + reps + " reps · no reward")
-            _rewardBursts.tryEmit(RewardBurst(0, 0.0, text = (if (isPositive) "+" else "-") + reps + " reps"))
+            _toasts.tryEmit(
+                if (isPositive) trn("+{n} reps · no reward", "+{n} reps · no reward", reps)
+                else trn("-{n} reps · no reward", "-{n} reps · no reward", reps)
+            )
+            val burst = if (isPositive) trn("+{n} reps", "+{n} reps", reps) else trn("-{n} reps", "-{n} reps", reps)
+            _rewardBursts.tryEmit(RewardBurst(0, 0.0, text = burst))
         }
     }
 
@@ -1030,7 +1037,7 @@ class MainViewModel(
                 repository.insertReward(cur.copy(title = title, cost = cost, notes = notes, updatedAt = repository.hlcClock.now()))
                 true
             }
-            if (!saved) _toasts.tryEmit("That reward no longer exists")
+            if (!saved) _toasts.tryEmit(tr("That reward no longer exists"))
         }
     }
 
@@ -1051,8 +1058,12 @@ class MainViewModel(
             // CR-KT-023: the one-shot bulk-reps replay too (a no-op once the boot hook ran it).
             val reps = repository.backfillRepsHistory()
             _toasts.tryEmit(
-                if (report.restored == 0 && reps.replayed == 0) "History repair: nothing to restore"
-                else "History repair: ${report.restored} day(s), ${reps.replayed} rep entr${if (reps.replayed == 1) "y" else "ies"} restored"
+                if (report.restored == 0 && reps.replayed == 0) tr("History repair: nothing to restore")
+                else tr(
+                    "History repair: {days}, {entries} restored",
+                    "days" to trn("{n} day(s)", "{n} day(s)", report.restored),
+                    "entries" to trn("{n} rep entry", "{n} rep entries", reps.replayed),
+                )
             )
         }
     }

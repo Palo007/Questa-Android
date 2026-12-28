@@ -11,6 +11,8 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import com.example.text.tr
+import com.example.text.trKey
 
 /**
  * WP-8.18 (PX-88, 100, 102, 104..109): the pure values behind the Opti component visuals.
@@ -139,16 +141,16 @@ fun habitCountLabel(t: TaskEntity): String? {
 /** Opti `rail()` bell: `t.reminders && t.reminders[0] && t.reminders[0].enabled` (app.js:3157). */
 fun hasReminder(t: TaskEntity): Boolean = t.reminders?.firstOrNull()?.enabled == true
 
-private val DOW_LABELS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+private val DOW_LABELS = listOf(trKey("day|Sun"), trKey("day|Mon"), trKey("day|Tue"), trKey("day|Wed"), trKey("day|Thu"), trKey("day|Fri"), trKey("day|Sat"))
 
 /** Opti `nextDueWeekday` (app.js:103-108); [today] is JS `getDay()` (0 = Sunday). */
 fun nextDueWeekday(repeat: List<Boolean>?, today: Int): String? {
     if (repeat == null) return null
     for (i in 1 until 7) {
         val d = (today + i) % 7
-        if (repeat.getOrNull(d) == true) return DOW_LABELS[d]
+        if (repeat.getOrNull(d) == true) return tr(DOW_LABELS[d])
     }
-    return "Never"
+    return tr("Never")
 }
 
 /** Opti `isDailyDueOn` (app.js:100): `!t.repeat || !!t.repeat[dow]`. */

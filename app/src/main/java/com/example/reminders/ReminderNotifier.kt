@@ -1,5 +1,6 @@
 package com.example.reminders
 
+import com.example.text.tr
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -17,17 +18,16 @@ import kotlinx.coroutines.flow.first
 
 /**
  * WP-8.11 (PX-75): the reminder channel, as in Bubblewrap `ReminderReceiver.ensureChannel`:
- * id "reminders", name "Reminders", IMPORTANCE_DEFAULT, created once on API 26+.
+ * id "reminders", name "Reminders", IMPORTANCE_DEFAULT; [ensure] renews the name in the app's language.
  */
 object NotificationChannels {
     const val REMINDERS = "reminders"
 
     fun ensure(ctx: Context) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(REMINDERS) != null) return
-        nm.createNotificationChannel(
-            NotificationChannel(REMINDERS, "Reminders", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        // Also for an existing channel, for its name in the app's language; the user's importance stays.
+        val importance = nm.getNotificationChannel(REMINDERS)?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
+        nm.createNotificationChannel(NotificationChannel(REMINDERS, tr("Reminders"), importance))
     }
 }
 

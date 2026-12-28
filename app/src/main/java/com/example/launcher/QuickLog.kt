@@ -1,5 +1,7 @@
 package com.example.launcher
 
+import com.example.text.trKey
+import com.example.text.tr
 import android.app.Application
 import android.content.Context
 import androidx.work.BackoffPolicy
@@ -38,17 +40,18 @@ import java.util.concurrent.TimeUnit
  */
 object QuickLog {
     const val SRC = "android-shortcut"
-    const val NO_HABIT = "Quick log: this item has no habit. Remove it and add it again."
-    const val LOGGED_RECONNECT = "Logged. Reconnect Dropbox to sync."
+    val NO_HABIT = trKey("Quick log: this item has no habit. Remove it and add it again.")
+    val LOGGED_RECONNECT = trKey("Logged. Reconnect Dropbox to sync.")
 
-    fun logged(title: String, dir: Int): String = if (dir == -1) "$title −1 logged ✓" else "$title +1 logged ✓"
-    fun late(title: String): String = "Late log saved to history · $title"
-    fun failed(title: String): String = "Could not save the log for $title"
+    fun logged(title: String, dir: Int): String = 
+        if (dir == -1) tr("{title} −1 logged ✓", "title" to title) else tr("{title} +1 logged ✓", "title" to title)
+    fun late(title: String): String = tr("Late log saved to history · {title}", "title" to title)
+    fun failed(title: String): String = tr("Could not save the log for {title}", "title" to title)
 
     /** The toast for [r] (null = the apply threw). */
     fun message(r: TapResult?, auth: AuthState, title: String, dir: Int): String = when (r) {
         TapResult.APPLIED, TapResult.ALREADY_APPLIED, TapResult.GATED -> when (auth) {
-            AuthState.RECONNECT_REQUIRED -> LOGGED_RECONNECT
+            AuthState.RECONNECT_REQUIRED -> tr(LOGGED_RECONNECT)
             // Questa works without Dropbox: nothing is missing then.
             AuthState.NOT_LINKED, AuthState.LINKED -> logged(title, dir)
         }
@@ -60,7 +63,7 @@ object QuickLog {
     fun tzOffsetMin(tz: TimeZone, nowMs: Long): Int = -tz.getOffset(nowMs) / 60000
 
     /** Bubblewrap QuickLogActivity.kt:19-20: a blank title reads "Habit"; any dir other than -1 is +1. */
-    fun normTitle(raw: String?): String = raw?.takeIf { it.isNotBlank() } ?: "Habit"
+    fun normTitle(raw: String?): String = raw?.takeIf { it.isNotBlank() } ?: tr("Habit")
     fun normDir(raw: Int): Int = if (raw == -1) -1 else 1
 
     /**
@@ -68,7 +71,7 @@ object QuickLog {
      * toast text. Never throws (a cancellation is rethrown).
      */
     suspend fun handleTap(habitId: String?, title: String, dir: Int, tsMs: Long, tz: TimeZone, deps: QuickLogDeps): String {
-        if (habitId.isNullOrEmpty()) return NO_HABIT
+        if (habitId.isNullOrEmpty()) return tr(NO_HABIT)
         return try {
             withContext(deps.io) {
                 val rec = TapRecord(

@@ -1,5 +1,6 @@
 package com.example.ui.attachments
 
+import com.example.text.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,13 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.attachments.Attachment
 import com.example.ui.gestures.optiPress
 
@@ -44,8 +43,8 @@ fun TaskAttachmentThumb(taskId: String, attachments: List<Attachment>, interacti
     if (list.isEmpty()) return
     var viewerAt by remember { mutableStateOf<Int?>(null) }
     val badge = AttachmentUiRules.extraBadge(list.size)
-    val desc = if (badge != null) stringResource(R.string.attach_thumb_more, list.size - 1)
-    else stringResource(R.string.attach_thumb)
+    val desc = if (badge != null) tr("Task image, {n} more", "n" to list.size - 1)
+    else tr("Task image")
 
     Box(
         modifier = Modifier.fillMaxHeight().padding(horizontal = 4.dp),

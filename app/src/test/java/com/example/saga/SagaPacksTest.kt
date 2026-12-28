@@ -592,7 +592,7 @@ class SagaPacksTest {
     @Test fun `without a second language there is no choice`() {
         show(speak = Speak(device = listOf("en-US", "de"))) { listOf(inLanguages("en"), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
         rule.onNodeWithTag("saga_language").assertDoesNotExist()
-        rule.onNodeWithText("Story language").assertDoesNotExist()
+        rule.onNodeWithText("Language").assertDoesNotExist()
     }
 
     @Test fun `Slovak screens keep the choice without a Slovak story`() {
@@ -609,10 +609,10 @@ class SagaPacksTest {
 
     @Test fun `the choice lists the device, English and the other languages by their own names`() {
         show { listOf(inLanguages("en", "sk")) }
-        rule.onNodeWithText("For the stories and their screens, on this device only.").assertExists()
+        rule.onNodeWithText("For the whole app and the stories, on this device only.").assertExists()
         rule.onNodeWithTag("saga_language_device").assertIsSelected().assertHeightIsAtLeast(48.dp)
         rule.onNodeWithTag("saga_language_en").assertIsNotSelected()
-        rule.onNodeWithTag("saga_language_sk").assertContentDescriptionEquals("Story language: Slovenčina")
+        rule.onNodeWithTag("saga_language_sk").assertContentDescriptionEquals("Language: Slovenčina")
         tap("saga_language_sk")
         tap("saga_language_en")
         tap("saga_language_device")
@@ -621,7 +621,7 @@ class SagaPacksTest {
 
     @Test fun `a chosen language that no story has any more stays listed`() {
         show(speak = Speak(choice = "cs")) { listOf(inLanguages("en", "sk")) }
-        rule.onNodeWithTag("saga_language_cs").assertIsSelected().assertContentDescriptionEquals("Story language: Čeština")
+        rule.onNodeWithTag("saga_language_cs").assertIsSelected().assertContentDescriptionEquals("Language: Čeština")
     }
 
     @Test fun `About is in the language of the story, the facts stay English`() {

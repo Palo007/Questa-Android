@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.text.tr
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
@@ -289,14 +290,14 @@ fun TaskEditSheet(
             habitDown
         )
         if (ReminderEditorRules.savedTooLate(task?.reminders?.firstOrNull(), reminders.firstOrNull(), task?.done == true, nowMs)) {
-            Toast.makeText(appContext, ReminderEditorRules.PASSED_NOTICE, Toast.LENGTH_LONG).show()
+            Toast.makeText(appContext, tr(ReminderEditorRules.PASSED_NOTICE), Toast.LENGTH_LONG).show()
         } else if (!(type == "todo" && task?.done == true) &&
             ReminderEditorRules.setOrMoved(task?.reminders?.firstOrNull(), reminders.firstOrNull())
         ) {
             // The sheet closes now, so its own scope would end before the answer.
             MainScope().launch {
                 if (!PrefNotificationGate.forApp(appContext).canNotify()) {
-                    Toast.makeText(appContext, ReminderEditorRules.NOTIFICATIONS_OFF_NOTICE, Toast.LENGTH_LONG).show()
+                    Toast.makeText(appContext, tr(ReminderEditorRules.NOTIFICATIONS_OFF_NOTICE), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -348,7 +349,7 @@ fun TaskEditSheet(
                     onClick = cancelNow,
                     contentPadding = PaddingValues(horizontal = 6.dp),
                     modifier = Modifier.heightIn(min = 44.dp).testTag("cancel_task_button")
-                ) { Text("Cancel", color = C.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                ) { Text(tr("Cancel"), color = C.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                 Spacer(Modifier.weight(1f))
                 Icon(
                     typeIcon(type),
@@ -375,7 +376,7 @@ fun TaskEditSheet(
                     IconButton(
                         onClick = { menuOpen = true },
                         modifier = Modifier.size(44.dp).testTag("task_more_button")
-                    ) { Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = C.Accent) }
+                    ) { Icon(Icons.Default.MoreHoriz, contentDescription = tr("More"), tint = C.Accent) }
                     DropdownMenu(
                         expanded = menuOpen,
                         onDismissRequest = { menuOpen = false },
@@ -384,28 +385,29 @@ fun TaskEditSheet(
                     ) {
                         val itemColors = MenuDefaults.itemColors(textColor = C.Ink)
                         DropdownMenuItem(
-                            text = { Text("Copy") },
+                            text = { Text(tr("Copy")) },
                             colors = itemColors,
                             onClick = {
                                 menuOpen = false
                                 clipboard.setText(AnnotatedString(PasteParse.copyText(title, notes, checklistItems)))
-                                Toast.makeText(sheetContext, PasteParse.COPIED_TOAST, Toast.LENGTH_SHORT).show()
+                                Toast.makeText(sheetContext, tr("Copied"), Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.testTag("copy_task_button")
                         )
                         DropdownMenuItem(
-                            text = { Text("Paste") },
+                            text = { Text(tr("Paste")) },
                             colors = itemColors,
                             onClick = {
                                 menuOpen = false
                                 val r = PasteParse.fromClipboard(clipboard.getText()?.text)
                                 if (r == null) {
-                                    Toast.makeText(sheetContext, PasteParse.EMPTY_CLIPBOARD_TOAST, Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(sheetContext, tr("Clipboard is empty"), Toast.LENGTH_SHORT).show()
                                 } else {
                                     r.title?.let { titleField = TextFieldValue(it, TextRange(it.length)) }
                                     r.checklist?.let { checklistItems = it }
                                     r.notes?.let { notes = it }
-                                    Toast.makeText(sheetContext, r.toast, Toast.LENGTH_SHORT).show()
+                                    val pasted = if (r.toast == "Title pasted") tr("Title pasted") else tr("Task pasted")
+                                    Toast.makeText(sheetContext, pasted, Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.testTag("paste_task_button")
@@ -419,7 +421,7 @@ fun TaskEditSheet(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     modifier = Modifier.height(40.dp).testTag("save_task_button")
-                ) { Text("Save", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }
+                ) { Text(tr("Save"), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold) }
             }
 
             // 2. Title (Opti #eTitle is a one-line <input>; Enter saves & closes, onSheetKeydown).
@@ -435,7 +437,7 @@ fun TaskEditSheet(
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth().heightIn(min = 32.dp), contentAlignment = Alignment.CenterStart) {
                             if (titleField.text.isEmpty()) {
-                                Text("Title", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Muted.copy(alpha = 0.6f))
+                                Text(tr("Title"), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Muted.copy(alpha = 0.6f))
                             }
                             inner()
                         }
@@ -458,7 +460,7 @@ fun TaskEditSheet(
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.TopStart) {
                             if (notes.isEmpty()) {
-                                Text("Notes", fontSize = 14.sp, lineHeight = 20.sp, color = C.Muted.copy(alpha = 0.6f))
+                                Text(tr("Notes"), fontSize = 14.sp, lineHeight = 20.sp, color = C.Muted.copy(alpha = 0.6f))
                             }
                             inner()
                         }
@@ -471,7 +473,7 @@ fun TaskEditSheet(
             if (type == "daily" || type == "todo") {
                 DarkBox {
                     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SectionCaption("Checklist", Modifier.weight(1f))
+                        SectionCaption(tr("Checklist"), Modifier.weight(1f))
                         Text(checklistCount(checklistItems), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Green)
                     }
                     // Drag-to-reorder (P12/2b): small drag handle, immediate pickup (detectReorder),
@@ -504,7 +506,7 @@ fun TaskEditSheet(
                                 ) {
                                     Icon(
                                         Icons.Default.DragIndicator,
-                                        contentDescription = "Drag to reorder",
+                                        contentDescription = tr("Drag to reorder"),
                                         tint = C.Line,
                                         modifier = Modifier
                                             .size(20.dp)
@@ -553,7 +555,7 @@ fun TaskEditSheet(
                                         onClick = { checklistItems = checklistItems.filter { it.id != item.id } },
                                         modifier = Modifier.size(40.dp).testTag("delete_subtask_$index")
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove sub-task", tint = C.Muted, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Close, contentDescription = tr("Remove sub-task"), tint = C.Muted, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -578,7 +580,7 @@ fun TaskEditSheet(
                                 .testTag("add_subtask_button"),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add sub-task", tint = C.Accent, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Add, contentDescription = tr("Add sub-task"), tint = C.Accent, modifier = Modifier.size(20.dp))
                         }
                         BasicTextField(
                             value = newChecklistItemText,
@@ -594,7 +596,7 @@ fun TaskEditSheet(
                             decorationBox = { inner ->
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                     if (newChecklistItemText.isEmpty()) {
-                                        Text("Add item", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent)
+                                        Text(tr("Add item"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent)
                                     }
                                     inner()
                                 }
@@ -633,7 +635,7 @@ fun TaskEditSheet(
                 if (type == "habit") {
                     section(false) {
                         // Opti app.js:6279-6282: the + / − toggles; a changed counter only corrects the number.
-                        SectionCaption("Buttons and counters")
+                        SectionCaption(tr("Buttons and counters"))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CounterTile(
                                 positive = true,
@@ -655,9 +657,9 @@ fun TaskEditSheet(
                             )
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Counters reset", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = C.Ink, modifier = Modifier.weight(1f))
+                            Text(tr("Counters reset"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = C.Ink, modifier = Modifier.weight(1f))
                             Segmented(
-                                options = listOf("daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly"),
+                                options = listOf("daily" to tr("reset|Daily"), "weekly" to tr("reset|Weekly"), "monthly" to tr("reset|Monthly")),
                                 selected = resetFreq,
                                 onSelect = { resetFreq = it },
                                 tagPrefix = "reset_tab_",
@@ -670,7 +672,7 @@ fun TaskEditSheet(
                 if (type == "daily") {
                     section(false) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            SectionCaption("Repeats", Modifier.weight(1f))
+                            SectionCaption(tr("Repeats"), Modifier.weight(1f))
                             Text(repeatSummary(repeatDays), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.Accent)
                         }
                         DayChips(repeatDays, { index ->
@@ -684,8 +686,8 @@ fun TaskEditSheet(
 
                 section(type == "habit" || type == "daily") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SectionCaption("Tags") }
-                        Text("Long-press a tag to delete it", fontSize = 11.sp, color = C.Muted)
+                        Box(Modifier.weight(1f)) { SectionCaption(tr("Tags")) }
+                        Text(tr("Long-press a tag to delete it"), fontSize = 11.sp, color = C.Muted)
                     }
                     TagsEditor(
                         availableTags = availableTags,
@@ -704,8 +706,8 @@ fun TaskEditSheet(
 
                 // Accordion rows (one open at a time).
                 HorizontalDivider(color = C.Line, thickness = 1.dp)
-                PropertyRow("difficulty", Icons.Outlined.StarOutline, "Difficulty", difficultySummary(difficulty), true, openRow == "difficulty", { toggleRow("difficulty") }) {
-                    Text("Multiplies rewards & miss damage", fontSize = 12.sp, color = C.Muted)
+                PropertyRow("difficulty", Icons.Outlined.StarOutline, tr("Difficulty"), difficultySummary(difficulty), true, openRow == "difficulty", { toggleRow("difficulty") }) {
+                    Text(tr("Multiplies rewards & miss damage"), fontSize = 12.sp, color = C.Muted)
                     Segmented(
                         options = difficultyOptions(type),
                         selected = difficulty,
@@ -717,7 +719,7 @@ fun TaskEditSheet(
 
                 if (attachRepo != null) {
                     HorizontalDivider(color = C.Line, thickness = 1.dp)
-                    PropertyRow("images", Icons.Outlined.Image, "Images", imagesSummary(imageCount.size), imageCount.isNotEmpty(), openRow == "images", { toggleRow("images") }) {
+                    PropertyRow("images", Icons.Outlined.Image, tr("Images"), imagesSummary(imageCount.size), imageCount.isNotEmpty(), openRow == "images", { toggleRow("images") }) {
                         // CR-KT-015: the "Images" strip.
                         AttachmentStrip(taskId = task?.id)
                     }
@@ -725,7 +727,7 @@ fun TaskEditSheet(
 
                 if (type == "habit") {
                     HorizontalDivider(color = C.Line, thickness = 1.dp)
-                    PropertyRow("shortcut", Icons.Outlined.TouchApp, "Android shortcut", shortcutSummary(quickLog), (quickLog ?: QuickLogMode.OFF) != QuickLogMode.OFF, openRow == "shortcut", { toggleRow("shortcut") }) {
+                    PropertyRow("shortcut", Icons.Outlined.TouchApp, tr("Android shortcut"), shortcutSummary(quickLog), (quickLog ?: QuickLogMode.OFF) != QuickLogMode.OFF, openRow == "shortcut", { toggleRow("shortcut") }) {
                         QuickLogShortcutEditor(quickLog, { quickLog = it }, Modifier.testTag("quicklog_editor"))
                     }
                 }
@@ -747,7 +749,7 @@ fun TaskEditSheet(
                 ) {
                     Icon(Icons.Outlined.History, contentDescription = null, tint = C.Muted, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
-                    Text("History", color = C.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(tr("History"), color = C.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = C.Muted)
                 }
             }
@@ -766,7 +768,7 @@ fun TaskEditSheet(
                         colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = Color.Transparent, contentColor = C.Red),
                         modifier = Modifier.width(56.dp).height(52.dp).testTag("delete_task_button")
                     ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = C.Red)
+                        Icon(Icons.Outlined.Delete, contentDescription = tr("Delete"), tint = C.Red)
                     }
                 }
                 Button(
@@ -775,7 +777,7 @@ fun TaskEditSheet(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f).height(52.dp).testTag("save_task_button_bottom")
                 ) {
-                    Text("Save", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(tr("Save"), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
 
@@ -783,8 +785,8 @@ fun TaskEditSheet(
             if (showDeleteConfirm) {
                 AlertDialog(
                     onDismissRequest = { showDeleteConfirm = false },
-                    title = { Text("Delete this task?") },
-                    text = { Text("This cannot be undone.") },
+                    title = { Text(tr("Delete this task?")) },
+                    text = { Text(tr("This cannot be undone.")) },
                     confirmButton = {
                         TextButton(
                             onClick = {
@@ -793,12 +795,12 @@ fun TaskEditSheet(
                             },
                             modifier = Modifier.testTag("confirm_delete_task_button")
                         ) {
-                            Text("Delete", color = C.Red)
+                            Text(tr("Delete"), color = C.Red)
                         }
                     },
                     dismissButton = {
                         TextButton(onClick = { showDeleteConfirm = false }) {
-                            Text("Cancel", color = C.Muted)
+                            Text(tr("Cancel"), color = C.Muted)
                         }
                     },
                     containerColor = C.SheetBg,
@@ -812,8 +814,8 @@ fun TaskEditSheet(
             if (showDiscardConfirm) {
                 AlertDialog(
                     onDismissRequest = { showDiscardConfirm = false; historyAfterDiscard = false },
-                    title = { Text("Discard changes?") },
-                    text = { Text("You have unsaved changes in this task.") },
+                    title = { Text(tr("Discard changes?")) },
+                    text = { Text(tr("You have unsaved changes in this task.")) },
                     confirmButton = {
                         TextButton(
                             onClick = {
@@ -825,7 +827,7 @@ fun TaskEditSheet(
                             },
                             modifier = Modifier.testTag("discard_dialog_save_button")
                         ) {
-                            Text("Save", color = C.Accent)
+                            Text(tr("Save"), color = C.Accent)
                         }
                     },
                     dismissButton = {
@@ -834,7 +836,7 @@ fun TaskEditSheet(
                                 onClick = { showDiscardConfirm = false; historyAfterDiscard = false },
                                 modifier = Modifier.testTag("discard_dialog_keep_editing_button")
                             ) {
-                                Text("Keep Editing", color = C.Muted)
+                                Text(tr("Keep Editing"), color = C.Muted)
                             }
                             TextButton(
                                 onClick = {
@@ -844,7 +846,7 @@ fun TaskEditSheet(
                                 },
                                 modifier = Modifier.testTag("discard_dialog_discard_button")
                             ) {
-                                Text("Discard", color = C.Red)
+                                Text(tr("Discard"), color = C.Red)
                             }
                         }
                     },
@@ -879,7 +881,8 @@ private fun CounterTile(
     modifier: Modifier,
 ) {
     val tone = if (positive) C.Green else C.Red
-    val name = if (positive) "Up" else "Down"
+    val decrease = if (positive) tr("Decrease Up") else tr("Decrease Down")
+    val increase = if (positive) tr("Increase Up") else tr("Increase Down")
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
@@ -891,7 +894,7 @@ private fun CounterTile(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (positive) "+ Positive" else "− Negative",
+                if (positive) tr("+ Positive") else tr("− Negative"),
                 fontSize = 13.sp,
                 fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold,
                 color = if (on) tone else C.Muted,
@@ -912,9 +915,9 @@ private fun CounterTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StepButton(Icons.Default.Remove, "Decrease $name", onDec)
+            StepButton(Icons.Default.Remove, decrease, onDec)
             Text("$count", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink, textAlign = TextAlign.Center)
-            StepButton(Icons.Default.Add, "Increase $name", onInc)
+            StepButton(Icons.Default.Add, increase, onInc)
         }
     }
 }
@@ -1048,7 +1051,7 @@ private fun TagsEditor(
                     .semantics { toggleableState = ToggleableState(isSelected) }
                     .combinedClickable(
                         role = Role.Checkbox,
-                        onLongClickLabel = "Delete tag",
+                        onLongClickLabel = tr("Delete tag"),
                         onLongClick = { tagToDelete = tag },
                         onClick = { onSelectedChange(toggleEditorTag(selectedTags, tag)) }
                     )
@@ -1083,7 +1086,7 @@ private fun TagsEditor(
                 .testTag("toggle_new_tag_input_button"),
             contentAlignment = Alignment.Center
         ) {
-            Text(if (showNewTagInput) "Close" else "+ New", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent)
+            Text(if (showNewTagInput) tr("Close") else tr("+ New"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent)
         }
     }
 
@@ -1115,7 +1118,7 @@ private fun TagsEditor(
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        if (newTagName.isEmpty()) Text("New tag name", fontSize = 14.sp, color = C.Muted.copy(alpha = 0.7f))
+                        if (newTagName.isEmpty()) Text(tr("New tag name"), fontSize = 14.sp, color = C.Muted.copy(alpha = 0.7f))
                         inner()
                     }
                 },
@@ -1155,7 +1158,7 @@ private fun TagsEditor(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     modifier = Modifier.heightIn(min = 40.dp).testTag("create_tag_button")
                 ) {
-                    Text("Add Tag", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Add Tag"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1164,8 +1167,8 @@ private fun TagsEditor(
     tagToDelete?.let { tag ->
         AlertDialog(
             onDismissRequest = { tagToDelete = null },
-            title = { Text("Delete tag \"${tag.name}\"?") },
-            text = { Text("It is removed from all tasks.") },
+            title = { Text(tr("Delete tag \"{name}\"?", "name" to tag.name)) },
+            text = { Text(tr("It is removed from all tasks.")) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1174,10 +1177,10 @@ private fun TagsEditor(
                         onSelectedChange(removeEditorTag(selectedTags, tag))
                     },
                     modifier = Modifier.testTag("confirm_delete_tag_button")
-                ) { Text("Delete", color = C.Red) }
+                ) { Text(tr("Delete"), color = C.Red) }
             },
             dismissButton = {
-                TextButton(onClick = { tagToDelete = null }) { Text("Cancel", color = C.Muted) }
+                TextButton(onClick = { tagToDelete = null }) { Text(tr("Cancel"), color = C.Muted) }
             },
             containerColor = C.SheetBg,
             titleContentColor = C.Ink,

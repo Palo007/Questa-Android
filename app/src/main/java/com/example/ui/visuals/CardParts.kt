@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.entities.TagEntity
 import com.example.ui.parseTagColor
 import com.example.ui.theme.OptiRootTokens
+import com.example.text.tr
 
 /** WP-8.18: the tag list the cards resolve `task.tags` against (Opti `tagById`, S.tags). */
 val LocalTags = staticCompositionLocalOf<List<TagEntity>> { emptyList() }
@@ -79,7 +80,7 @@ fun RailItem(text: String, style: RailStyle, modifier: Modifier = Modifier, font
 /** The `.railItem.bell` (app.js:3159): accent, no border or background, `padding:0 2px`, 11 sp. */
 @Composable
 fun BellItem(modifier: Modifier = Modifier) {
-    RailItem("🔔", RailStyle(OptiRootTokens.Accent, Color.Transparent, Color.Transparent), modifier.testTag("rail_bell"), fontSize = 11, padH = 2, label = "Reminder set")
+    RailItem("🔔", RailStyle(OptiRootTokens.Accent, Color.Transparent, Color.Transparent), modifier.testTag("rail_bell"), fontSize = 11, padH = 2, label = tr("Reminder set"))
 }
 
 /**

@@ -71,6 +71,10 @@ import com.example.ui.settings.SyncBadgeState
 import com.example.ui.theme.OptiRootTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.text.tr
+import com.example.text.trKey
+import com.example.text.trStyled
+import com.example.text.trn
 
 /** `header` background (index.html:33): `linear-gradient(180deg,#2a1947,#36205c)`. */
 val HeaderGradient = listOf(Color(0xFF2A1947), OptiRootTokens.Bg)
@@ -131,9 +135,9 @@ fun OptiHeader(
                 Text(character.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("char_name"))
                 Text(
                     buildAnnotatedString {
-                        append("Level ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(character.lvl.toString()) }
-                        append(" · " + character.cls)
+                        val level = buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(character.lvl.toString()) } }
+                        append(trStyled("Level {level}", "level" to level))
+                        append(" · " + tr(character.cls)) // saved in English
                     },
                     fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("char_level"),
                 )
@@ -146,7 +150,7 @@ fun OptiHeader(
                 // `.pauseBadge` 10 sp muted, margin-left 8, opacity .8.
                 if (paused) {
                     Text(
-                        "⏸️ Paused", fontSize = 10.sp, color = OptiRootTokens.Muted, softWrap = false,
+                        tr("⏸️ Paused"), fontSize = 10.sp, color = OptiRootTokens.Muted, softWrap = false,
                         modifier = Modifier.padding(start = 8.dp).alpha(0.8f).testTag("pause_badge"),
                     )
                 }
@@ -161,7 +165,7 @@ fun OptiHeader(
                 modifier = Modifier
                     .alpha(0.7f)
                     .clickable(onClick = onRefresh)
-                    .semantics { role = Role.Button; contentDescription = "Refresh" }
+                    .semantics { role = Role.Button; contentDescription = tr("Refresh") }
                     .padding(4.dp)
                     .testTag("refresh_button"),
             )
@@ -180,13 +184,13 @@ fun OptiHeader(
  */
 @Composable
 private fun LanternAvatar(embers: Int, onClick: () -> Unit, avatar: @Composable () -> Unit) {
-    val waiting = "$embers " + if (embers == 1) "spark" else "sparks"
     Box(
         Modifier
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "Open The Lantern Road" + if (embers > 0) ", $waiting waiting" else ""
+                contentDescription = if (embers > 0) trn("Open The Lantern Road, {n} spark waiting", "Open The Lantern Road, {n} sparks waiting", embers)
+                    else tr("Open The Lantern Road")
             }
             .testTag("lantern_entry"),
     ) {
@@ -228,8 +232,8 @@ private fun GearButton(stale: Boolean, animate: Boolean, onClick: () -> Unit) {
             .alpha(if (stale) 1f else 0.7f)
             .clickable(onClick = onClick)
             .semantics {
-                role = Role.Button; contentDescription = "Settings"
-                if (stale) stateDescription = GEAR_STALE_STATE
+                role = Role.Button; contentDescription = tr("Settings")
+                if (stale) stateDescription = tr(GEAR_STALE_STATE)
             }
             .padding(4.dp)
             .testTag("edit_character_button"),
@@ -252,7 +256,7 @@ fun Avatar(face: String, image: AvatarImage?, paused: Boolean = false, animate: 
     ) {
         if (bmp != null) {
             // background-size:cover; background-position:center (app.js:3108-3109)
-            Image(bmp, contentDescription = "Avatar image", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(shape).testTag("avatar_image"))
+            Image(bmp, contentDescription = tr("Avatar image"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(shape).testTag("avatar_image"))
         }
         // clip is a layer of its own, so the low HP pulse does not draw the hero again.
         if (drawn != null) HeroPicture(drawn, Modifier.fillMaxSize().clip(shape).testTag("avatar_hero"), HERO_FACE)
@@ -319,8 +323,11 @@ fun SyncBadge(state: SyncBadgeState, onClick: () -> Unit) {
     }
 }
 
+/** The classes a character can have (RpgEngine.Rebirth.CLASSES): saved in English, listed here for the translators. */
+private val CLASS_NAMES = listOf(trKey("Warrior"), trKey("Mage"), trKey("Ranger"), trKey("Bard"))
+
 /** The gear's state description while `#gearBtn.stale` (no export for over 7 days). */
-const val GEAR_STALE_STATE = "Backup overdue"
+val GEAR_STALE_STATE = trKey("Backup overdue")
 
 /** WP-8.15 hand-off: the app's avatar image (`AvatarStore.forApp(ctx).image`). */
 @Composable

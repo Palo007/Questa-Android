@@ -1,5 +1,7 @@
 package com.example.ui.activity
 
+import com.example.text.trKey
+import com.example.text.tr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -25,16 +27,16 @@ object EditChangeSummary {
             val c = el as? JsonObject ?: return@mapNotNull null
             val field = c.str("field")
             when {
-                field == "title" && c.isSet("from") -> "title: ${c.str("from")}→${c.str("to")}"
-                field == "difficulty" && c.isSet("from") -> "difficulty: ${c.str("from")}→${c.str("to")}"
-                field == "notes" -> "notes"
-                field == "checklist" -> "subtasks"
+                field == "title" && c.isSet("from") -> tr("title: {from}→{to}", "from" to c.str("from"), "to" to c.str("to"))
+                field == "difficulty" && c.isSet("from") -> tr("difficulty: {from}→{to}", "from" to difficulty(c.str("from")), "to" to difficulty(c.str("to")))
+                field == "notes" -> tr("notes")
+                field == "checklist" -> tr("subtasks")
                 field == "attachments" -> {
                     val a = c.int("added")
                     val r = c.int("removed")
-                    "images" + (if (a != 0) " +$a" else "") + (if (r != 0) " −$r" else "")
+                    tr("images") + (if (a != 0) " +$a" else "") + (if (r != 0) " −$r" else "")
                 }
-                else -> field
+                else -> FIELDS[field]?.let { tr(it) } ?: field
             }
         }
     }
@@ -58,12 +60,12 @@ object EditChangeSummary {
             val c = el as? JsonObject ?: return@forEach
             when (c.str("field")) {
                 "notes" -> if (c.isSet("from") || c.isSet("to")) {
-                    out += DetailLine(listOf(Span("notes:", Style.LABEL), Span(" ", Style.PLAIN)) + diff(c.opt("from"), c.opt("to")))
+                    out += DetailLine(listOf(Span(tr("notes:"), Style.LABEL), Span(" ", Style.PLAIN)) + diff(c.opt("from"), c.opt("to")))
                 }
                 "checklist" -> {
                     val items = c["items"] as? JsonArray
                     if (items != null && items.isNotEmpty()) {
-                        out += DetailLine(listOf(Span("subtasks:", Style.LABEL)))
+                        out += DetailLine(listOf(Span(tr("subtasks:"), Style.LABEL)))
                         items.forEach { iel ->
                             val it = iel as? JsonObject ?: return@forEach
                             val bullet = Span("• ", Style.PLAIN)
@@ -73,7 +75,7 @@ object EditChangeSummary {
                                 "removed" -> out += DetailLine(listOf(bullet) + diff(it.opt("from"), null), indent = true)
                                 "toggled" -> out += DetailLine(listOf(
                                     bullet,
-                                    Span(if (it.truthy("done")) "checked" else "unchecked", Style.CHECK),
+                                    Span(if (it.truthy("done")) tr("change|checked") else tr("change|unchecked"), Style.CHECK),
                                     Span(" ", Style.PLAIN),
                                     Span(it.opt("to") ?: "", Style.ITEM),
                                 ), indent = true)
@@ -86,14 +88,26 @@ object EditChangeSummary {
         return out
     }
 
+    /** A stored difficulty as shown; anything else stays as it is. */
+    private fun difficulty(value: String): String =
+        DIFFICULTIES[value]?.let { tr(it) } ?: value
+
+    private val DIFFICULTIES = mapOf("trivial" to trKey("change|trivial"), "easy" to trKey("change|easy"), "medium" to trKey("change|medium"), "hard" to trKey("change|hard"), "log" to trKey("difficulty|log"))
+
+    /** Stored field names without a value, as shown. */
+    private val FIELDS = mapOf(
+        "title" to trKey("field|title"), "difficulty" to trKey("field|difficulty"), "counter" to trKey("field|counter"),
+        "reminders" to trKey("field|reminders"), "schedule" to trKey("field|schedule"),
+    )
+
     // Opti `_evDiffText(from, to)` (app.js:5054-5063).
     private fun diff(from: String?, to: String?): List<Span> {
         val hasFrom = !from.isNullOrEmpty()
         val hasTo = !to.isNullOrEmpty()
         val arrow = Span(" → ", Style.PLAIN)
         return when {
-            !hasFrom && hasTo -> listOf(Span("new", Style.NEW), arrow, Span(to!!, Style.TO))
-            hasFrom && !hasTo -> listOf(Span(from!!, Style.FROM), arrow, Span("removed", Style.REMOVED))
+            !hasFrom && hasTo -> listOf(Span(tr("change|new"), Style.NEW), arrow, Span(to!!, Style.TO))
+            hasFrom && !hasTo -> listOf(Span(from!!, Style.FROM), arrow, Span(tr("change|removed"), Style.REMOVED))
             else -> listOf(Span(from ?: "", Style.FROM), arrow, Span(to ?: "", Style.TO))
         }
     }

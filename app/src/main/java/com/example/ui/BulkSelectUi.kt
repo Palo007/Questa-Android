@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entities.TagEntity
+import com.example.text.tr
+import com.example.text.trn
 import com.example.ui.theme.BorderLavender
 import com.example.ui.theme.PrimaryNeon
 import com.example.ui.theme.SurfaceDark
@@ -112,7 +114,7 @@ fun SelectionContextBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "$selectedCount selected",
+            trn("{n} selected", "{n} selected", selectedCount),
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             color = PrimaryNeon,
@@ -124,7 +126,7 @@ fun SelectionContextBar(
         ) {
             Icon(
                 if (allVisibleSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                contentDescription = if (allVisibleSelected) "Deselect all" else "Select all",
+                contentDescription = if (allVisibleSelected) tr("Deselect all") else tr("Select all"),
                 tint = PrimaryNeon,
             )
         }
@@ -132,7 +134,7 @@ fun SelectionContextBar(
             onClick = onClose,
             modifier = Modifier.testTag("selection_close"),
         ) {
-            Icon(Icons.Default.Close, contentDescription = "Exit selection mode", tint = TextPrimary)
+            Icon(Icons.Default.Close, contentDescription = tr("Exit selection mode"), tint = TextPrimary)
         }
     }
 }
@@ -167,21 +169,21 @@ fun BulkActionBar(
         ) {
             BulkBarAction(
                 icon = { Icon(Icons.Default.Label, contentDescription = null, tint = if (enabled) PrimaryNeon else TextSecondary) },
-                label = "Tags",
+                label = tr("Tags"),
                 enabled = enabled,
                 onClick = onTags,
                 testTag = "bulk_tags",
             )
             BulkBarAction(
                 icon = { Icon(Icons.Default.BarChart, contentDescription = null, tint = if (enabled) PrimaryNeon else TextSecondary) },
-                label = "Difficulty",
+                label = tr("Difficulty"),
                 enabled = enabled,
                 onClick = onDifficulty,
                 testTag = "bulk_difficulty",
             )
             BulkBarAction(
                 icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = if (enabled) PrimaryNeon else TextSecondary) },
-                label = "Delete",
+                label = tr("Delete"),
                 enabled = enabled,
                 onClick = onDelete,
                 testTag = "bulk_delete",
@@ -250,16 +252,16 @@ fun BulkTagSheet(
                 .testTag("bulk_tag_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Bulk edit tags", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
+            Text(tr("Bulk edit tags"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
             Text(
                 "+${addChosen.size}  \u2212${removeChosen.size}",
                 fontSize = 12.sp,
                 color = TextSecondary,
                 modifier = Modifier.testTag("bulk_tag_summary"),
             )
-            Text("Add", fontSize = 13.sp, color = TextSecondary)
+            Text(tr("Add"), fontSize = 13.sp, color = TextSecondary)
             if (model.addCandidates.isEmpty()) {
-                Text("Every selected task already has all tags.", fontSize = 12.sp, color = TextSecondary)
+                Text(tr("Every selected task already has all tags."), fontSize = 12.sp, color = TextSecondary)
             } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -277,9 +279,9 @@ fun BulkTagSheet(
                     }
                 }
             }
-            Text("Remove", fontSize = 13.sp, color = TextSecondary)
+            Text(tr("Remove"), fontSize = 13.sp, color = TextSecondary)
             if (model.removeCandidates.isEmpty()) {
-                Text("No tags on the selected tasks.", fontSize = 12.sp, color = TextSecondary)
+                Text(tr("No tags on the selected tasks."), fontSize = 12.sp, color = TextSecondary)
             } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -303,7 +305,7 @@ fun BulkTagSheet(
                 enabled = addChosen.isNotEmpty() || removeChosen.isNotEmpty(),
                 modifier = Modifier.align(Alignment.End).testTag("bulk_tag_apply"),
             ) {
-                Text("Apply", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
+                Text(tr("Apply"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
             }
         }
     }
@@ -362,8 +364,8 @@ fun BulkDifficultySheet(
                 .testTag("bulk_diff_sheet"),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Set difficulty", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
-            listOf("trivial" to "Trivial", "easy" to "Easy", "medium" to "Medium", "hard" to "Hard").forEach { (value, label) ->
+            Text(tr("Set difficulty"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PrimaryNeon)
+            listOf("trivial" to tr("difficulty|Trivial"), "easy" to tr("difficulty|Easy"), "medium" to tr("difficulty|Medium"), "hard" to tr("difficulty|Hard")).forEach { (value, label) ->
                 TextButton(
                     onClick = { onPick(value) },
                     modifier = Modifier.fillMaxWidth().testTag("bulk_diff_$value"),
@@ -394,14 +396,14 @@ fun BulkDeleteDialog(
         containerColor = SurfaceDark,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
-        title = { Text(if (count == 1) "Delete 1 task?" else "Delete $count tasks?") },
-        text = { Text("This change syncs.") },
+        title = { Text(trn("Delete {n} task?", "Delete {n} tasks?", count)) },
+        text = { Text(tr("This change syncs.")) },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
                 modifier = Modifier.testTag("bulk_delete_confirm"),
             ) {
-                Text("Delete", color = PrimaryNeon, fontWeight = FontWeight.Bold)
+                Text(tr("Delete"), color = PrimaryNeon, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -409,7 +411,7 @@ fun BulkDeleteDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("bulk_delete_cancel"),
             ) {
-                Text("Cancel", color = TextSecondary)
+                Text(tr("Cancel"), color = TextSecondary)
             }
         },
     )

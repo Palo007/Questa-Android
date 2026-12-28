@@ -1,5 +1,6 @@
 package com.example.launcher
 
+import com.example.text.tr
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -34,7 +35,7 @@ class QuickLogActivity : ComponentActivity() {
         val appCtx = applicationContext
         QuickLogRuntime.scope.launch {
             val msg = if (deps == null) {
-                if (habitId.isNullOrEmpty()) QuickLog.NO_HABIT else QuickLog.failed(title)
+                if (habitId.isNullOrEmpty()) tr(QuickLog.NO_HABIT) else QuickLog.failed(title)
             } else {
                 QuickLog.handleTap(habitId, title, dir, ts, tz, deps)
             }

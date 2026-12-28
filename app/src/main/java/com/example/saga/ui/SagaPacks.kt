@@ -489,8 +489,8 @@ private fun LanguageRow(stories: List<StoryRow>, speak: Speak, onPick: (String) 
         .sorted()
     val say = screenText()
     SagaCard(Modifier.testTag("saga_language")) {
-        Text(say("Story language"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-        SagaNote(say("For the stories and their screens, on this device only."))
+        Text(say("Language"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaNote(say("For the whole app and the stories, on this device only."))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -499,7 +499,7 @@ private fun LanguageRow(stories: List<StoryRow>, speak: Speak, onPick: (String) 
             (listOf("", PackLang.EN) + others).forEach { code ->
                 val selected = choice == code
                 val label = if (code.isEmpty()) say("Same as this device") else languageName(code)
-                val spoken = say("Story language: {language}", "language" to label)
+                val spoken = say("Language: {language}", "language" to label)
                 Text(
                     if (selected) "[$label]" else label,
                     color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,

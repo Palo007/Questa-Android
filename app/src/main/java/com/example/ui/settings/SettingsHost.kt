@@ -1,5 +1,7 @@
 package com.example.ui.settings
 
+import com.example.text.tr
+import com.example.data.sync.shownError
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -91,7 +93,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
             )
             vm.onSystemSettingsOpened()
         } catch (e: Exception) {
-            Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, tr("Error: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_SHORT).show()
         }
     }
     val prompt = remember { PermissionPrompt() }
@@ -126,14 +128,14 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
         pendingSave = null
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            saveFile(context, uri, "Backup Saved/Downloaded Successfully!", onSaved = { sections?.let { vm.onExported(it, shared = false) } }) {
+            saveFile(context, uri, tr("Backup Saved/Downloaded Successfully!"), onSaved = { sections?.let { vm.onExported(it, shared = false) } }) {
                 vm.exportText(sections ?: throw java.io.IOException("nothing was saved, please try again"))
             }
         }
     }
 
     val writeSafetyCopy: (Uri?) -> Unit = { uri ->
-        if (uri != null) scope.launch { saveFile(context, uri, "Safety copy saved") { vm.safetyCopyText() } }
+        if (uri != null) scope.launch { saveFile(context, uri, tr("Safety copy saved")) { vm.safetyCopyText() } }
     }
 
     val safetySaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), writeSafetyCopy)
@@ -144,7 +146,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
     val diagSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            saveFile(context, uri, "Downloaded!") {
+            saveFile(context, uri, tr("Downloaded!")) {
                 vm.diagnosticsExportText() ?: throw java.io.IOException("nothing was saved, please try again")
             }
         }
@@ -161,7 +163,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                     // WP-8.12-U1: Custom Tab in the app's task (fallback: plain browser).
                     OAuthBrowser.open(context, uri)
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, tr("Error: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -188,7 +190,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     } catch (e: Exception) {
-                        Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr("Error: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -201,7 +203,7 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, tr("Error: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -256,14 +258,14 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                     .testTag("export_options"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Export Backup", fontSize = 18.sp, color = OptiRootTokens.Ink)
-                OptiButton("Download / Save File", Kind.GHOST, Modifier.fillMaxWidth().testTag("export_save")) {
+                Text(tr("Export Backup"), fontSize = 18.sp, color = OptiRootTokens.Ink)
+                OptiButton(tr("Download / Save File"), Kind.GHOST, Modifier.fillMaxWidth().testTag("export_save")) {
                     exportSections = null
                     pendingSave = ArrayList(sections.map { it.key })
                     val name = if (ExportSections.isFull(sections)) "questa-backup" else "questa-partial"
                     saveLauncher.launch("$name-${state.nowMs}.json")
                 }
-                OptiButton("Share via App", Kind.GHOST, Modifier.fillMaxWidth().testTag("export_share")) {
+                OptiButton(tr("Share via App"), Kind.GHOST, Modifier.fillMaxWidth().testTag("export_share")) {
                     exportSections = null
                     scope.launch {
                         try {
@@ -277,16 +279,16 @@ fun SettingsHost(vm: SettingsViewModel, route: SettingsRoute?, onClose: () -> Un
                                 putExtra(Intent.EXTRA_SUBJECT, "Questa RPG Backup")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            context.startActivity(Intent.createChooser(share, "Share Backup File"))
+                            context.startActivity(Intent.createChooser(share, tr("Share Backup File")))
                             vm.onExported(sections, shared = true)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            Toast.makeText(context, "Share error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, tr("Share error: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-                OptiButton("Cancel", Kind.GHOST, Modifier.fillMaxWidth()) { exportSections = null }
+                OptiButton(tr("Cancel"), Kind.GHOST, Modifier.fillMaxWidth()) { exportSections = null }
             }
         }
     }
@@ -347,7 +349,7 @@ internal suspend fun saveFile(
         throw e
     } catch (e: Exception) {
         withContext(Dispatchers.IO) { deleteFailedSave(context, uri, begun) }
-        Toast.makeText(context, "Export Failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, tr("Export Failed: {error}", "error" to shownError(e.localizedMessage)), Toast.LENGTH_LONG).show()
         return@withContext
     }
     onSaved()

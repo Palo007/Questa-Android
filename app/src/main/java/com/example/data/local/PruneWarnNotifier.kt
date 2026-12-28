@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.text.tr
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -60,10 +61,9 @@ class AndroidPruneWarner(
 
         fun ensureChannel(ctx: Context) {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL) != null) return
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Data maintenance", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+            // Also for an existing channel, for its name in the app's language; the user's importance stays.
+            val importance = nm.getNotificationChannel(CHANNEL)?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Data maintenance"), importance))
         }
 
         /** False when the user blocked only the "Data maintenance" channel (importance NONE). */

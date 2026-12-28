@@ -153,6 +153,9 @@ import com.example.data.attachments.AttachmentDelta
 import com.example.data.attachments.AttachmentEditSession
 import com.example.ui.attachments.TaskAttachmentThumb
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.example.text.tr
+import com.example.text.trKey
+import com.example.text.trn
 
 val LocalFeedbacks = staticCompositionLocalOf<kotlinx.coroutines.flow.SharedFlow<FloatingFeedback>> { error("No feedbacks provided") }
 
@@ -309,7 +312,7 @@ fun DashboardScreen(
                     contentColor = Color.White,
                     modifier = Modifier.testTag("add_fab")
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Create New")
+                    Icon(Icons.Default.Add, contentDescription = tr("Create New"))
                 }
             }
         },
@@ -433,12 +436,12 @@ fun DashboardScreen(
                                         OutlinedTextField(
                                             value = searchQuery,
                                             onValueChange = { viewModel.setSearchQuery(it) },
-                                            placeholder = { Text("Search tasks...", fontSize = 13.sp) },
+                                            placeholder = { Text(tr("Search tasks..."), fontSize = 13.sp) },
                                             keyboardOptions = OptiKeyboard.Text,
                                             leadingIcon = {
                                                 Icon(
                                                     Icons.Default.Search,
-                                                    contentDescription = "Search",
+                                                    contentDescription = tr("Search"),
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             },
@@ -447,7 +450,7 @@ fun DashboardScreen(
                                                     IconButton(onClick = { viewModel.setSearchQuery("") }) {
                                                         Icon(
                                                             Icons.Default.Clear,
-                                                            contentDescription = "Clear search",
+                                                            contentDescription = tr("Clear search"),
                                                             modifier = Modifier.size(18.dp)
                                                         )
                                                     }
@@ -476,7 +479,7 @@ fun DashboardScreen(
                                     } else if (!selectionMode) {
                                         // If selectedTab == 3 (Rewards), we can show a title
                                         Text(
-                                            "Available Rewards",
+                                            tr("Available Rewards"),
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = PrimaryNeon,
@@ -510,7 +513,7 @@ fun DashboardScreen(
                                         ) {
                                             Icon(
                                                 Icons.Default.FilterList,
-                                                contentDescription = "Filter",
+                                                contentDescription = tr("Filter"),
                                                 tint = if (filterOpen || isFilterActive) PrimaryNeon else TextPrimary,
                                                 modifier = Modifier.size(22.dp)
                                             )
@@ -539,7 +542,7 @@ fun DashboardScreen(
                                     ) {
                                         Icon(
                                             Icons.Default.Sort,
-                                            contentDescription = "Sort",
+                                            contentDescription = tr("Sort"),
                                             tint = if (sortOpen || isSortActive) PrimaryNeon else TextPrimary,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -573,7 +576,7 @@ fun DashboardScreen(
                                         ) {
                                             Icon(
                                                 Icons.Default.SelectAll,
-                                                contentDescription = "Select tasks",
+                                                contentDescription = tr("Select tasks"),
                                                 tint = TextPrimary,
                                                 modifier = Modifier.size(22.dp)
                                             )
@@ -599,10 +602,10 @@ fun DashboardScreen(
                                                 0 -> { // Habits
                                                     val current = viewModel.habitFilter.collectAsState().value
                                                     val options = listOf(
-                                                        "all" to "All",
-                                                        "weak" to "Weak",
-                                                        "strong" to "Strong",
-                                                        "log" to "Log"
+                                                        "all" to tr("All"),
+                                                        "weak" to tr("Weak"),
+                                                        "strong" to tr("Strong"),
+                                                        "log" to tr("difficulty|Log")
                                                     )
                                                     options.forEach { (key, label) ->
                                                         FilterButton(
@@ -616,9 +619,9 @@ fun DashboardScreen(
                                                 1 -> { // Dailies
                                                     val current = viewModel.dailyFilter.collectAsState().value
                                                     val options = listOf(
-                                                        "all" to "All",
-                                                        "due" to "Due Today",
-                                                        "notdue" to "Not Due Today"
+                                                        "all" to tr("All"),
+                                                        "due" to tr("Due Today"),
+                                                        "notdue" to tr("Not Due Today")
                                                     )
                                                     options.forEach { (key, label) ->
                                                         FilterButton(
@@ -632,8 +635,8 @@ fun DashboardScreen(
                                                 2 -> { // Todos
                                                     val current = viewModel.todoFilter.collectAsState().value
                                                     val options = listOf(
-                                                        "active" to "Active Only",
-                                                        "all" to "All"
+                                                        "active" to tr("Active Only"),
+                                                        "all" to tr("All")
                                                     )
                                                     options.forEach { (key, label) ->
                                                         FilterButton(
@@ -654,7 +657,7 @@ fun DashboardScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                "Tags:",
+                                                tr("Tags:"),
                                                 fontSize = 11.sp,
                                                 color = TextSecondary,
                                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -670,7 +673,7 @@ fun DashboardScreen(
                                                     item {
                                                         val isSelected = selectedTag == "None"
                                                         TagFilterButton(
-                                                            label = "None",
+                                                            label = tr("tags|None"),
                                                             selected = isSelected,
                                                             color = TextSecondary,
                                                             onClick = {
@@ -696,7 +699,7 @@ fun DashboardScreen(
 
                                             if (selectedTag != null) {
                                                 Text(
-                                                    "clear",
+                                                    tr("tags|clear"),
                                                     fontSize = 12.sp,
                                                     color = TextSecondary,
                                                     modifier = Modifier
@@ -721,7 +724,7 @@ fun DashboardScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            "Sort:",
+                                            tr("Sort:"),
                                             fontSize = 11.sp,
                                             color = TextSecondary,
                                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -736,7 +739,7 @@ fun DashboardScreen(
 
                                         // Manual
                                         FilterButton(
-                                            label = "Manual",
+                                            label = tr("Manual"),
                                             selected = currentSort == "manual",
                                             onClick = {
                                                 when (selectedTab) {
@@ -753,7 +756,7 @@ fun DashboardScreen(
                                         val isCreatedActive = currentSort.startsWith("created-")
                                         val createdArrow = if (currentSort == "created-asc") " ↑" else if (currentSort == "created-desc") " ↓" else ""
                                         FilterButton(
-                                            label = "Created$createdArrow",
+                                            label = tr("Created") + createdArrow,
                                             selected = isCreatedActive,
                                             onClick = {
                                                 val next = if (currentSort == "created-desc") "created-asc" else "created-desc"
@@ -771,7 +774,7 @@ fun DashboardScreen(
                                         val isUpdatedActive = currentSort.startsWith("updated-")
                                         val updatedArrow = if (currentSort == "updated-asc") " ↑" else if (currentSort == "updated-desc") " ↓" else ""
                                         FilterButton(
-                                            label = "Updated$updatedArrow",
+                                            label = tr("Updated") + updatedArrow,
                                             selected = isUpdatedActive,
                                             onClick = {
                                                 val next = if (currentSort == "updated-desc") "updated-asc" else "updated-desc"
@@ -883,7 +886,7 @@ fun DashboardScreen(
                                     },
                                     rebirthCost = RpgEngine.rebirthCost(character.lvl),
                                     onRebirth = {
-                                        if (character.gold < RpgEngine.rebirthCost(character.lvl)) toastState.show("Not enough gold")
+                                        if (character.gold < RpgEngine.rebirthCost(character.lvl)) toastState.show(tr("Not enough gold"))
                                         else showRebirth = true
                                     },
                                     onEdit = { reward ->
@@ -1039,7 +1042,7 @@ fun DashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Text(
-                                "🎉 LEVEL UP! 🎉",
+                                tr("🎉 LEVEL UP! 🎉"),
                                 fontSize = 28.sp,
                                 fontWeight = FontWeight.Black,
                                 color = OptiRootTokens.Green,
@@ -1047,7 +1050,7 @@ fun DashboardScreen(
                             )
 
                             Text(
-                                "✨ LEVEL ${details.oldLvl} ➔ ${details.newLvl} ✨",
+                                tr("✨ LEVEL {old} ➔ {new} ✨", "old" to details.oldLvl, "new" to details.newLvl),
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PrimaryNeon,
@@ -1055,7 +1058,7 @@ fun DashboardScreen(
                             )
 
                             Text(
-                                "Your HP is fully restored. Continue your journey and conquer your tasks!",
+                                tr("Your HP is fully restored. Continue your journey and conquer your tasks!"),
                                 fontSize = 14.sp,
                                 color = TextPrimary,
                                 textAlign = TextAlign.Center,
@@ -1073,7 +1076,7 @@ fun DashboardScreen(
                                     .testTag("dismiss_levelup_button")
                             ) {
                                 Text(
-                                    "TO ADVENTURE!",
+                                    tr("TO ADVENTURE!"),
                                     color = Color.Black,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.sp
@@ -1274,7 +1277,7 @@ fun HabitsTabContent(
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
             icon = Icons.Default.Star,
-            text = "Create your first Habit! Habits can be scored positive (+) or negative (-) repeatedly throughout the day."
+            text = tr("Create your first Habit! Habits can be scored positive (+) or negative (-) repeatedly throughout the day.")
         )
     } else {
         var localData by remember { mutableStateOf(tasks) }
@@ -1374,13 +1377,13 @@ private fun LazyItemScope.GroupDragSlot(
 internal fun Modifier.moveActions(sortMode: String, selectionActive: Boolean = false, onMove: (up: Boolean) -> Unit): Modifier =
     if (sortMode != "manual" || selectionActive) this else this.semantics {
         customActions = listOf(
-            CustomAccessibilityAction(MOVE_UP_LABEL) { onMove(true); true },
-            CustomAccessibilityAction(MOVE_DOWN_LABEL) { onMove(false); true },
+            CustomAccessibilityAction(tr(MOVE_UP_LABEL)) { onMove(true); true },
+            CustomAccessibilityAction(tr(MOVE_DOWN_LABEL)) { onMove(false); true },
         )
     }
 
-const val MOVE_UP_LABEL = "Move up"
-const val MOVE_DOWN_LABEL = "Move down"
+val MOVE_UP_LABEL = trKey("Move up")
+val MOVE_DOWN_LABEL = trKey("Move down")
 
 @Composable
 fun HabitCardItem(
@@ -1420,7 +1423,7 @@ fun HabitCardItem(
             .gatedInput(LocalInputGated.current)
             .then(dragModifier)
             .optiCardSurface()
-            .then(if (selectionMode) Modifier.optiTap(label = "Toggle selection", skipAfterLift = true, onTap = onToggleSelect) else Modifier)
+            .then(if (selectionMode) Modifier.optiTap(label = tr("Toggle selection"), skipAfterLift = true, onTap = onToggleSelect) else Modifier)
             .testTag("habit_card_${task.id}")
     ) {
         Row(modifier = Modifier.fillMaxWidth().heightIn(min = cardRowMinHeight(prefs)).height(IntrinsicSize.Min)) {
@@ -1438,7 +1441,7 @@ fun HabitCardItem(
                 modifier = if (selectionMode) {
                     Modifier
                         .alpha(GestureSpec.GATED_CARD_ALPHA)
-                        .optiTap(label = "Toggle selection", onTap = onToggleSelect)
+                        .optiTap(label = tr("Toggle selection"), onTap = onToggleSelect)
                         .testTag("habit_up_${task.id}")
                 } else {
                     Modifier
@@ -1451,7 +1454,7 @@ fun HabitCardItem(
             CardBody(task, prefs, Modifier.weight(1f).optiTap(skipAfterLift = selectionMode, onTap = if (selectionMode) onToggleSelect else onEdit).testTag("habit_body_${task.id}"))
 
             Rail {
-                RailItem(task.difficulty, diffStyle(task.difficulty))
+                RailItem(difficultyBadge(task.difficulty), diffStyle(task.difficulty))
                 if (hasReminder(task)) BellItem()
                 habitCountLabel(task)?.let { RailItem(it, CountStyle, Modifier.testTag("habit_count_${task.id}")) }
             }
@@ -1468,7 +1471,7 @@ fun HabitCardItem(
                 modifier = if (selectionMode) {
                     Modifier
                         .alpha(GestureSpec.GATED_CARD_ALPHA)
-                        .optiTap(label = "Toggle selection", onTap = onToggleSelect)
+                        .optiTap(label = tr("Toggle selection"), onTap = onToggleSelect)
                         .testTag("habit_down_${task.id}")
                 } else {
                     Modifier
@@ -1559,7 +1562,7 @@ private fun CardBody(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            task.title.ifEmpty { "Untitled" },
+            task.title.ifEmpty { tr("Untitled") },
             fontSize = OptiDims.TITLE_SP.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (task.done || dim) OptiRootTokens.Muted else OptiRootTokens.Ink,
@@ -1617,7 +1620,7 @@ private fun SubFracButton(task: TaskEntity, expanded: Boolean, enabled: Boolean 
         // Opti `.subFrac onclick="toggleExpand"` (app.js:3182); it owns its
         // touch, so the card never lifts from it (app.js:5210).
         Modifier
-            .optiPress(enabled = enabled, label = if (expanded) "Collapse sub-tasks" else "Expand sub-tasks", onTap = onToggle)
+            .optiPress(enabled = enabled, label = if (expanded) tr("Collapse sub-tasks") else tr("Expand sub-tasks"), onTap = onToggle)
             .testTag("checklist_badge_${task.id}")
     )
 }
@@ -1646,7 +1649,7 @@ fun DailiesTabContent(
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
             icon = Icons.Default.Event,
-            text = "Create your first Daily! Dailies scheduled for today must be completed before midnight, otherwise you'll take damage."
+            text = tr("Create your first Daily! Dailies scheduled for today must be completed before midnight, otherwise you'll take damage.")
         )
     } else {
         var localData by remember { mutableStateOf(tasks) }
@@ -1736,7 +1739,7 @@ fun DailyCardItem(
             .gatedInput(LocalInputGated.current)
             .then(dragModifier)
             .optiCardSurface()
-            .then(if (selectionMode) Modifier.optiTap(label = "Toggle selection", skipAfterLift = true, onTap = onToggleSelect) else Modifier)
+            .then(if (selectionMode) Modifier.optiTap(label = tr("Toggle selection"), skipAfterLift = true, onTap = onToggleSelect) else Modifier)
             .testTag("daily_card_${task.id}")
     ) {
         Row(modifier = Modifier.fillMaxWidth().heightIn(min = cardRowMinHeight(prefs)).height(IntrinsicSize.Min)) {
@@ -1750,7 +1753,7 @@ fun DailyCardItem(
                 modifier = if (selectionMode) {
                     Modifier
                         .alpha(GestureSpec.GATED_CARD_ALPHA)
-                        .optiTap(label = "Toggle selection", onTap = onToggleSelect)
+                        .optiTap(label = tr("Toggle selection"), onTap = onToggleSelect)
                         .testTag("check_${task.id}")
                 } else {
                     Modifier.optiPress(onTap = { onToggleCheck(!task.done) }).testTag("check_${task.id}")
@@ -1767,11 +1770,11 @@ fun DailyCardItem(
             }
 
             Rail {
-                RailItem(task.difficulty, diffStyle(task.difficulty))
+                RailItem(difficultyBadge(task.difficulty), diffStyle(task.difficulty))
                 if (hasReminder(task)) BellItem()
                 // Display-only gate (prefs.showStreaks, default on), app.js:3162-3166.
-                if (prefs.showStreaks) RailItem("🔥 " + (task.streak ?: 0), StreakStyle, Modifier.testTag("streak_${task.id}"), label = "Streak " + (task.streak ?: 0))
-                if (notDue) nextDueWeekday(task.repeat, dow)?.let { RailItem("⏳ $it", NotDueStyle, Modifier.testTag("notdue_${task.id}"), label = "Next due $it") }
+                if (prefs.showStreaks) RailItem("🔥 " + (task.streak ?: 0), StreakStyle, Modifier.testTag("streak_${task.id}"), label = tr("Streak {n}", "n" to (task.streak ?: 0)))
+                if (notDue) nextDueWeekday(task.repeat, dow)?.let { RailItem("⏳ $it", NotDueStyle, Modifier.testTag("notdue_${task.id}"), label = tr("Next due {day}", "day" to it)) }
                 if (task.checklist.isNotEmpty()) SubFracButton(task, subtasksExpanded, enabled = !selectionMode) { subtasksExpanded = !subtasksExpanded }
             }
 
@@ -1845,10 +1848,10 @@ private fun InCardSubtaskList(
                         .semantics {
                             val at = order.indexOf(item.id)
                             customActions = listOfNotNull(
-                                if (at > 0) CustomAccessibilityAction(MOVE_UP_LABEL) {
+                                if (at > 0) CustomAccessibilityAction(tr(MOVE_UP_LABEL)) {
                                     order = order.toMutableList().apply { add(at - 1, removeAt(at)) }; onReorder(order); true
                                 } else null,
-                                if (at in 0 until order.size - 1) CustomAccessibilityAction(MOVE_DOWN_LABEL) {
+                                if (at in 0 until order.size - 1) CustomAccessibilityAction(tr(MOVE_DOWN_LABEL)) {
                                     order = order.toMutableList().apply { add(at + 1, removeAt(at)) }; onReorder(order); true
                                 } else null,
                             )
@@ -1907,7 +1910,7 @@ fun TodosTabContent(
     if (tasks.isEmpty()) {
         EmptyListPlaceholder(
             icon = Icons.Default.TaskAlt,
-            text = "Create your first Todo! Todos are one-off tasks. Completing them yields gold and experience, with zero penalty if left undone."
+            text = tr("Create your first Todo! Todos are one-off tasks. Completing them yields gold and experience, with zero penalty if left undone.")
         )
     } else {
         var localData by remember { mutableStateOf(tasks) }
@@ -1990,7 +1993,7 @@ fun TodoCardItem(
             .gatedInput(LocalInputGated.current)
             .then(dragModifier)
             .optiCardSurface()
-            .then(if (selectionMode) Modifier.optiTap(label = "Toggle selection", skipAfterLift = true, onTap = onToggleSelect) else Modifier)
+            .then(if (selectionMode) Modifier.optiTap(label = tr("Toggle selection"), skipAfterLift = true, onTap = onToggleSelect) else Modifier)
             .testTag("todo_card_${task.id}")
     ) {
         Row(modifier = Modifier.fillMaxWidth().heightIn(min = cardRowMinHeight(prefs)).height(IntrinsicSize.Min)) {
@@ -2004,7 +2007,7 @@ fun TodoCardItem(
                 modifier = if (selectionMode) {
                     Modifier
                         .alpha(GestureSpec.GATED_CARD_ALPHA)
-                        .optiTap(label = "Toggle selection", onTap = onToggleSelect)
+                        .optiTap(label = tr("Toggle selection"), onTap = onToggleSelect)
                         .testTag("check_${task.id}")
                 } else {
                     Modifier.optiPress(onTap = { onToggleCheck(!task.done) }).testTag("check_${task.id}")
@@ -2021,7 +2024,7 @@ fun TodoCardItem(
             }
 
             Rail {
-                RailItem(task.difficulty, diffStyle(task.difficulty))
+                RailItem(difficultyBadge(task.difficulty), diffStyle(task.difficulty))
                 if (hasReminder(task)) BellItem()
                 if (task.checklist.isNotEmpty()) SubFracButton(task, subtasksExpanded, enabled = !selectionMode) { subtasksExpanded = !subtasksExpanded }
             }
@@ -2079,11 +2082,11 @@ fun RewardsTabContent(
         modifier = Modifier.fillMaxSize().reorderable(state)
     ) {
         item {
-            ColTitleWithHint("Shop", "Built-in items. Drink a potion to recover HP before a death wipes your gold and level.", top = 8)
+            ColTitleWithHint(tr("Shop"), tr("Built-in items. Drink a potion to recover HP before a death wipes your gold and level."), top = 8)
         }
         item {
             RewardCardItem(
-                reward = RewardEntity(id = "health_potion", title = "Health Potion", notes = "Restore 15 HP.", cost = 25.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
+                reward = RewardEntity(id = "health_potion", title = trKey("Health Potion"), notes = trKey("Restore 15 HP."), cost = 25.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
                 onBuy = { onBuyPotion(false) },
                 onEdit = {},
                 sortMode = "none",
@@ -2092,7 +2095,7 @@ fun RewardsTabContent(
         }
         item {
             RewardCardItem(
-                reward = RewardEntity(id = "big_potion", title = "Greater Potion", notes = "Fully restore HP.", cost = 60.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
+                reward = RewardEntity(id = "big_potion", title = trKey("Greater Potion"), notes = trKey("Fully restore HP."), cost = 60.0, createdAt = 0L, updatedAt = 0L), // WP-8.23: display-only, never stored
                 onBuy = { onBuyPotion(true) },
                 onEdit = {},
                 sortMode = "none",
@@ -2101,7 +2104,7 @@ fun RewardsTabContent(
         }
         item {
             RewardCardItem(
-                reward = RewardEntity(id = "rebirth", title = RpgEngine.Rebirth.TITLE, notes = RpgEngine.Rebirth.DESC, cost = rebirthCost, createdAt = 0L, updatedAt = 0L), // display-only, never stored
+                reward = RewardEntity(id = "rebirth", title = trKey("Orb of Rebirth"), notes = trKey("Start again at level 1 with a new class. Free from level 50."), cost = rebirthCost, createdAt = 0L, updatedAt = 0L), // display-only, never stored
                 onBuy = onRebirth,
                 onEdit = {},
                 sortMode = "none",
@@ -2109,14 +2112,14 @@ fun RewardsTabContent(
             )
         }
         item {
-            ColTitleWithHint("Your Rewards", "Spend gold on real-life rewards you define yourself.", top = 16)
+            ColTitleWithHint(tr("Your Rewards"), tr("Spend gold on real-life rewards you define yourself."), top = 16)
         }
 
         if (localData.isEmpty()) {
             item(key = EMPTY_ROW) {
                 // Opti `.empty` (index.html:511).
                 Text(
-                    "No rewards yet. Create one to spend your gold on.",
+                    tr("No rewards yet. Create one to spend your gold on."),
                     fontSize = 13.sp,
                     color = OptiRootTokens.Muted,
                     fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
@@ -2190,7 +2193,7 @@ fun RewardCardItem(
                     .width(OptiDims.CHECK_W.dp)
                     .fillMaxHeight()
                     .background(if (shopIcon != null) Color(0x1FF74E52) else Color.Transparent)
-                    .optiPress(label = "Buy", onTap = onBuy)
+                    .optiPress(label = tr("verb|Buy"), onTap = onBuy)
                     .testTag("buy_reward_button")
                     .drawBehind {
                         val x = size.width - 0.5.dp.toPx()
@@ -2210,7 +2213,8 @@ fun RewardCardItem(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    reward.title,
+                    // A shop item is stored and compared in English; what the user made is never translated.
+                    if (shopIcon != null) tr(reward.title) else reward.title,
                     fontSize = OptiDims.TITLE_SP.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = OptiRootTokens.Ink,
@@ -2221,8 +2225,8 @@ fun RewardCardItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OptiDims.META_GAP.dp)
                 ) {
-                    Pill(if (shopIcon != null && reward.cost == 0.0) "Free" else jsNum(reward.cost) + " gold")
-                    if (shopIcon != null) Text(reward.notes, fontSize = OptiDims.META_SP.sp, color = OptiRootTokens.Muted)
+                    Pill(if (shopIcon != null && reward.cost == 0.0) tr("price|Free") else trn("{n} gold", "{n} gold", reward.cost.toInt(), "n" to jsNum(reward.cost)))
+                    if (shopIcon != null) Text(tr(reward.notes), fontSize = OptiDims.META_SP.sp, color = OptiRootTokens.Muted)
                     else if (reward.notes.isNotEmpty()) Text("📝", fontSize = OptiDims.META_SP.sp)
                 }
             }
@@ -2343,7 +2347,7 @@ private fun RewardBurstAnim(burst: MainViewModel.RewardBurst, onComplete: (MainV
             Text(burst.text, style = textStyle, color = OptiRootTokens.Muted)
         } else {
             if (burst.xp > 0) Text("+${burst.xp} XP", style = textStyle, color = OptiRootTokens.Green)
-            if (burst.gold > 0.0) Text("+${fmtGold(burst.gold)} GP", style = textStyle, color = OptiRootTokens.Gold)
+            if (burst.gold > 0.0) Text(tr("+{gold} GP", "gold" to fmtGold(burst.gold)), style = textStyle, color = OptiRootTokens.Gold)
         }
     }
 }
@@ -2399,10 +2403,20 @@ data class EditSheetDraft(
 
 fun isEditSheetDirty(initial: EditSheetDraft, current: EditSheetDraft): Boolean = initial != current
 
+/** The card's difficulty badge: the stored word in the language of the app. */
+private fun difficultyBadge(difficulty: String): String = when (difficulty) {
+    "trivial" -> tr("difficulty|Trivial")
+    "easy" -> tr("difficulty|Easy")
+    "medium" -> tr("difficulty|Medium")
+    "hard" -> tr("difficulty|Hard")
+    "log" -> tr("difficulty|Log")
+    else -> difficulty
+}
+
 /** Difficulty buttons for the edit sheet. PWA app.js:6275: `log` is offered only for habits. */
 fun difficultyOptions(type: String): List<Pair<String, String>> {
-    val base = listOf("trivial" to "Trivial", "easy" to "Easy", "medium" to "Med", "hard" to "Hard")
-    return if (type == "habit") base + ("log" to "Log") else base
+    val base = listOf("trivial" to tr("difficulty|Trivial"), "easy" to tr("difficulty|Easy"), "medium" to tr("difficulty|Med"), "hard" to tr("difficulty|Hard"))
+    return if (type == "habit") base + ("log" to tr("difficulty|Log")) else base
 }
 
 /**
@@ -2443,7 +2457,7 @@ fun RewardCreatorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    if (existing != null) "Edit Reward" else "Create Custom Reward",
+                    if (existing != null) tr("Edit Reward") else tr("Create Custom Reward"),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = PrimaryNeon
@@ -2452,7 +2466,7 @@ fun RewardCreatorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Reward Name") },
+                    label = { Text(tr("Reward Name")) },
                     // WP-8.16-R1: Opti #rTitle is a one-line <input> (app.js:6421).
                     singleLine = true,
                     keyboardOptions = OptiKeyboard.Text,
@@ -2470,9 +2484,9 @@ fun RewardCreatorDialog(
                 OutlinedTextField(
                     value = costText,
                     onValueChange = { costText = it; costRefused = false },
-                    label = { Text("Gold Cost 🪙") },
+                    label = { Text(tr("Gold Cost 🪙")) },
                     isError = costRefused,
-                    supportingText = if (costRefused) { { Text("The cost must be a number") } } else null,
+                    supportingText = if (costRefused) { { Text(tr("The cost must be a number")) } } else null,
                     singleLine = true,
                     keyboardOptions = OptiKeyboard.Decimal,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -2489,7 +2503,7 @@ fun RewardCreatorDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notes (optional)") },
+                    label = { Text(tr("Notes (optional)")) },
                     keyboardOptions = OptiKeyboard.Text,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = PrimaryNeon,
@@ -2511,14 +2525,14 @@ fun RewardCreatorDialog(
                                 .weight(1f)
                                 .testTag("delete_reward_button")
                         ) {
-                            Text("Delete", color = Color(0xFFF74E52))
+                            Text(tr("Delete"), color = Color(0xFFF74E52))
                         }
                     }
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cancel", color = TextSecondary)
+                        Text(tr("Cancel"), color = TextSecondary)
                     }
                     Button(
                         onClick = {
@@ -2533,7 +2547,7 @@ fun RewardCreatorDialog(
                             .weight(1f)
                             .testTag("save_reward_button")
                     ) {
-                        Text(if (existing != null) "Save" else "Create")
+                        Text(if (existing != null) tr("Save") else tr("Create"))
                     }
                 }
             }

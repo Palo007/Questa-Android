@@ -32,6 +32,7 @@ import com.example.saga.shared.LANTERN_CONTENT
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.activePack
 import com.example.saga.shared.pack
+import com.example.text.tr
 import com.example.ui.SAVE_FAILED_TOAST
 import com.example.ui.settings.deleteFailedSave
 import com.example.ui.settings.saveFile
@@ -238,7 +239,7 @@ class SagaViewModel(
     /** The Orb of Rebirth from the shop: also while the game is switched off. [tell] gets what to tell the user. */
     fun rebirth(cls: String, tell: (String) -> Unit) {
         viewModelScope.launch {
-            var said = SAVE_FAILED_TOAST
+            var said = tr(SAVE_FAILED_TOAST)
             guard("the rebirth") {
                 // Finished also when the app is closed in the middle, like every purchase.
                 said = withContext(NonCancellable + Dispatchers.Default) { shared.get().rebirth(cls) }

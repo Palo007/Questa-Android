@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import com.example.text.tr
+import com.example.text.trn
+
 /**
  * CR-KT-018: the header sync badge read-model. Pure port of Opti `syncStatusFrom` (app.js:7428-7443),
  * the `updateSyncBadge` priority (app.js:7473-7495) and `staleSyncLabel` / `_agoText`
@@ -35,9 +38,9 @@ data class SyncBadgeState(val mode: SyncBadgeMode, val lastSyncAt: Long?, val la
 }
 
 object SyncBadgeTexts {
-    const val ERROR = "Sync problem. Tap to see details."
-    const val UNSYNCED = "Not synced yet. Your latest changes are only on this device."
-    const val NEVER = "Never synced"
+    val ERROR: String get() = tr("Sync problem. Tap to see details.")
+    val UNSYNCED: String get() = tr("Not synced yet. Your latest changes are only on this device.")
+    val NEVER: String get() = tr("Never synced")
 }
 
 /**
@@ -69,17 +72,17 @@ fun syncBadgeFrom(
 fun staleSyncLabel(lastSyncAt: Long?, nowMs: Long): String {
     if (lastSyncAt == null || lastSyncAt == 0L) return SyncBadgeTexts.NEVER
     if (nowMs - lastSyncAt <= SYNC_STALE_MS) return ""
-    return "Last synced " + agoText(lastSyncAt, nowMs)
+    return agoText(lastSyncAt, nowMs)
 }
 
-/** Opti `_agoText` (app.js:7444-7450): floor at each unit, singular at 1. */
+/** Opti "Last synced " + `_agoText` (app.js:7444-7450): floor at each unit, singular at 1. Whole sentences, to translate. */
 private fun agoText(ts: Long, nowMs: Long): String {
     val s = maxOf(0L, Math.floorDiv(nowMs - ts, 1000L))
-    if (s < 60) return "just now"
+    if (s < 60) return tr("Last synced just now")
     val m = s / 60
-    if (m < 60) return m.toString() + (if (m == 1L) " minute" else " minutes") + " ago"
+    if (m < 60) return trn("Last synced {n} minute ago", "Last synced {n} minutes ago", m.toInt())
     val h = m / 60
-    if (h < 24) return h.toString() + (if (h == 1L) " hour" else " hours") + " ago"
+    if (h < 24) return trn("Last synced {n} hour ago", "Last synced {n} hours ago", h.toInt())
     val d = h / 24
-    return d.toString() + (if (d == 1L) " day" else " days") + " ago"
+    return trn("Last synced {n} day ago", "Last synced {n} days ago", d.toInt())
 }

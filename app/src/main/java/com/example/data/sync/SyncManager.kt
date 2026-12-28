@@ -1,5 +1,7 @@
 package com.example.data.sync
 
+import com.example.text.trn
+import com.example.text.tr
 import android.content.Context
 import android.net.Uri
 import com.example.data.clock.StartupBarrier
@@ -154,7 +156,7 @@ class SyncManager(
             syncDataStore.clearOAuthVerifier()
             dropboxOAuth.revoke(tokens.accessToken)
             // KT-61 (fix plan P9): say why, so a refusal does not look like a cancelled login.
-            lastConnectRefusal = CONNECT_REFUSED_MESSAGE
+            lastConnectRefusal = shownError(CONNECT_REFUSED_MESSAGE)
             syncDataStore.saveSyncStatus(CONNECT_REFUSED_MESSAGE)
             return false
         }
@@ -355,7 +357,7 @@ class SyncManager(
             "Not connected: this test build is locked, so it cannot touch real data. Your Dropbox is fine. See \"Test builds\" in the README."
         /** Shown when a connect with a code could not finish; [reason] is never a token or code. */
         fun connectFailedMessage(reason: String?): String =
-            "Dropbox connect failed (${reason ?: "unknown error"}). Try again."
+            tr("Dropbox connect failed ({reason}). Try again.", "reason" to (reason?.let(::shownError) ?: tr("unknown error")))
 
         /** Logcat tag for the connect flow (no tokens, codes or ids are logged). */
         const val AUTH_TAG = "QuestaAuth"
@@ -1400,3 +1402,79 @@ private val COLUMN_KEYS = setOf("kind", "taskType", "taskId", "taskTitle")
 
 private fun EventLogEntity.legacyDedupKey(): String =
     "$timestamp|$kind|$taskId|$taskType|$value|$cost|$streak|$damage|$direction|$reps|$taskTitle"
+
+private val TIER_FAILED = Regex("^(fourHour|daily|weekly|monthly) backup failed: ([\\s\\S]*)")
+private val BLOCKED = Regex("^Sync blocked: (\\d+) month file\\(s\\) would shrink\\. Use \"Force Push Events\" in Settings to override\\.$")
+
+/**
+ * A sync, backup or export message in the app's language, for the screen. The messages are stored, logged and
+ * compared in English; one that is not known here (a technical one) is shown as it is.
+ */
+fun shownError(message: String?): String {
+    val msg = message.toString()
+    fun after(prefix: String) = shownError(msg.removePrefix(prefix))
+    TIER_FAILED.find(msg)?.let {
+        val error = shownError(it.groupValues[2])
+        return when (it.groupValues[1]) {
+            "fourHour" -> tr("fourHour backup failed: {error}", "error" to error)
+            "daily" -> tr("daily backup failed: {error}", "error" to error)
+            "weekly" -> tr("weekly backup failed: {error}", "error" to error)
+            else -> tr("monthly backup failed: {error}", "error" to error)
+        }
+    }
+    BLOCKED.find(msg)?.let {
+        return trn(
+            "Sync blocked: {n} month file(s) would shrink. Use \"Force Push Events\" in Settings to override.",
+            "Sync blocked: {n} month file(s) would shrink. Use \"Force Push Events\" in Settings to override.",
+            it.groupValues[1].toIntOrNull() ?: 0,
+        )
+    }
+    return when {
+        msg == SyncManager.FIRST_CONNECT_MESSAGE -> tr("Dropbox already has data: choose Pull or Push first")
+        msg == SyncManager.STARTUP_FAILED_MESSAGE -> tr("Questa could not finish starting. Close the app and open it again.")
+        msg == SyncManager.LOGIN_UNREADABLE_MESSAGE -> tr("The Dropbox login can't be read. Disconnect and connect Dropbox again.")
+        msg == SyncManager.LINK_CHANGED_MESSAGE -> tr("Dropbox was disconnected during the sync")
+        msg == SyncManager.MERGE_INVALID_MESSAGE -> tr("merge produced invalid state; sync aborted")
+        msg == SyncManager.BASE_WRITE_FAILED_MESSAGE -> tr("base snapshot write failed — sync degraded")
+        msg == SyncManager.CONFLICT_MESSAGE -> tr("sync conflict — retry later")
+        msg == SyncManager.INTERLOCK_REFUSED_MESSAGE -> tr("Sync is locked in this test build, so it cannot touch real data. Nothing was sent. See \"Test builds\" in the README.")
+        msg == SyncManager.CONNECT_REFUSED_MESSAGE -> tr("Not connected: this test build is locked, so it cannot touch real data. Your Dropbox is fine. See \"Test builds\" in the README.")
+        msg == "A sync round is already running" -> tr("A sync round is already running")
+        msg == ForceOpsEngine.NOTHING_TO_PULL -> tr("nothing in Dropbox yet to pull")
+        msg == ForceOpsEngine.PULL_CORRUPT -> tr("remote corrupt — force pull aborted, local data untouched")
+        msg == ForceOpsEngine.NOT_LINKED_MESSAGE -> tr("Dropbox is not linked or token is invalid")
+        msg == NEWER_DATA_MESSAGE -> tr("Dropbox data was written by a newer Questa. Update this device.")
+        msg == "remote corrupt: empty body" -> tr("remote corrupt: empty body")
+        msg == "remote corrupt: not a JSON object" -> tr("remote corrupt: not a JSON object")
+        msg == "remote corrupt: state is not an object" -> tr("remote corrupt: state is not an object")
+        msg == "force push failed: sync conflict" -> tr("force push failed: sync conflict")
+        msg.startsWith("force push failed: ") -> tr("force push failed: {error}", "error" to after("force push failed: "))
+        msg.startsWith("force pull failed: ") -> tr("force pull failed: {error}", "error" to after("force pull failed: "))
+        msg.startsWith("event force push failed: ") -> tr("event force push failed: {error}", "error" to after("event force push failed: "))
+        msg == "event force push is not available" -> tr("event force push is not available")
+        msg.startsWith("event sync failed: ") -> tr("event sync failed: {error}", "error" to after("event sync failed: "))
+        msg == "old event files could not be deleted" -> tr("old event files could not be deleted")
+        msg == "first connect failed: could not read Dropbox" -> tr("first connect failed: could not read Dropbox")
+        msg.startsWith("download failed: 0 network error: ") -> tr("download failed: 0 network error: {error}", "error" to msg.removePrefix("download failed: 0 network error: "))
+        msg.startsWith("upload failed: 0 network error: ") -> tr("upload failed: 0 network error: {error}", "error" to msg.removePrefix("upload failed: 0 network error: "))
+        msg == "upload failed: conflict" -> tr("upload failed: conflict")
+        msg.startsWith("download failed: ") -> tr("download failed: {error}", "error" to msg.removePrefix("download failed: "))
+        msg.startsWith("upload failed: ") -> tr("upload failed: {error}", "error" to msg.removePrefix("upload failed: "))
+        msg.startsWith("backup failed: ") -> tr("backup failed: {error}", "error" to after("backup failed: "))
+        msg == "Dropbox backup upload failed: 409" -> tr("Dropbox backup upload failed: 409")
+        msg == "list failed" -> tr("list failed")
+        msg.startsWith("delete failed: ") -> tr("delete failed: {error}", "error" to msg.removePrefix("delete failed: "))
+        msg == "token exchange failed: network error" -> tr("token exchange failed: network error")
+        msg.startsWith("token exchange failed: ") -> tr("token exchange failed: {status}", "status" to msg.removePrefix("token exchange failed: "))
+        msg == "could not save the login" -> tr("could not save the login")
+        msg == "The safety copy could not be saved" -> tr("The safety copy could not be saved")
+        msg == "Choose the safety copy again" -> tr("Choose the safety copy again")
+        msg == "The file could not be opened" -> tr("The file could not be opened")
+        msg == "nothing was saved, please try again" -> tr("nothing was saved, please try again")
+        msg == "There is no Lantern Road game to export." -> tr("There is no Lantern Road game to export.")
+        msg == "The Lantern Road could not be erased on this device. Restart the app and reset again." ->
+            tr("The Lantern Road could not be erased on this device. Restart the app and reset again.")
+        msg == "some old pictures or safety copies could not be deleted" -> tr("some old pictures or safety copies could not be deleted")
+        else -> msg
+    }
+}

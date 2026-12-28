@@ -1,5 +1,8 @@
 package com.example.data.local
 
+import com.example.text.tr
+import com.example.text.AppText
+import android.text.format.DateFormat
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
@@ -141,23 +144,27 @@ data class PruneNotice(val startAt: Long, val boundary: Long?)
 /** In-app banner: [pending] = queued, shown for the first time now; else [notice]. */
 data class PruneBanner(val pending: PendingBanner?, val notice: PruneNotice?)
 
-/** The user-facing strings (English). */
+/** The user-facing strings. */
 object PruneWarnText {
-    const val ACTION = "Back up now"
-    const val BODY = "Activity older than 18 months (or beyond 200,000 entries) is removed to keep the app fast. Back up now to keep a copy."
+    val ACTION: String get() = tr("Back up now")
+    val BODY: String get() = tr("Activity older than 18 months (or beyond 200,000 entries) is removed to keep the app fast. Back up now to keep a copy.")
     private val DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-    private fun d(ms: Long, zone: ZoneId) = DATE.format(Instant.ofEpochMilli(ms).atZone(zone))
+    private fun d(ms: Long, zone: ZoneId): String {
+        val format = if (AppText.lang == "en") DATE
+        else DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(AppText.locale, "dMMMy"), AppText.locale)
+        return format.format(Instant.ofEpochMilli(ms).atZone(zone))
+    }
 
     fun title(n: PruneNotice, zone: ZoneId = ZoneId.systemDefault()): String =
-        if (n.boundary != null) "Old activity from before ${d(n.boundary, zone)} will be deleted, starting ${d(n.startAt, zone)}."
-        else "The oldest activity will be deleted to stay under 200,000 entries, starting ${d(n.startAt, zone)}."
+        if (n.boundary != null) tr("Old activity from before {date} will be deleted, starting {start}.", "date" to d(n.boundary, zone), "start" to d(n.startAt, zone))
+        else tr("The oldest activity will be deleted to stay under 200,000 entries, starting {start}.", "start" to d(n.startAt, zone))
 
     /** After the start date the banner says the deletion is under way. */
     fun bannerTitle(n: PruneNotice, now: Long, zone: ZoneId = ZoneId.systemDefault()): String = when {
         now < n.startAt -> title(n, zone)
-        n.boundary != null -> "Old activity from before ${d(n.boundary, zone)} is being deleted."
-        else -> "The oldest activity will be deleted soon."
+        n.boundary != null -> tr("Old activity from before {date} is being deleted.", "date" to d(n.boundary, zone))
+        else -> tr("The oldest activity will be deleted soon.")
     }
 }
 

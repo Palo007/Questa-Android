@@ -33,6 +33,7 @@ import com.example.data.sync.merge.CharTiebreak
 import androidx.room.withTransaction
 import com.example.data.clock.DayStamp
 import com.example.data.local.dao.CronInputs
+import com.example.text.tr
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
@@ -728,7 +729,7 @@ class RpgRepository(
         val char = getCharacterSync()
 
         val updatedChar = RpgEngine.buyReward(char, reward.cost, hlcClock.now()) ?: run {
-            say(if (reward.cost.isFinite() && reward.cost >= 0) "Not enough gold" else "That reward has an invalid cost")
+            say(if (reward.cost.isFinite() && reward.cost >= 0) tr("Not enough gold") else tr("That reward has an invalid cost"))
             return false
         }
         insertCharacter(newerThanMark(updatedChar))
@@ -739,7 +740,7 @@ class RpgRepository(
             taskTitle = reward.title,
             cost = reward.cost
         ))
-        say("Bought: " + reward.title)
+        say(tr("Bought: {item}", "item" to reward.title))
         return true
     }
 
@@ -754,7 +755,7 @@ class RpgRepository(
         val item = RpgEngine.SHOP_ITEMS.firstOrNull { it.id == type } ?: return false
         val char = getCharacterSync()
         val updatedChar = RpgEngine.buyPotion(char, type, hlcClock.now()) ?: run {
-            say(if (char.hp >= char.maxHp) "Already at full HP" else "Not enough gold")
+            say(if (char.hp >= char.maxHp) tr("Already at full HP") else tr("Not enough gold"))
             return false
         }
         insertCharacter(newerThanMark(updatedChar))
@@ -767,13 +768,13 @@ class RpgRepository(
                 put("effect", kotlinx.serialization.json.JsonPrimitive(item.desc))
             }.toString()
         ))
-        say(if (type == "potion") "+15 HP" else "HP fully restored")
+        say(if (type == "potion") "+15 HP" else tr("HP fully restored"))
         return true
     }
 
     /** The Orb of Rebirth for the character alone (the story: `SagaRepository.rebirth`): done or not, and what to tell the user. */
     suspend fun rebirth(cls: String): Pair<Boolean, String> {
-        var said = "Reborn: level 1, $cls"
+        var said = tr("Reborn: level 1, {cls}", "cls" to tr(cls))
         val done = userEdit { rebirthIn(cls) { said = it } }
         return done to said
     }
@@ -781,7 +782,7 @@ class RpgRepository(
     private suspend fun rebirthIn(cls: String, say: (String) -> Unit): Boolean {
         val char = getCharacterSync()
         RpgEngine.rebirthRefused(char, cls)?.let {
-            say(it)
+            say(tr(it))
             return false
         }
         insertCharacter(newerThanMark(RpgEngine.rebirth(char, cls, hlcClock.now())))

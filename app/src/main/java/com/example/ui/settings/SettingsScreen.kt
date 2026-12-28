@@ -64,11 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.collectAsState
 import com.example.launcher.QuickLogStatus
 import com.example.data.sync.FirstConnectChoice
 import com.example.data.sync.FirstConnectPreview
@@ -76,6 +78,10 @@ import com.example.data.sync.ImportMode
 import com.example.data.sync.SafetyCopies
 import com.example.data.sync.Section
 import com.example.data.sync.backup.BkTier
+import com.example.saga.SagaPrefs
+import com.example.text.AppText
+import com.example.text.tr
+import com.example.text.trn
 import com.example.ui.theme.OptiRootTokens
 import java.text.DateFormat
 import java.util.Date
@@ -149,8 +155,8 @@ private val BackupErrorOrange = Color(0xFFF7A24E) // Opti lastBackupError #f7a24
 
 /** Opti `d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour, minute})`. */
 internal fun localDateTime(ms: Long): String =
-    DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ms)) + " " +
-        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))
+    DateFormat.getDateInstance(DateFormat.SHORT, AppText.locale).format(Date(ms)) + " " +
+        DateFormat.getTimeInstance(DateFormat.SHORT, AppText.locale).format(Date(ms))
 
 /**
  * WP-8.14: Opti's Settings sheet (`openSettings()`, app.js:6487-6619 at 7d5d4f3), in Opti's order:
@@ -178,10 +184,10 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Settings", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+            Text(tr("Settings"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             // Opti .settingsHead .btn: width 33%, padding 8px 10px, 13px.
             OptiButton(
-                "Close", Kind.PRIMARY, Modifier.fillMaxWidth(0.33f).testTag("settings_close"),
+                tr("Close"), Kind.PRIMARY, Modifier.fillMaxWidth(0.33f).testTag("settings_close"),
                 padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) { actions.close() }
         }
@@ -190,13 +196,13 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
         ToggleSetting(AppearanceTexts.PAUSE_LABEL, AppearanceTexts.PAUSE_DESC, state.paused, "toggle_pause") { actions.setPaused(it) }
         // Opti .catBtnRow: wrap, gap 10px; .catBtn flex 1 1 30%, min-width 140px.
         OptiFlexRow(Modifier.fillMaxWidth().testTag("cat_row"), basis = 0.3f, gap = 10.dp, minItemWidth = 140.dp) {
-            CatButton("🎨", "Appearance", "cat_appearance") { actions.openCategory("appearance") }
-            CatButton("⚙️", "Interaction", "cat_interaction") { actions.openCategory("interaction") }
-            CatButton("📋", "Activity Feed", "cat_activityFeed") { actions.openCategory("activityFeed") }
+            CatButton("🎨", tr("Appearance"), "cat_appearance") { actions.openCategory("appearance") }
+            CatButton("⚙️", tr("Interaction"), "cat_interaction") { actions.openCategory("interaction") }
+            CatButton("📋", tr("Activity Feed"), "cat_activityFeed") { actions.openCategory("activityFeed") }
         }
 
         Column(Modifier.bringIntoViewRequester(syncBlock)) {
-            ColTitle("Sync", "Sync\n" + SettingsTexts.SYNC_TIP)
+            ColTitle(tr("Sync"), tr("Sync") + "\n" + SettingsTexts.SYNC_TIP)
         }
         // WP-8.22-B: Bubblewrap SettingsActivity.kt:115-121 status lines, first in the block.
         Text(QuickLogStatus.dropbox(state.connected, state.authState), fontSize = 12.sp, color = OptiRootTokens.Ink, modifier = Modifier.testTag("dropbox_status_row"))
@@ -206,9 +212,9 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
         }
         if (state.appKey.isEmpty()) {
             // No app key stored: connecting cannot work yet, so offer the key setup instead.
-            SettingRow("Dropbox app key", "Set up", "app_key_setup_row") { actions.openAppKeyDialog() }
+            SettingRow(tr("Dropbox app key"), tr("Set up"), "app_key_setup_row") { actions.openAppKeyDialog() }
         } else {
-            SettingRow("Dropbox app key", state.appKey, "app_key_row") { actions.openAppKeyDialog() }
+            SettingRow(tr("Dropbox app key"), state.appKey, "app_key_row") { actions.openAppKeyDialog() }
             Text(APP_KEY_WARNING, fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("app_key_warning"))
         }
         // The Connect and linked rows show only once a key is stored.
@@ -219,27 +225,27 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
             }
             // Opti: a .settingsRow with inline `display:flex; gap:8px` and `flex:1` buttons (one line).
             OptiFlexRow(Modifier.fillMaxWidth().testTag("connect_row")) {
-                OptiButton("Connect Dropbox", Kind.GHOST, Modifier.testTag("connect_dropbox"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.connect() }
-                OptiButton("Connect & Force Push", Kind.DANGER, Modifier.testTag("connect_force_push"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestConnectForForcePush() }
+                OptiButton(tr("Connect Dropbox"), Kind.GHOST, Modifier.testTag("connect_dropbox"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.connect() }
+                OptiButton(tr("Connect & Force Push"), Kind.DANGER, Modifier.testTag("connect_force_push"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestConnectForForcePush() }
             }
         } else {
             ConnectedBlock(state, actions)
         }
 
         Column(Modifier.bringIntoViewRequester(backupBlock)) {
-            ColTitle("Backup & transfer", "Backup & transfer\n" + SettingsTexts.BACKUP_TIP)
+            ColTitle(tr("Backup & transfer"), tr("Backup & transfer") + "\n" + SettingsTexts.BACKUP_TIP)
         }
         OptiFlexRow(Modifier.fillMaxWidth().testTag("backup_row"), basis = 0.5f) {
-            OptiButton("Export", Kind.GHOST, Modifier.testTag("export_backup_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.openExportPicker() }
-            OptiButton("Import", Kind.GHOST, Modifier.testTag("import_backup_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.openImportPicker() }
+            OptiButton(tr("Export"), Kind.GHOST, Modifier.testTag("export_backup_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.openExportPicker() }
+            OptiButton(tr("Import"), Kind.GHOST, Modifier.testTag("import_backup_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.openImportPicker() }
         }
         Text(
-            "Last export: " + (if (state.lastExportTs > 0) localDateTime(state.lastExportTs) else "None"),
+            if (state.lastExportTs > 0) tr("Last export: {time}", "time" to localDateTime(state.lastExportTs)) else tr("Last export: None"),
             fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("last_export_row")
         )
         state.safetyCopies.firstOrNull()?.let { c ->
             Text(SettingsTexts.safetyCopyLine(localDateTime(c.savedAt), c.ofDropbox), fontSize = 11.sp, color = OptiRootTokens.Muted)
-            OptiButton("Save safety copy", Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
+            OptiButton(tr("Save safety copy"), Kind.GHOST, Modifier.testTag("safety_copy_button"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.saveSafetyCopy(c) }
         }
         if (state.safetyCopies.size > 1) {
             var showOlder by remember { mutableStateOf(false) }
@@ -260,7 +266,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
         // Opti .resetRow: the small bordered "Reset everything" left, the version centred (absolute).
         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.CenterStart) {
             Text(
-                "Reset everything", color = Red.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                tr("Reset everything"), color = Red.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.border(BorderStroke(1.dp, Red.copy(alpha = 0.7f)), RoundedCornerShape(8.dp))
                     .clip(RoundedCornerShape(8.dp)).clickable { actions.requestReset() }
                     .padding(horizontal = 10.dp, vertical = 5.dp).testTag("reset_everything")
@@ -290,7 +296,16 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions, section: Se
     }
 }
 
-private const val APP_KEY_WARNING = "Changing the key disconnects Dropbox and resets sync cursors."
+private val APP_KEY_WARNING: String get() = tr("Changing the key disconnects Dropbox and resets sync cursors.")
+
+private val LANGUAGE_CODES = listOf("", "en", "sk")
+
+/** A language is named in itself, never translated. */
+private fun languageName(code: String): String = when (code) {
+    "en" -> "English"
+    "sk" -> "Slovenčina"
+    else -> tr("Same as this device")
+}
 
 /** Enter or change the Dropbox app key, with short help on creating the Dropbox app. */
 @Composable
@@ -304,7 +319,7 @@ fun AppKeyDialog(current: String, redirectUri: String, onSave: (String) -> Unit,
                 .verticalScroll(rememberScrollState()).testTag("app_key_dialog"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Dropbox app key", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+            Text(tr("Dropbox app key"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             BasicTextField(
                 value = text, onValueChange = { text = it }, singleLine = true,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
@@ -315,21 +330,17 @@ fun AppKeyDialog(current: String, redirectUri: String, onSave: (String) -> Unit,
             )
             if (current.isNotEmpty()) Text(APP_KEY_WARNING, fontSize = 11.sp, color = OptiRootTokens.Muted)
             Text(
-                (if (help) "▾ " else "▸ ") + "How do I get one?", fontSize = 12.sp, color = OptiRootTokens.Accent,
+                (if (help) "▾ " else "▸ ") + tr("How do I get one?"), fontSize = 12.sp, color = OptiRootTokens.Accent,
                 modifier = Modifier.clickable(role = Role.Button) { help = !help }.testTag("app_key_help_toggle")
             )
             if (help) {
                 Text(
-                    "1. At dropbox.com/developers, create an app with \"App folder\" access, not \"Full Dropbox\". " +
-                        "Questa keeps its files inside its own app folder.\n" +
-                        "2. Add this redirect URI: $redirectUri\n" +
-                        "3. Under Permissions, turn on files.content.read and files.content.write.\n" +
-                        "Then copy the App key from the app's Settings page.",
+                    tr("1. At dropbox.com/developers, create an app with \"App folder\" access, not \"Full Dropbox\". Questa keeps its files inside its own app folder.\n2. Add this redirect URI: {uri}\n3. Under Permissions, turn on files.content.read and files.content.write.\nThen copy the App key from the app's Settings page.", "uri" to redirectUri),
                     fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("app_key_help")
                 )
             }
-            OptiButton("Save", Kind.PRIMARY, Modifier.fillMaxWidth().testTag("app_key_save")) { onSave(text) }
-            OptiButton("Cancel", Kind.GHOST, Modifier.fillMaxWidth().testTag("app_key_cancel")) { onDismiss() }
+            OptiButton(tr("Save"), Kind.PRIMARY, Modifier.fillMaxWidth().testTag("app_key_save")) { onSave(text) }
+            OptiButton(tr("Cancel"), Kind.GHOST, Modifier.fillMaxWidth().testTag("app_key_cancel")) { onDismiss() }
         }
     }
 }
@@ -345,7 +356,7 @@ fun SettingsModalDialogs(state: SettingsUiState, actions: SettingsActions) {
     }
     state.alert?.let { a ->
         OptiDialog(a.title, a.text, onDismiss = { actions.dismissAlert() }, summary = a.summary) {
-            OptiButton("OK", Kind.PRIMARY, Modifier.testTag("alert_ok")) { actions.dismissAlert() }
+            OptiButton(tr("OK"), Kind.PRIMARY, Modifier.testTag("alert_ok")) { actions.dismissAlert() }
         }
     }
 }
@@ -359,7 +370,7 @@ private fun CharacterRow(state: SettingsUiState, actions: SettingsActions) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(Modifier.heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Character name", fontSize = 12.sp, color = OptiRootTokens.Muted)
+                Text(tr("Character name"), fontSize = 12.sp, color = OptiRootTokens.Muted)
             }
             Spacer(Modifier.weight(1f).heightIn(min = 6.dp))
             CommitField(state.charName, "", Modifier.fillMaxWidth().height(38.dp).testTag("set_name")) { actions.setCharName(it) }
@@ -374,20 +385,20 @@ private fun CharacterRow(state: SettingsUiState, actions: SettingsActions) {
 private fun AvatarColumn(state: SettingsUiState, actions: SettingsActions, onTip: () -> Unit) {
     Column(Modifier.width(IntrinsicSize.Max).fillMaxHeight()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Avatar", fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.weight(1f))
+            Text(tr("Avatar"), fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.weight(1f))
             if (state.hasAvatarImage) {
                 Text(
-                    "Remove", fontSize = 12.sp, color = Red,
+                    tr("Remove"), fontSize = 12.sp, color = Red,
                     modifier = Modifier.clickable(role = Role.Button) { actions.removeAvatarImage() }.padding(horizontal = 6.dp).testTag("avatar_remove")
                 )
             }
-            Text("ⓘ", fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.clickable(role = Role.Button, onClick = onTip).semantics { contentDescription = "More info" }.testTag("avatar_tip"))
+            Text("ⓘ", fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.clickable(role = Role.Button, onClick = onTip).semantics { contentDescription = tr("More info") }.testTag("avatar_tip"))
         }
         Spacer(Modifier.weight(1f).heightIn(min = 6.dp))
         // Opti .caAvatarCtl: gap 6px; the emoji field is the "Avatar" label's width + 6px; both 38px high.
         Row(Modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CommitField(state.charFace, "emoji", Modifier.width(52.dp).fillMaxHeight().testTag("set_face"), maxLen = 2, center = true) { actions.setCharFace(it) }
-            OptiButton("Browse image", Kind.GHOST, Modifier.fillMaxHeight().testTag("avatar_browse"), padding = PaddingValues(horizontal = 8.dp)) { actions.browseAvatarImage() }
+            CommitField(state.charFace, tr("emoji"), Modifier.width(52.dp).fillMaxHeight().testTag("set_face"), maxLen = 2, center = true) { actions.setCharFace(it) }
+            OptiButton(tr("Browse image"), Kind.GHOST, Modifier.fillMaxHeight().testTag("avatar_browse"), padding = PaddingValues(horizontal = 8.dp)) { actions.browseAvatarImage() }
         }
     }
 }
@@ -408,7 +419,7 @@ private fun ConnectedBlock(state: SettingsUiState, actions: SettingsActions) {
         DeviceNameLayout(Modifier.fillMaxWidth().testTag("dev_name_block")) {
             Column {
                 Text(
-                    "Last sync: " + SettingsTexts.relativeTime(state.lastSyncAt, state.nowMs),
+                    tr("Last sync: {time}", "time" to SettingsTexts.relativeTime(state.lastSyncAt, state.nowMs)),
                     fontSize = 11.sp, color = OptiRootTokens.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("last_sync_row")
                 )
@@ -419,18 +430,18 @@ private fun ConnectedBlock(state: SettingsUiState, actions: SettingsActions) {
                     Text(it, fontSize = 11.sp, color = BackupErrorOrange, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("last_backup_error"))
                 }
             }
-            Text("Device name", fontSize = 12.sp, color = OptiRootTokens.Muted, maxLines = 1, softWrap = false, modifier = Modifier.testTag("dev_name_label"))
-            Text("Device " + state.deviceShort, fontSize = 11.sp, color = OptiRootTokens.Muted, maxLines = 1, softWrap = false, modifier = Modifier.testTag("dev_short_label"))
-            OptiButton("Sync now", Kind.GHOST, Modifier.testTag("sync_now_button"), padding = PaddingValues(10.dp)) { actions.syncNow() }
+            Text(tr("Device name"), fontSize = 12.sp, color = OptiRootTokens.Muted, maxLines = 1, softWrap = false, modifier = Modifier.testTag("dev_name_label"))
+            Text(tr("Device {id}", "id" to state.deviceShort), fontSize = 11.sp, color = OptiRootTokens.Muted, maxLines = 1, softWrap = false, modifier = Modifier.testTag("dev_short_label"))
+            OptiButton(tr("Sync now"), Kind.GHOST, Modifier.testTag("sync_now_button"), padding = PaddingValues(10.dp)) { actions.syncNow() }
             CommitField(state.deviceName, state.deviceShort, Modifier.testTag("set_device_name")) { actions.setDeviceName(it) }
-            OptiButton("Disconnect", Kind.GHOST, Modifier.testTag("disconnect_button"), padding = PaddingValues(10.dp)) { actions.requestDisconnect() }
+            OptiButton(tr("Disconnect"), Kind.GHOST, Modifier.testTag("disconnect_button"), padding = PaddingValues(10.dp)) { actions.requestDisconnect() }
         }
         OptiFlexRow(Modifier.fillMaxWidth().testTag("force_row"), basis = 0.5f) {
-            OptiButton("Force push", Kind.DANGER, Modifier.testTag("force_push"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePush() }
-            OptiButton("Force pull", Kind.DANGER, Modifier.testTag("force_pull"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePull() }
-            OptiButton("Force Push Events", Kind.DANGER, Modifier.testTag("force_push_events"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePushEvents() }
+            OptiButton(tr("Force push"), Kind.DANGER, Modifier.testTag("force_push"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePush() }
+            OptiButton(tr("Force pull"), Kind.DANGER, Modifier.testTag("force_pull"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePull() }
+            OptiButton(tr("Force Push Events"), Kind.DANGER, Modifier.testTag("force_push_events"), fontSize = RowBtnFont, padding = RowBtnPadding) { actions.requestForcePushEvents() }
         }
-        SettingRow("Auto-backup tiers", state.autoBackupSummary, "auto_backup_row") { actions.openOption("autoBackup") }
+        SettingRow(tr("Auto-backup tiers"), state.autoBackupShown, "auto_backup_row") { actions.openOption("autoBackup") }
     }
 }
 
@@ -438,9 +449,9 @@ private fun ConnectedBlock(state: SettingsUiState, actions: SettingsActions) {
 @Composable
 private fun CategorySheet(key: String, state: SettingsUiState, actions: SettingsActions) {
     val title = when (key) {
-        "appearance" -> "🎨 Appearance"
-        "interaction" -> "⚙️ Interaction"
-        else -> "📋 Activity Feed"
+        "appearance" -> "🎨 " + tr("Appearance")
+        "interaction" -> "⚙️ " + tr("Interaction")
+        else -> "📋 " + tr("Activity Feed")
     }
     Dialog(onDismissRequest = { actions.openCategory(null) }) {
         Column(
@@ -452,14 +463,16 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             when (key) {
                 "appearance" -> {
+                    val language by SagaPrefs.forApp(LocalContext.current).storyLanguage.collectAsState()
+                    MultiSetting(tr("Language"), tr("For the whole app and the stories, on this device only."), languageName(language), "multi_language") { actions.openOption("language") }
                     MultiSetting(AppearanceTexts.NOTES_LABEL, AppearanceTexts.NOTES_DESC, AppearanceTexts.notesLabel(state.card.notesLines), "multi_notes") { actions.openOption("notes") }
                     CardThickSetting(state.card.cardThick) { actions.setCardThick(it) }
                     ToggleSetting(AppearanceTexts.STREAKS_LABEL, AppearanceTexts.STREAKS_DESC, state.card.showStreaks, "toggle_showStreaks") { actions.setShowStreaks(it) }
                 }
                 "interaction" -> {
                     // WP-8.15: tapping the label opens Opti's Haptics menu (diagnostics + Test vibration).
-                    ToggleSetting("Haptics", "Vibration on taps and completions.", state.haptics, "toggle_haptics", onLabelClick = { actions.openOption("haptics") }) { actions.setHaptics(it) }
-                    MultiSetting("Notifications", "Show reminder notifications on this phone.", if (state.notificationsEnabled) "On" else "Off", "multi_notifications") { actions.openOption("notifications") }
+                    ToggleSetting(tr("Haptics"), tr("Vibration on taps and completions."), state.haptics, "toggle_haptics", onLabelClick = { actions.openOption("haptics") }) { actions.setHaptics(it) }
+                    MultiSetting(tr("Notifications"), tr("Show reminder notifications on this phone."), if (state.notificationsEnabled) tr("On") else tr("Off"), "multi_notifications") { actions.openOption("notifications") }
                 }
                 "activityFeed" -> {
                     ToggleSetting(AppearanceTexts.HIDE_DIAG_LABEL, AppearanceTexts.HIDE_DIAG_DESC, state.feed.hideSyncDiag, "toggle_hideSyncDiag") { actions.setHideSyncDiag(it) }
@@ -467,7 +480,7 @@ private fun CategorySheet(key: String, state: SettingsUiState, actions: Settings
                 }
                 else -> Unit
             }
-            OptiButton("Done", Kind.GHOST, Modifier.fillMaxWidth().testTag("category_done")) { actions.openCategory(null) }
+            OptiButton(tr("Done"), Kind.GHOST, Modifier.fillMaxWidth().testTag("category_done")) { actions.openCategory(null) }
         }
     }
 }
@@ -483,39 +496,59 @@ private fun OptionMenu(key: String, state: SettingsUiState, actions: SettingsAct
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             when (key) {
-                "notifications" -> {
-                    Text("Notifications", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
-                    Hint("Local reminders for habits, dailies, and to-dos.")
-                    OptiFlexRow(Modifier.fillMaxWidth()) {
-                        Choice("On", state.notificationsEnabled, "notif_on") { actions.setNotificationsEnabled(true) }
-                        Choice("Off", !state.notificationsEnabled, "notif_off") { actions.setNotificationsEnabled(false) }
+                "language" -> {
+                    val context = LocalContext.current
+                    val prefs = SagaPrefs.forApp(context)
+                    val language by prefs.storyLanguage.collectAsState()
+                    Text(tr("Language"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+                    Hint(tr("For the whole app and the stories, on this device only."))
+                    OptiFlexRow(Modifier.fillMaxWidth(), gap = 6.dp) {
+                        LANGUAGE_CODES.forEach { code ->
+                            Choice(languageName(code), language == code, "lang_" + code.ifEmpty { "device" }) { prefs.setStoryLanguage(code) }
+                        }
                     }
-                    Hint("System Permission: " + state.notificationPermission, Modifier.testTag("notif_permission"))
+                }
+                "notifications" -> {
+                    Text(tr("Notifications"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+                    Hint(tr("Local reminders for habits, dailies, and to-dos."))
+                    OptiFlexRow(Modifier.fillMaxWidth()) {
+                        Choice(tr("On"), state.notificationsEnabled, "notif_on") { actions.setNotificationsEnabled(true) }
+                        Choice(tr("Off"), !state.notificationsEnabled, "notif_off") { actions.setNotificationsEnabled(false) }
+                    }
+                    Hint(
+                        when (state.notificationPermission) {
+                            "granted" -> tr("System Permission: granted")
+                            "denied" -> tr("System Permission: denied")
+                            "default" -> tr("System Permission: default")
+                            else -> tr("System Permission: {state}", "state" to state.notificationPermission)
+                        },
+                        Modifier.testTag("notif_permission")
+                    )
                     if (state.notificationPermission != "granted") {
-                        OptiButton("Request Permission", Kind.PRIMARY, Modifier.fillMaxWidth().testTag("notif_request")) { actions.requestNotificationPermission() }
+                        OptiButton(tr("Request Permission"), Kind.PRIMARY, Modifier.fillMaxWidth().testTag("notif_request")) { actions.requestNotificationPermission() }
                     } else {
-                        OptiButton("Send Test Notification", Kind.GHOST, Modifier.fillMaxWidth().testTag("notif_test")) { actions.testNotification() }
+                        OptiButton(tr("Send Test Notification"), Kind.GHOST, Modifier.fillMaxWidth().testTag("notif_test")) { actions.testNotification() }
                     }
                     // WP-8.22-B: Bubblewrap SettingsActivity.kt:145-146, just above "Exact alarms" as there.
                     Hint(QuickLogStatus.reminders(state.remindersScheduled), Modifier.testTag("reminders_row"))
                     Hint(QuickLogStatus.lastChecked(state.remindersLastChecked, state.nowMs), Modifier.testTag("reminders_last_checked"))
                     state.exactAlarmsAllowed?.let { ok ->
-                        Hint("Exact alarms: " + (if (ok) "allowed" else "not allowed"), Modifier.testTag("exact_alarm_status"))
-                        if (!ok) OptiButton("Allow exact alarms", Kind.GHOST, Modifier.fillMaxWidth().testTag("exact_alarm_request")) { actions.requestExactAlarms() }
+                        Hint(if (ok) tr("Exact alarms: allowed") else tr("Exact alarms: not allowed"), Modifier.testTag("exact_alarm_status"))
+                        if (!ok) OptiButton(tr("Allow exact alarms"), Kind.GHOST, Modifier.fillMaxWidth().testTag("exact_alarm_request")) { actions.requestExactAlarms() }
                     }
                     if (state.batterySaverOn && state.notificationsEnabled && state.notificationPermission == "granted") {
-                        Hint("Reminders late? Some phones hold them back until you open Questa. Open App info, tap Power or Battery, then choose “No restrictions” or “Unrestricted”.", Modifier.testTag("battery_hint"))
-                        OptiButton("Open App info", Kind.GHOST, Modifier.fillMaxWidth().testTag("battery_open")) { actions.openAppInfo() }
+                        Hint(tr("Reminders late? Some phones hold them back until you open Questa. Open App info, tap Power or Battery, then choose “No restrictions” or “Unrestricted”."), Modifier.testTag("battery_hint"))
+                        OptiButton(tr("Open App info"), Kind.GHOST, Modifier.fillMaxWidth().testTag("battery_open")) { actions.openAppInfo() }
                     }
                 }
                 "autoBackup" -> {
-                    Text("Auto-backup to Dropbox", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
-                    Hint("A full backup (same as Export) goes to Dropbox on each cadence you check. Each tier keeps its own cycling window on this device. Multiple devices each keep separate files (by device id). Missed windows don’t stack.")
+                    Text(tr("Auto-backup to Dropbox"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+                    Hint(tr("A full backup (same as Export) goes to Dropbox on each cadence you check. Each tier keeps its own cycling window on this device. Multiple devices each keep separate files (by device id). Missed windows don’t stack."))
                     listOf(
-                        Triple(BkTier.FOUR_HOUR, "4-hourly", "Fires at most once per sync, ~4h apart" to "keeps last 10"),
-                        Triple(BkTier.DAILY, "Daily", "Runs on first sync after local midnight" to "keeps last 7"),
-                        Triple(BkTier.WEEKLY, "Weekly", "Runs on first sync after Monday midnight" to "keeps last 4"),
-                        Triple(BkTier.MONTHLY, "Monthly", "Runs on first sync after 1st-of-month" to "keeps last 4"),
+                        Triple(BkTier.FOUR_HOUR, tr("backup|4-hourly"), tr("Fires at most once per sync, ~4h apart") to trn("keeps last {n}", "keeps last {n}", 10)),
+                        Triple(BkTier.DAILY, tr("backup|Daily"), tr("Runs on first sync after local midnight") to trn("keeps last {n}", "keeps last {n}", 7)),
+                        Triple(BkTier.WEEKLY, tr("backup|Weekly"), tr("Runs on first sync after Monday midnight") to trn("keeps last {n}", "keeps last {n}", 4)),
+                        Triple(BkTier.MONTHLY, tr("backup|Monthly"), tr("Runs on first sync after 1st-of-month") to trn("keeps last {n}", "keeps last {n}", 4)),
                     ).forEach { (tier, label, dm) ->
                         val on = state.autoBackup.isOn(tier)
                         Column(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { actions.setTier(tier, !on) }.semantics { toggleableState = ToggleableState(on) }
@@ -536,24 +569,24 @@ private fun OptionMenu(key: String, state: SettingsUiState, actions: SettingsAct
                     Hint(AppearanceTexts.NOTES_HINT)
                     NOTES_OPTIONS.chunked(3).forEach { row ->
                         OptiFlexRow(Modifier.fillMaxWidth(), gap = 6.dp) {
-                            row.forEach { (label, n) -> Choice(label, state.card.notesLines == n, "notes_$n") { actions.setNotesLines(n) } }
+                            row.forEach { (_, n) -> Choice(AppearanceTexts.notesLabel(n), state.card.notesLines == n, "notes_$n") { actions.setNotesLines(n) } }
                         }
                     }
                 }
                 "haptics" -> {
-                    Text("Haptics", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+                    Text(tr("Haptics"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
                     Hint(AppearanceTexts.HAPTICS_HINT)
                     OptiFlexRow(Modifier.fillMaxWidth()) {
-                        Choice("On", state.haptics, "haptics_on") { actions.chooseHaptics(true) }
-                        Choice("Off", !state.haptics, "haptics_off") { actions.chooseHaptics(false) }
+                        Choice(tr("On"), state.haptics, "haptics_on") { actions.chooseHaptics(true) }
+                        Choice(tr("Off"), !state.haptics, "haptics_off") { actions.chooseHaptics(false) }
                     }
                     Hint(AppearanceTexts.HAPTICS_DND)
                     Text(AppearanceTexts.hapticsDiagLine(state.hapticsDiag), fontSize = 11.sp, color = OptiRootTokens.Ink, modifier = Modifier.testTag("haptics_diag"))
-                    OptiButton("Test vibration", Kind.GHOST, Modifier.testTag("haptics_test")) { actions.testVibration() }
+                    OptiButton(tr("Test vibration"), Kind.GHOST, Modifier.testTag("haptics_test")) { actions.testVibration() }
                 }
                 else -> Unit
             }
-            OptiButton("Done", Kind.GHOST, Modifier.fillMaxWidth().testTag("option_done")) { actions.openOption(null) }
+            OptiButton(tr("Done"), Kind.GHOST, Modifier.fillMaxWidth().testTag("option_done")) { actions.openOption(null) }
         }
     }
 }
@@ -568,11 +601,11 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
                 .verticalScroll(rememberScrollState()).testTag(if (p.import) "import_picker" else "export_picker"),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(if (p.import) "What do you want to restore?" else "What do you want to export?", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+            Text(if (p.import) tr("What do you want to restore?") else tr("What do you want to export?"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             Hint(
-                if (p.import) (if (p.partialFile) "This is a partial export. " else "This is a full backup. ") +
-                    "Only the parts found in the file are listed. Untick anything you want to keep as it is now."
-                else "Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file."
+                if (p.import) (if (p.partialFile) tr("This is a partial export.") else tr("This is a full backup.")) + " " +
+                    tr("Only the parts found in the file are listed. Untick anything you want to keep as it is now.")
+                else tr("Everything is ticked, which writes a normal full backup. Untick a box to leave it out. Pictures are not in the file.")
             )
             p.rows.forEach { r ->
                 val on = r.section in p.selected
@@ -591,17 +624,17 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
             if (p.import) {
                 p.gameLine?.let { Hint(it, Modifier.testTag("pick_game_line")) }
                 if (p.missing.isNotEmpty()) {
-                    Hint("Not in this file, so it will not be touched: " + p.missing.joinToString(", ") { SettingsTexts.sectionLabel(it) } + ".")
+                    Hint(tr("Not in this file, so it will not be touched: {parts}.", "parts" to p.missing.joinToString(", ") { SettingsTexts.sectionLabel(it) }))
                 }
-                Text("How should it be applied?", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
-                ModeRow(p.mode == ImportMode.REPLACE, "Replace", "Each ticked part is swapped for the copy in the file. Unticked parts stay exactly as they are now.", "mode_replace") { actions.setImportMode(ImportMode.REPLACE) }
-                ModeRow(p.mode == ImportMode.MERGE, "Merge", "Nothing is removed. Items are matched by id and the newer one wins; anything that exists only on this device is kept. Character and Settings of this device are kept.", "mode_merge") { actions.setImportMode(ImportMode.MERGE) }
+                Text(tr("How should it be applied?"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
+                ModeRow(p.mode == ImportMode.REPLACE, tr("Replace"), tr("Each ticked part is swapped for the copy in the file. Unticked parts stay exactly as they are now."), "mode_replace") { actions.setImportMode(ImportMode.REPLACE) }
+                ModeRow(p.mode == ImportMode.MERGE, tr("Merge"), tr("Nothing is removed. Items are matched by id and the newer one wins; anything that exists only on this device is kept. Character and Settings of this device are kept."), "mode_merge") { actions.setImportMode(ImportMode.MERGE) }
             }
             OptiFlexRow(Modifier.fillMaxWidth().testTag("pick_buttons"), gap = 6.dp) {
-                OptiButton("All", Kind.GHOST, Modifier.testTag("pick_all")) { actions.setPickerAll(true) }
-                OptiButton("None", Kind.GHOST, Modifier.testTag("pick_none")) { actions.setPickerAll(false) }
-                OptiButton(if (p.import) "Import" else "Continue", Kind.GHOST, Modifier.testTag("pick_go"), enabled = p.picked.isNotEmpty()) { actions.pickerGo() }
-                OptiButton("Cancel", Kind.GHOST, Modifier.testTag("pick_cancel")) { actions.cancelPicker() }
+                OptiButton(tr("select|All"), Kind.GHOST, Modifier.testTag("pick_all")) { actions.setPickerAll(true) }
+                OptiButton(tr("select|None"), Kind.GHOST, Modifier.testTag("pick_none")) { actions.setPickerAll(false) }
+                OptiButton(if (p.import) tr("Import") else tr("Continue"), Kind.GHOST, Modifier.testTag("pick_go"), enabled = p.picked.isNotEmpty()) { actions.pickerGo() }
+                OptiButton(tr("Cancel"), Kind.GHOST, Modifier.testTag("pick_cancel")) { actions.cancelPicker() }
             }
             Hint(p.note, Modifier.testTag("pick_note"))
         }
@@ -615,7 +648,7 @@ private fun SectionPickerDialog(p: SectionPickerState, actions: SettingsActions)
  */
 @Composable
 fun FirstConnectDialog(p: FirstConnectPreview, onChoice: (FirstConnectChoice) -> Unit, onDismiss: () -> Unit = {}) {
-    val saved = if (p.remoteSavedAt > 0) localDateTime(p.remoteSavedAt) else "unknown"
+    val saved = if (p.remoteSavedAt > 0) localDateTime(p.remoteSavedAt) else tr("time|unknown")
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().background(OptiRootTokens.Bg, RoundedCornerShape(16.dp))
@@ -625,17 +658,17 @@ fun FirstConnectDialog(p: FirstConnectPreview, onChoice: (FirstConnectChoice) ->
         ) {
             Text(SettingsTexts.FC_TITLE, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
             OptiButton(
-                SettingsTexts.FC_PULL.format(p.remoteTasks, p.remoteLevel), Kind.PRIMARY,
+                SettingsTexts.fcPull(p.remoteTasks, p.remoteLevel), Kind.PRIMARY,
                 Modifier.fillMaxWidth().testTag("fc_pull")
             ) { onChoice(FirstConnectChoice.PullFromDropbox) }
             OptiButton(
-                SettingsTexts.FC_PUSH.format(p.remoteTasks, p.remoteLevel, saved, p.localTasks, p.localLevel), Kind.DANGER,
+                SettingsTexts.fcPush(p.remoteTasks, p.remoteLevel, saved, p.localTasks, p.localLevel), Kind.DANGER,
                 Modifier.fillMaxWidth().testTag("fc_push"), enabled = p.pushAllowed
             ) { onChoice(FirstConnectChoice.PushThisDevice) }
             if (!p.pushAllowed) {
                 Text(SettingsTexts.FC_DISABLED, fontSize = 12.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("fc_disabled_note"))
             }
-            OptiButton("Cancel", Kind.GHOST, Modifier.fillMaxWidth().testTag("fc_cancel")) { onDismiss() }
+            OptiButton(tr("Cancel"), Kind.GHOST, Modifier.fillMaxWidth().testTag("fc_cancel")) { onDismiss() }
         }
     }
 }
@@ -712,7 +745,7 @@ internal fun ColTitle(title: String, tip: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink)
         Spacer(Modifier.width(6.dp))
-        Text("ⓘ", fontSize = 13.sp, color = OptiRootTokens.Muted, modifier = Modifier.clickable(role = Role.Button) { showTip = !showTip }.semantics { contentDescription = "More info" })
+        Text("ⓘ", fontSize = 13.sp, color = OptiRootTokens.Muted, modifier = Modifier.clickable(role = Role.Button) { showTip = !showTip }.semantics { contentDescription = tr("More info") })
     }
     if (showTip) Text(tip.substringAfter('\n'), fontSize = 11.sp, color = OptiRootTokens.Muted)
 }
@@ -893,7 +926,7 @@ private fun OptiDialog(
 @Composable
 private fun ImportSummaryTable(sum: com.example.data.sync.ImportSummary) {
     Column(Modifier.fillMaxWidth().testTag("import_summary")) {
-        for ((k, v) in listOf("Stored total" to sum.total, "Visible in feed" to sum.visible, "System / diagnostic hidden" to sum.diagnostic)) {
+        for ((k, v) in listOf(tr("Stored total") to sum.total, tr("Visible in feed") to sum.visible, tr("System / diagnostic hidden") to sum.diagnostic)) {
             Row(Modifier.fillMaxWidth()) {
                 Text(k, fontSize = 13.sp, color = OptiRootTokens.Muted, modifier = Modifier.weight(1f))
                 Text("$v", fontSize = 13.sp, color = OptiRootTokens.Ink)
@@ -903,7 +936,7 @@ private fun ImportSummaryTable(sum: com.example.data.sync.ImportSummary) {
         val c = sum.byCat
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
-                listOf("Habits" to c["habit"], "Dailies" to c["daily"], "To-dos" to c["todo"], "System" to c["system"]).forEachIndexed { i, (k, v) ->
+                listOf(tr("tab|Habits") to c["habit"], tr("tab|Dailies") to c["daily"], tr("tab|To-dos") to c["todo"], tr("System") to c["system"]).forEachIndexed { i, (k, v) ->
                     if (i > 0) append("   ")
                     append("$k ")
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold))
@@ -915,8 +948,7 @@ private fun ImportSummaryTable(sum: com.example.data.sync.ImportSummary) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "The feed hides ${sum.diagnostic} system/diagnostic events and follows the date window, so its count " +
-                "(under “All”) may be lower than stored.",
+            trn("The feed hides {n} system/diagnostic events and follows the date window, so its count (under “All”) may be lower than stored.", "The feed hides {n} system/diagnostic events and follows the date window, so its count (under “All”) may be lower than stored.", sum.diagnostic),
             fontSize = 12.sp, color = OptiRootTokens.Muted,
         )
     }

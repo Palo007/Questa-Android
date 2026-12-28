@@ -1,5 +1,8 @@
 package com.example.ui
 
+import com.example.text.AppText
+import com.example.text.trKey
+import com.example.text.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,7 +51,13 @@ import com.example.ui.theme.EditSheetColors as C
  */
 
 internal val DAY_LETTERS = listOf("S", "M", "T", "W", "T", "F", "S")
-internal val DAY_NAMES = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+internal val DAY_NAMES = listOf(
+    trKey("Sunday"), trKey("Monday"), trKey("Tuesday"), trKey("Wednesday"), trKey("Thursday"), trKey("Friday"), trKey("Saturday")
+)
+// Other languages have their own letter; English shows [DAY_LETTERS].
+private val DAY_LETTER_KEYS = listOf(
+    trKey("day1|Sun"), trKey("day1|Mon"), trKey("day1|Tue"), trKey("day1|Wed"), trKey("day1|Thu"), trKey("day1|Fri"), trKey("day1|Sat")
+)
 
 /** Dark box: #1D1233, 1dp line border, radius 16, padding 12/14. */
 @Composable
@@ -158,8 +167,10 @@ internal fun Segmented(
 @Composable
 internal fun DayChips(days: List<Boolean>, onToggle: (Int) -> Unit, tagPrefix: String) {
     Row(modifier = Modifier.fillMaxWidth()) {
-        DAY_LETTERS.forEachIndexed { i, letter ->
+        DAY_LETTERS.forEachIndexed { i, english ->
             val on = days.getOrElse(i) { false }
+            val letter = if (AppText.lang == "en") english else tr(DAY_LETTER_KEYS[i])
+            val dayName = tr(DAY_NAMES[i])
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -170,7 +181,7 @@ internal fun DayChips(days: List<Boolean>, onToggle: (Int) -> Unit, tagPrefix: S
                         indication = ripple(bounded = false, radius = 22.dp),
                         role = Role.Checkbox
                     ) { onToggle(i) }
-                    .semantics { contentDescription = DAY_NAMES[i] }
+                    .semantics { contentDescription = dayName }
                     .testTag("$tagPrefix$i"),
                 contentAlignment = Alignment.Center
             ) {

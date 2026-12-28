@@ -15,7 +15,7 @@ class RangeSliderTest {
 
     @Test
     fun `snap chips are Opti's 7d 30d 90d 180d 1y All`() {
-        assertEquals(listOf("7d" to "7d", "30d" to "30d", "90d" to "90d", "180d" to "180d", "1y" to "365d", "All" to "all"), AnalyticsCalc.SNAP_CHIPS)
+        assertEquals(listOf("7d" to "7d", "30d" to "30d", "90d" to "90d", "180d" to "180d", "1y" to "365d", "All" to "all"), AnalyticsCalc.SNAP_CHIPS.map { (label, snap) -> com.example.text.tr(label) to snap })
         assertEquals(AnPrefs(fromOff = 7, toOff = 0, snap = "7d"), AnalyticsCalc.snapTo(AnPrefs(fromOff = 50, toOff = 9, snap = null), g, "7d"))
         assertEquals(AnPrefs(fromOff = 365, toOff = 0, snap = "365d"), AnalyticsCalc.snapTo(AnPrefs(), g, "365d"))
         assertEquals(AnPrefs(fromOff = 100, toOff = 0, snap = "all"), AnalyticsCalc.snapTo(AnPrefs(), g, "all"))

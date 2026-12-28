@@ -1,5 +1,11 @@
 package com.example.ui
 
+import java.text.SimpleDateFormat
+import android.text.format.DateFormat
+import com.example.text.AppText
+import com.example.text.trn
+import com.example.text.trKey
+import com.example.text.tr
 import com.example.data.local.entities.QuickLogMode
 import com.example.launcher.QuickLogEditorText
 import java.util.Calendar
@@ -11,7 +17,9 @@ import java.util.GregorianCalendar
  * them changes what the sheet saves.
  */
 
-private val DAY_SHORT = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+private val DAY_SHORT = listOf(
+    trKey("day|Sun"), trKey("day|Mon"), trKey("day|Tue"), trKey("day|Wed"), trKey("day|Thu"), trKey("day|Fri"), trKey("day|Sat")
+)
 private val MONTH_SHORT = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 /** Repeat quick chips (index 0 = Sunday, as `TaskEntity.repeat`). */
@@ -23,11 +31,11 @@ internal val REPEAT_WEEKENDS: List<Boolean> = List(7) { it == 0 || it == 6 }
 internal fun repeatSummary(days: List<Boolean>): String {
     val week = List(7) { days.getOrElse(it) { false } }
     return when {
-        week.none { it } -> "Never"
-        week == REPEAT_EVERY_DAY -> "Every day"
-        week == REPEAT_WEEKDAYS -> "Weekdays"
-        week == REPEAT_WEEKENDS -> "Weekends"
-        else -> week.indices.filter { week[it] }.joinToString(", ") { DAY_SHORT[it] }
+        week.none { it } -> tr("Never")
+        week == REPEAT_EVERY_DAY -> tr("Every day")
+        week == REPEAT_WEEKDAYS -> tr("Weekdays")
+        week == REPEAT_WEEKENDS -> tr("Weekends")
+        else -> week.indices.filter { week[it] }.joinToString(", ") { tr(DAY_SHORT[it]) }
     }
 }
 
@@ -40,38 +48,40 @@ internal fun reminderDateLabel(date: String): String? {
     val d = parts[2].toIntOrNull()?.takeIf { it in 1..31 } ?: return null
     val cal = GregorianCalendar(y, m - 1, d)
     val dow = cal.get(Calendar.DAY_OF_WEEK) - 1
-    return "${DAY_SHORT[dow]}, $d ${MONTH_SHORT[m - 1]}"
+    if (AppText.lang != "en") {
+        val pattern = DateFormat.getBestDateTimePattern(AppText.locale, "EEEdMMM")
+        return SimpleDateFormat(pattern, AppText.locale).format(cal.time)
+    }
+    return "${tr(DAY_SHORT[dow])}, $d ${MONTH_SHORT[m - 1]}"
 }
 
 internal fun imagesSummary(n: Int): String = when (n) {
-    0 -> "None"
-    1 -> "1 image"
-    else -> "$n images"
+    0 -> tr("images|None")
+    else -> trn("{n} image", "{n} images", n)
 }
 
 internal fun difficultySummary(difficulty: String): String = when (difficulty) {
-    "trivial" -> "Trivial"
-    "easy" -> "Easy"
-    "medium" -> "Medium"
-    "hard" -> "Hard"
-    "log" -> "Log"
+    "trivial" -> tr("difficulty|Trivial")
+    "easy" -> tr("difficulty|Easy")
+    "medium" -> tr("difficulty|Medium")
+    "hard" -> tr("difficulty|Hard")
+    "log" -> tr("difficulty|Log")
     else -> difficulty.replaceFirstChar { it.uppercase() }
 }
 
 internal fun shortcutSummary(mode: QuickLogMode?): String {
     val m = mode ?: QuickLogMode.OFF
-    return QuickLogEditorText.OPTIONS.firstOrNull { it.first == m }?.second ?: "Off"
+    return QuickLogEditorText.OPTIONS.firstOrNull { it.first == m }?.second?.let { tr(it) } ?: tr("Off")
 }
 
 /** The header title: "Edit habit" / "Edit daily" / "Edit to-do", or "New …" for a task not yet saved. */
 internal fun editSheetTitle(type: String, isNew: Boolean): String {
-    val t = when (type) {
-        "habit" -> "habit"
-        "daily" -> "daily"
-        "todo" -> "to-do"
-        else -> "task"
+    return when (type) {
+        "habit" -> if (isNew) tr("New habit") else tr("Edit habit")
+        "daily" -> if (isNew) tr("New daily") else tr("Edit daily")
+        "todo" -> if (isNew) tr("New to-do") else tr("Edit to-do")
+        else -> if (isNew) tr("New task") else tr("Edit task")
     }
-    return if (isNew) "New $t" else "Edit $t"
 }
 
 /** Done / total checklist count for the checklist header ("2 / 5"). */

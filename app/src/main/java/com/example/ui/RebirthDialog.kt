@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.RpgEngine
 import com.example.data.local.entities.CharacterEntity
+import com.example.text.tr
 import com.example.ui.theme.PrimaryNeon
 import com.example.ui.theme.SurfaceDark
 import com.example.ui.theme.TextPrimary
@@ -53,16 +54,16 @@ fun RebirthDialog(
         containerColor = SurfaceDark,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
-        title = { Text(RpgEngine.Rebirth.TITLE) },
+        title = { Text(tr(RpgEngine.Rebirth.TITLE)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Level ${character.lvl} becomes level 1, with 0 XP and full HP.\n" +
-                        "Your tasks, streaks, history, rewards and story stay." +
-                        if (cost > 0) "\nIt costs ${jsNum(cost)} gold." else ""
+                    tr("Level {level} becomes level 1, with 0 XP and full HP.", "level" to character.lvl) + "\n" +
+                        tr("Your tasks, streaks, history, rewards and story stay.") +
+                        if (cost > 0) "\n" + tr("It costs {cost} gold.", "cost" to jsNum(cost)) else ""
                 )
                 Spacer(Modifier.height(16.dp))
-                Text("Your new class", fontWeight = FontWeight.Bold)
+                Text(tr("Your new class"), fontWeight = FontWeight.Bold)
                 Column(Modifier.selectableGroup()) {
                     classes.forEach { (cls, virtue) ->
                         Row(
@@ -75,9 +76,9 @@ fun RebirthDialog(
                         ) {
                             RadioButton(selected = picked == cls, onClick = null)
                             Spacer(Modifier.width(12.dp))
-                            Text(cls)
+                            Text(tr(cls))
                             Spacer(Modifier.width(8.dp))
-                            Text(virtue, color = TextSecondary, fontSize = 12.sp)
+                            Text(tr(virtue), color = TextSecondary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -85,12 +86,12 @@ fun RebirthDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(picked) }, modifier = Modifier.testTag("rebirth_confirm")) {
-                Text("Be reborn", color = PrimaryNeon, fontWeight = FontWeight.Bold)
+                Text(tr("Be reborn"), color = PrimaryNeon, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("rebirth_cancel")) {
-                Text("Cancel", color = TextSecondary)
+                Text(tr("Cancel"), color = TextSecondary)
             }
         },
     )

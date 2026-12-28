@@ -60,6 +60,8 @@ import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.OptiSelectorTokens
 import kotlin.math.abs
 import kotlin.math.max
+import com.example.text.tr
+import com.example.text.trKey
 
 /** `.btn.primary` text color (index.html:478). */
 val PrimaryInk = Color(0xFF1D0F38)
@@ -103,9 +105,9 @@ fun FullWindow(onDismiss: () -> Unit, dismissOnBack: Boolean = true, content: @C
 
 /** Opti's death overlay copy (index.html:1080-1083). */
 object DeathText {
-    const val TITLE = "You died!"
-    const val BODY = "You ran out of Health. You lost a level and some gold, and your HP was restored. Be careful out there."
-    const val BUTTON = "Continue"
+    val TITLE = trKey("You died!")
+    val BODY = trKey("You ran out of Health. You lost a level and some gold, and your HP was restored. Be careful out there.")
+    val BUTTON = trKey("Continue")
 }
 
 /**
@@ -123,14 +125,14 @@ fun DeathOverlay(onContinue: () -> Unit) {
         ) {
             Column(Modifier.widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    DeathText.TITLE, color = OptiRootTokens.Red, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    tr(DeathText.TITLE), color = OptiRootTokens.Red, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 20.dp).testTag("death_title"),
                 )
                 Text(
-                    DeathText.BODY, color = OptiRootTokens.Muted, fontSize = 11.sp, lineHeight = 1.5.em,
+                    tr(DeathText.BODY), color = OptiRootTokens.Muted, fontSize = 11.sp, lineHeight = 1.5.em,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 11.dp),
                 )
-                PrimaryButton(DeathText.BUTTON, onContinue, Modifier.testTag("death_continue"))
+                PrimaryButton(tr(DeathText.BUTTON), onContinue, Modifier.testTag("death_continue"))
             }
         }
     }
@@ -233,11 +235,11 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
             ) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("Log reps", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, modifier = Modifier.padding(bottom = 2.dp))
+                        Text(tr("Log reps"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, modifier = Modifier.padding(bottom = 2.dp))
                         Text(title, fontSize = 11.sp, color = OptiRootTokens.Muted, lineHeight = 1.5.em, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("rep_title"))
                     }
                     PrimaryButton(
-                        "Confirm",
+                        tr("Confirm"),
                         onClick = { val n = draft.value; if (n == 0) onClose() else onCommit(n) },
                         enabled = draft.canConfirm,
                         padH = 16, padV = 0,
@@ -246,7 +248,7 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
                 }
                 // .repRow (margin-top 10 inline, 6 0 14 in CSS; the inline style wins for the top)
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RepSide("−", "remove one") { set(draft.adjust(-1)) }
+                    RepSide("−", tr("remove one")) { set(draft.adjust(-1)) }
                     val ishape = RoundedCornerShape(8.dp)
                     BasicTextField(
                         value = field,
@@ -270,7 +272,7 @@ fun RepSheet(title: String, positive: Boolean, onClose: () -> Unit, onCommit: (I
                             .padding(9.dp) // 8 + the 1 dp border
                             .testTag("bulk_reps_input"),
                     )
-                    RepSide("+", "add one") { set(draft.adjust(1)) }
+                    RepSide("+", tr("add one")) { set(draft.adjust(1)) }
                 }
                 // .repQuickRow: 3 columns, gap 8, margin-bottom 16
                 Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

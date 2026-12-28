@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.sync.SafetyCopies
 import com.example.saga.PackLabel
+import com.example.text.tr
 import com.example.ui.settings.AppearanceTexts
 import com.example.ui.settings.ColTitle
 import com.example.ui.settings.ConfirmOp
@@ -50,12 +51,12 @@ fun rememberSagaFiles(viewModel: SagaViewModel): SagaFiles {
     val context = LocalContext.current.applicationContext
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.importFrom(uri) { say(if (it) "Game loaded" else "The game could not be loaded from that file") }
+        if (uri != null) viewModel.importFrom(uri) { say(if (it) tr("Game loaded") else tr("The game could not be loaded from that file")) }
     }
     val scope = rememberCoroutineScope()
     // Plain text; as JSON the system could add .json to its name.
     val damaged = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) scope.launch { saveFile(context, uri, "Safety copy saved") { viewModel.damagedText() } }
+        if (uri != null) scope.launch { saveFile(context, uri, tr("Safety copy saved")) { viewModel.damagedText() } }
     }
     return SagaFiles(
         load = { load.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
@@ -107,13 +108,13 @@ fun SagaSettingsBlock(viewModel: SagaViewModel, files: SagaFiles) {
                 val context = LocalContext.current.applicationContext
                 SagaCopyRow(c) {
                     viewModel.goBackTo(c) { ok ->
-                        Toast.makeText(context, if (ok) "Game loaded" else "The safety copy could not be loaded", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (ok) tr("Game loaded") else tr("The safety copy could not be loaded"), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
             val damaged by viewModel.damagedCopy.collectAsStateWithLifecycle()
             damaged?.let { c -> SagaDamagedRow(c) { files.saveDamaged(c) } }
-            Text(AppearanceTexts.LANTERN_CREDITS, fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_credits"))
+            Text(screenText()(AppearanceTexts.LANTERN_CREDITS), fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_credits"))
         }
     }
 }
@@ -124,14 +125,14 @@ internal fun SagaCopyRow(copy: SafetyCopies.Copy, onGoBack: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     val from = localDateTime(copy.savedAt)
     Text(
-        "Safety copy of the game from $from, kept before another game replaced it.",
+        tr("Safety copy of the game from {from}, kept before another game replaced it.", "from" to from),
         fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_copy_line"),
     )
-    OptiButton("Go back to the safety copy", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_copy")) {
+    OptiButton(tr("Go back to the safety copy"), Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_copy")) {
         asking = true
     }
     if (!asking) return
-    SagaQuestion("Go back", "Replace the game on this phone with the safety copy from $from? A copy of the present game is kept first.", { asking = false }) {
+    SagaQuestion(tr("Go back"), tr("Replace the game on this phone with the safety copy from {from}? A copy of the present game is kept first.", "from" to from), { asking = false }) {
         asking = false
         onGoBack()
     }
@@ -141,20 +142,20 @@ internal fun SagaCopyRow(copy: SafetyCopies.Copy, onGoBack: () -> Unit) {
 @Composable
 internal fun SagaDamagedRow(copy: SafetyCopies.Copy, onSave: () -> Unit) {
     Text(
-        "A game that could not be read was replaced on ${localDateTime(copy.savedAt)}. Its text is kept here. It cannot be loaded.",
+        tr("A game that could not be read was replaced on {date}. Its text is kept here. It cannot be loaded.", "date" to localDateTime(copy.savedAt)),
         fontSize = 11.sp, color = OptiRootTokens.Muted, modifier = Modifier.testTag("lantern_damaged_line"),
     )
-    OptiButton("Save damaged game", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_damaged"), onClick = onSave)
+    OptiButton(tr("Save damaged game"), Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_damaged"), onClick = onSave)
 }
 
 /** "Load game from a file". Asks first: the file replaces the present game. */
 @Composable
 internal fun SagaLoadButton(onLoad: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
-    OptiButton("Load game from a file", Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_import")) {
+    OptiButton(tr("Load game from a file"), Kind.GHOST, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lantern_import")) {
         asking = true
     }
-    if (asking) SagaQuestion("Load game", "Replace the game on this phone with the game from a file? A copy of the present game is kept first.", { asking = false }) {
+    if (asking) SagaQuestion(tr("Load game"), tr("Replace the game on this phone with the game from a file? A copy of the present game is kept first."), { asking = false }) {
         asking = false
         onLoad()
     }
@@ -162,7 +163,7 @@ internal fun SagaLoadButton(onLoad: () -> Unit) {
 
 /** Only the look of the Settings questions is used: the answer stays here. */
 @Composable
-internal fun SagaQuestion(title: String, text: String, onNo: () -> Unit, yes: String = "Yes", no: String = "Cancel", onYes: () -> Unit) = SettingsModalDialogs(
+internal fun SagaQuestion(title: String, text: String, onNo: () -> Unit, yes: String = screenText()("Yes"), no: String = screenText()("Cancel"), onYes: () -> Unit) = SettingsModalDialogs(
     SettingsUiState(confirm = SettingsConfirm(ConfirmOp.IMPORT, title, text, yes, no)),
     object : SettingsActions {
         override fun confirm(op: ConfirmOp) = onYes()

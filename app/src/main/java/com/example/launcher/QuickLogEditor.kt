@@ -1,5 +1,7 @@
 package com.example.launcher
 
+import com.example.text.trKey
+import com.example.text.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,14 +19,14 @@ import com.example.ui.theme.TextSecondary
  * Wiring into `TaskEditSheet` is a patch for the DashboardScreen owner (WP-8.13_NOTES.md patch D-1).
  */
 object QuickLogEditorText {
-    const val LABEL = "Android shortcut"
-    const val HINT = "Long-press items in the Android app. Only the buttons this habit has are used. The menu shows about 4 items."
+    val LABEL = trKey("Android shortcut")
+    val HINT = trKey("Long-press items in the Android app. Only the buttons this habit has are used. The menu shows about 4 items.")
     /** Opti's option order and labels. */
     val OPTIONS: List<Pair<QuickLogMode, String>> = listOf(
-        QuickLogMode.OFF to "Off",
+        QuickLogMode.OFF to trKey("Off"),
         QuickLogMode.UP to "+1",
         QuickLogMode.DOWN to "−1",
-        QuickLogMode.BOTH to "+1 and −1",
+        QuickLogMode.BOTH to trKey("+1 and −1"),
     )
 }
 
@@ -32,15 +34,15 @@ object QuickLogEditorText {
 fun QuickLogShortcutEditor(value: QuickLogMode?, onChange: (QuickLogMode) -> Unit, modifier: Modifier = Modifier) {
     val current = value ?: QuickLogMode.OFF
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(QuickLogEditorText.LABEL, fontSize = 13.sp, color = TextSecondary)
+        Text(tr(QuickLogEditorText.LABEL), fontSize = 13.sp, color = TextSecondary)
         // Option C segmented control (track #1D1233, accent selected segment).
         com.example.ui.Segmented(
-            options = QuickLogEditorText.OPTIONS.map { (mode, label) -> mode.name.lowercase() to label },
+            options = QuickLogEditorText.OPTIONS.map { (mode, label) -> mode.name.lowercase() to tr(label) },
             selected = current.name.lowercase(),
             onSelect = { key -> QuickLogEditorText.OPTIONS.firstOrNull { it.first.name.lowercase() == key }?.let { onChange(it.first) } },
             modifier = Modifier.fillMaxWidth(),
             tagPrefix = "ql_",
         )
-        Text(QuickLogEditorText.HINT, fontSize = 12.sp, color = TextSecondary)
+        Text(tr(QuickLogEditorText.HINT), fontSize = 12.sp, color = TextSecondary)
     }
 }

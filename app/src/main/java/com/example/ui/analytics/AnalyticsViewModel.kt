@@ -1,5 +1,9 @@
 package com.example.ui.analytics
 
+import com.example.text.trn
+import com.example.text.trKey
+import com.example.text.tr
+import com.example.text.AppText
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
@@ -216,14 +220,14 @@ object AnalyticsCalc {
     val METRIC_COLORS = listOf("#bda8ff", "#50b5e9", "#48b677", "#ffbe5c", "#f9a03f", "#f74e52", "#74b6e0")
     val HEAT_STOPS = listOf("#5b3a86", "#6f4ddb", "#8a5cff", "#a98bff", "#bda8ff")
     val HEAT_LEGEND = listOf("var(--panel2)", "#6f4ddb", "#8a5cff", "#a98bff", "#bda8ff")
-    val V_SOURCES = listOf("Overview" to "overview", "Tag summary" to "tagsummary", "Completed" to "completed", "Created" to "created",
-        "Updated" to "updated", "Incomplete" to "incomplete", "Reps" to "reps", "Reps metric" to "metric", "Streaks" to "streaks", "Tag count" to "tagcount")
+    val V_SOURCES = listOf(trKey("Overview") to "overview", trKey("Tag summary") to "tagsummary", trKey("Completed") to "completed", trKey("Created") to "created",
+        trKey("Updated") to "updated", trKey("Incomplete") to "incomplete", trKey("Reps") to "reps", trKey("Reps metric") to "metric", trKey("Streaks") to "streaks", trKey("Tag count") to "tagcount")
     val V_SPECIAL = listOf("overview", "tagsummary")
-    val V_GROUPS = listOf("Day" to "day", "Week" to "week", "Month" to "month", "Tag" to "tag", "Type" to "type")
-    val V_CHARTS = listOf("List" to "list", "Bar" to "bar", "Line" to "line", "Heatmap" to "heatmap")
-    val V_TYPES = listOf("Habits" to "habit", "Dailies" to "daily", "To-Dos" to "todo")
+    val V_GROUPS = listOf(trKey("Day") to "day", trKey("Week") to "week", trKey("Month") to "month", trKey("Tag") to "tag", trKey("Type") to "type")
+    val V_CHARTS = listOf(trKey("List") to "list", trKey("Bar") to "bar", trKey("Line") to "line", trKey("Heatmap") to "heatmap")
+    val V_TYPES = listOf(trKey("Habits") to "habit", trKey("Dailies") to "daily", trKey("To-Dos") to "todo")
     val V_SNAPSHOT = listOf("incomplete", "streaks", "tagcount")
-    val SNAP_CHIPS = listOf("7d" to "7d", "30d" to "30d", "90d" to "90d", "180d" to "180d", "1y" to "365d", "All" to "all")
+    val SNAP_CHIPS = listOf(trKey("range|7d") to "7d", trKey("range|30d") to "30d", trKey("range|90d") to "90d", trKey("range|180d") to "180d", trKey("range|1y") to "365d", trKey("range|All") to "all")
 
     // ---- dates -----------------------------------------------------------------------------------
     fun localDate(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
@@ -241,7 +245,7 @@ object AnalyticsCalc {
         if (v.isNaN()) "NaN" else if (v == floor(v) && abs(v) < 1e21) v.toLong().toString() else v.toString()
 
     /** JS `n.toLocaleString()` (grouping, up to 3 fraction digits). */
-    fun loc(v: Double, locale: Locale = Locale.getDefault()): String {
+    fun loc(v: Double, locale: Locale = AppText.locale): String {
         val nf = NumberFormat.getNumberInstance(locale)
         nf.maximumFractionDigits = 3
         return nf.format(if (v == 0.0) 0.0 else v)
@@ -626,8 +630,16 @@ object AnalyticsCalc {
     fun tagRows(b: LinkedHashMap<String, Double>, tags: List<TagEntity>): List<AnRow> =
         b.entries.map { (id, v) ->
             val g = if (id == "__none") null else tags.firstOrNull { it.id == id }
-            AnRow(g?.name ?: "(untagged)", v, g?.color ?: "var(--muted)")
+            AnRow(g?.name ?: tr("(untagged)"), v, g?.color ?: "var(--muted)")
         }.sortedByDescending { it.v }
+
+    /** A task type as shown in a chart; the grouping itself goes by the stored one. */
+    private fun typeName(type: String): String = when (type) {
+        "habit" -> tr("type|habit")
+        "daily" -> tr("type|daily")
+        "todo" -> tr("type|todo")
+        else -> type
+    }
 
     /** Opti `anBucket`. */
     fun bucket(events: List<SrcEvent>, group: String, from: Long, to: Long, tags: List<TagEntity>, zone: ZoneId): AnBucket {
@@ -657,7 +669,7 @@ object AnalyticsCalc {
         }
         val b = LinkedHashMap<String, Double>()
         ev.forEach { e -> val ty = e.item?.type ?: (if (!e.title.isNullOrEmpty()) "habit" else "?"); b[ty] = (b[ty] ?: 0.0) + e.v }
-        return AnBucket.Cat(b.entries.map { AnRow(it.key, it.value) }.sortedByDescending { it.v })
+        return AnBucket.Cat(b.entries.map { AnRow(typeName(it.key), it.value) }.sortedByDescending { it.v })
     }
 
     /** Opti `anSnapshotRows` (current state). */
@@ -672,7 +684,7 @@ object AnalyticsCalc {
         if (v.group == "type") {
             val b = LinkedHashMap<String, Double>()
             vals.forEach { (t, w) -> b[t.type] = (b[t.type] ?: 0.0) + w }
-            return b.entries.map { AnRow(it.key, it.value) }.sortedByDescending { it.v }
+            return b.entries.map { AnRow(typeName(it.key), it.value) }.sortedByDescending { it.v }
         }
         val b = LinkedHashMap<String, Double>()
         val idByName = tagIdIndex(d.tags)
@@ -730,7 +742,7 @@ object AnalyticsCalc {
     }
 
     /** Opti `renderView`. */
-    fun renderView(v: AnView, d: AnData, p: AnPrefs, from: Long, to: Long, now: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): ViewBody {
+    fun renderView(v: AnView, d: AnData, p: AnPrefs, from: Long, to: Long, now: Long, zone: ZoneId, locale: Locale = AppText.locale): ViewBody {
         if (v.source == "overview") return overview(d, from, to, now, zone)
         if (v.source == "tagsummary") return tagSummary(d, from, to)
         var chart = v.chart
@@ -771,18 +783,18 @@ object AnalyticsCalc {
         val openTodos = tasks.count { it.type == "todo" && !it.done }
         val dueDailies = tasks.count { it.type == "daily" && isDailyDueToday(it, now, zone) && !it.done }
         return ViewBody.Cards(listOf(
-            AnCardData("Habits", tasks.count { it.type == "habit" }.toString(), "total"),
-            AnCardData("Dailies", tasks.count { it.type == "daily" }.toString(), "$dueDailies due now"),
-            AnCardData("To-Dos", tasks.count { it.type == "todo" }.toString(), "$openTodos open"),
-            AnCardData("Created", created.toString(), "in window"),
-            AnCardData("Updated", updated.toString(), "in window"),
-            AnCardData("Completed", completed.toString(), "in window"),
+            AnCardData(tr("Habits"), tasks.count { it.type == "habit" }.toString(), tr("total")),
+            AnCardData(tr("Dailies"), tasks.count { it.type == "daily" }.toString(), trn("{n} due now", "{n} due now", dueDailies)),
+            AnCardData(tr("To-Dos"), tasks.count { it.type == "todo" }.toString(), trn("{n} open", "{n} open", openTodos)),
+            AnCardData(tr("Created"), created.toString(), tr("in window")),
+            AnCardData(tr("Updated"), updated.toString(), tr("in window")),
+            AnCardData(tr("Completed"), completed.toString(), tr("in window")),
         ))
     }
 
     /** Opti `anTagSummaryBody`. */
     fun tagSummary(d: AnData, from: Long, to: Long): ViewBody {
-        if (d.tags.isEmpty()) return ViewBody.Note("No tags yet. Add tags to tasks (in the task editor) to see per-tag analytics.")
+        if (d.tags.isEmpty()) return ViewBody.Note(tr("No tags yet. Add tags to tasks (in the task editor) to see per-tag analytics."))
         fun inWin(ms: Long) = ms != 0L && ms >= from && ms <= to
         val idByName = tagIdIndex(d.tags)
         val rows = d.tags.map { g ->
@@ -796,10 +808,24 @@ object AnalyticsCalc {
 
     /** Opti `viewMetaLabel`. */
     fun viewMetaLabel(v: AnView, metrics: List<AnMetric>, p: AnPrefs): String {
-        if (v.source in V_SPECIAL) return "summary"
-        if (v.source == "metric") return "metric: " + (viewMetric(v, metrics, p)?.name ?: "—") + " · by " + v.group + " · " + v.chart
-        return v.source + " · by " + v.group + " · " + v.chart
+        if (v.source in V_SPECIAL) return tr("summary")
+        val source = if (v.source == "metric") tr("metric: {name}", "name" to (viewMetric(v, metrics, p)?.name ?: "—"))
+            else META_SOURCES[v.source]?.let { tr(it) } ?: v.source
+        val group = META_GROUPS[v.group]?.let { tr(it) } ?: "by ${v.group}"
+        val chart = META_CHARTS[v.chart]?.let { tr(it) } ?: v.chart
+        return "$source · $group · $chart"
     }
+
+    private val META_SOURCES = mapOf("completed" to trKey("source|completed"), "created" to trKey("source|created"), "updated" to trKey("source|updated"),
+        "incomplete" to trKey("source|incomplete"), "reps" to trKey("source|reps"), "streaks" to trKey("source|streaks"), "tagcount" to trKey("source|tagcount"))
+    private val META_GROUPS = mapOf("day" to trKey("by day"), "week" to trKey("by week"), "month" to trKey("by month"), "tag" to trKey("by tag"), "type" to trKey("by type"))
+    private val META_CHARTS = mapOf("list" to trKey("chart|list"), "bar" to trKey("chart|bar"), "line" to trKey("chart|line"), "heatmap" to trKey("chart|heatmap"))
+
+    private val DEFAULT_VIEW_NAMES = setOf(trKey("Overview"), trKey("By tag"), trKey("Completions / day"), trKey("Created by tag"),
+        trKey("Open items by type"), trKey("Activity heatmap"))
+
+    /** A view's name as shown: the built-in ones are stored in English, any other is the user's text. */
+    fun viewName(name: String): String = if (name in DEFAULT_VIEW_NAMES) tr(name) else name
 
     /** Opti `anRowLegend`: the rows that carry a color. */
     fun rowLegend(rows: List<AnRow>): List<LegendItem> = rows.filter { it.color != null }.map { LegendItem(it.label, it.color!!) }
@@ -824,7 +850,7 @@ object AnalyticsCalc {
         var t = start
         while (t <= end) {
             val v = inten[localDayKey(t, zone)] ?: 0.0
-            out += HeatCell(t, v, heatColor(v, maxI), "📅 " + fmtDate(t, zone) + "\n" + (if (v != 0.0) "🔥 " + jsNum(v) + " activity" else "💤 no activity"))
+            out += HeatCell(t, v, heatColor(v, maxI), "📅 " + fmtDate(t, zone) + "\n" + (if (v != 0.0) trn("🔥 {n} activity", "🔥 {n} activity", v.toInt(), "n" to jsNum(v)) else tr("💤 no activity")))
             t = nextLocalDay(t, zone)
         }
         return out
@@ -853,8 +879,11 @@ object AnalyticsCalc {
         }
     }
 
-    fun barTip(label: String, v: Double, locale: Locale = Locale.getDefault(), unit: String = "reps") =
-        "📊 $label\n" + (if (unit == "reps") "🔁 " else "") + loc(v, locale) + (if (unit.isEmpty()) "" else " $unit")
+    fun barTip(label: String, v: Double, locale: Locale = AppText.locale, unit: String = "reps") =
+        "📊 $label\n" + if (unit == "reps") repsLine(v, locale) else loc(v, locale) + (if (unit.isEmpty()) "" else " $unit")
+
+    /** The "🔁 N reps" line of a chart tip. */
+    fun repsLine(v: Double, locale: Locale = AppText.locale): String = trn("🔁 {n} reps", "🔁 {n} reps", if (v % 1.0 == 0.0) v.toInt() else 0, "n" to loc(v, locale))
 
     data class SparkGeom(val w: Double, val h: Double, val pts: List<Pair<Double, Double>>)
 
@@ -889,8 +918,8 @@ object AnalyticsCalc {
         }
     }
 
-    fun compareTips(c: CompareSeries, zone: ZoneId, locale: Locale = Locale.getDefault()): List<List<String>> =
-        c.metrics.map { m -> var run = 0.0; c.days.map { d -> run += c.per[m.id]?.get(d) ?: 0.0; "📈 " + m.name + "\n📅 " + fmtDate(d, zone) + "\n∑ " + loc(run, locale) + " total" } }
+    fun compareTips(c: CompareSeries, zone: ZoneId, locale: Locale = AppText.locale): List<List<String>> =
+        c.metrics.map { m -> var run = 0.0; c.days.map { d -> run += c.per[m.id]?.get(d) ?: 0.0; "📈 " + m.name + "\n📅 " + fmtDate(d, zone) + "\n" + tr("∑ {total} total", "total" to loc(run, locale)) } }
 
     // ---- views / metrics wire objects (Opti key order) ----------------------------------------------------
     /** An Opti view object as `saveView` / `cloneView` / `importViews` leave it. */
@@ -1210,7 +1239,7 @@ class AnalyticsViewModel(
     fun consumeMessage() { _messages.value = null }
 
     fun newViewDraft(): ViewDraft? {
-        if (data.value.views.size >= AnalyticsCalc.MAX_VIEWS) { toast("Max 20 view sections"); return null }
+        if (data.value.views.size >= AnalyticsCalc.MAX_VIEWS) { toast(tr("Max 20 view sections")); return null }
         return ViewDraft()
     }
 
@@ -1229,9 +1258,9 @@ class AnalyticsViewModel(
     /** Opti `saveView()`. Returns false (with a toast) when it did not save. */
     fun saveView(draft: ViewDraft, onDone: () -> Unit = {}): Boolean {
         val name = draft.name.trim()
-        if (name.isEmpty()) { toast("Name required"); return false }
+        if (name.isEmpty()) { toast(tr("Name required")); return false }
         val cur = data.value.views
-        if (draft.id == null && cur.size >= AnalyticsCalc.MAX_VIEWS) { toast("Max 20 view sections"); return false }
+        if (draft.id == null && cur.size >= AnalyticsCalc.MAX_VIEWS) { toast(tr("Max 20 view sections")); return false }
         write {
             val rows = materializeViews()
             persistSeedMetricsIfReferenced(draft.metricId)
@@ -1267,7 +1296,7 @@ class AnalyticsViewModel(
 
     /** Opti `cloneView()`: a copy named "clone - <name>", inserted just below the original. */
     fun cloneView(draft: ViewDraft) {
-        if (data.value.views.size >= AnalyticsCalc.MAX_VIEWS) { toast("Max 20 view sections"); return }
+        if (data.value.views.size >= AnalyticsCalc.MAX_VIEWS) { toast(tr("Max 20 view sections")); return }
         write {
             val rows = materializeViews()
             persistSeedMetricsIfReferenced(draft.metricId)
@@ -1282,7 +1311,7 @@ class AnalyticsViewModel(
             val at = draft.id?.let { order.indexOf(it) } ?: -1
             if (at >= 0) order.add(at + 1, id) else order.add(id)
             prefsAfterCommit { it.copy(viewOrder = order, viewsTouched = true) }
-            toast("Cloned view")
+            toast(tr("Cloned view"))
         }
     }
 
@@ -1316,7 +1345,7 @@ class AnalyticsViewModel(
         val ok = withContext(Dispatchers.IO) {
             runCatching { open()?.use { it.write(text.toByteArray()); true } ?: false }.getOrDefault(false)
         }
-        toast(if (ok) "Views exported (${rows.size})" else "Export failed")
+        toast(if (ok) tr("Views exported ({count})", "count" to rows.size) else tr("Export failed"))
     }
 
     /** Reads a views file, off the main thread as well. [onBadFile]: it could not be read or holds no views. */
@@ -1325,7 +1354,7 @@ class AnalyticsViewModel(
         data.first { it.loaded } // the limit of 20 counts the stored views
         val r = text?.let { importViewsJson(it) }
         if (r == null) onBadFile()
-        else toast("Imported ${r.first} view" + (if (r.first == 1) "" else "s") + (if (r.second > 0) " · ${r.second} skipped (max 20)" else ""))
+        else toast(trn("Imported {n} view", "Imported {n} views", r.first) + (if (r.second > 0) " · " + trn("{n} skipped (max 20)", "{n} skipped (max 20)", r.second) else ""))
     }
 
     /** Opti `importViews()`. Returns (imported, capped), or null when the file is not a views file. */
@@ -1379,13 +1408,13 @@ class AnalyticsViewModel(
      */
     fun saveMetric(d: MetricDraft, makeActive: Boolean = true, onSaved: (String) -> Unit = {}): Boolean {
         val name = d.name.trim()
-        if (name.isEmpty()) { toast("Name required"); return false }
+        if (name.isEmpty()) { toast(tr("Name required")); return false }
         val keyword = if (d.exact) d.keyword else d.keyword.trim()
-        if (d.exact) { if (d.habits.isEmpty()) { toast("Pick at least one habit"); return false } }
-        else if (keyword.isEmpty()) { toast("Keyword required"); return false }
+        if (d.exact) { if (d.habits.isEmpty()) { toast(tr("Pick at least one habit")); return false } }
+        else if (keyword.isEmpty()) { toast(tr("Keyword required")); return false }
         // a decimal comma is what a German keyboard gives; reps of a hidden list (keyword metric) stop nothing
         val habits = d.habits.map { (id, r) -> AnMetricHabit(id, r.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }) }
-        if (d.exact && habits.indices.any { habits[it].reps == null && d.habits[it].second.isNotBlank() }) { toast("Reps must be a number"); return false }
+        if (d.exact && habits.indices.any { habits[it].reps == null && d.habits[it].second.isNotBlank() }) { toast(tr("Reps must be a number")); return false }
         write {
             val list = materializeMetrics()
             val stamp = repository.hlcClock.now()

@@ -1,5 +1,6 @@
 package com.example.ui.attachments
 
+import com.example.text.tr
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,10 +24,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.attachments.AttachmentRepository
 import com.example.data.attachments.BlobState
 import com.example.ui.theme.OptiRootTokens
@@ -110,7 +109,7 @@ internal fun BlobThumb(
             )
             is Decoded.Failed -> Icon(
                 Icons.Outlined.HideImage,
-                contentDescription = stringResource(R.string.attach_missing),
+                contentDescription = tr("Image not available"),
                 tint = OptiRootTokens.Muted,
                 modifier = Modifier.size(size * 0.5f),
             )

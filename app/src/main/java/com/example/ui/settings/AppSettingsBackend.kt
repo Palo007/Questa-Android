@@ -1,5 +1,6 @@
 package com.example.ui.settings
 
+import com.example.text.tr
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
@@ -193,7 +194,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
     }
 
     override fun postTestNotification() {
-        AndroidReminderNotifier(app).post(ReminderPayload("Questa Test", "Notifications are working! ⚔️", "questa-test"))
+        AndroidReminderNotifier(app).post(ReminderPayload(tr("Questa Test"), tr("Notifications are working! ⚔️"), "questa-test"))
     }
 
     override suspend fun previewImport(text: String): ImportPreview = withContext(Dispatchers.Default) {
@@ -241,7 +242,7 @@ class AppSettingsBackend(private val app: QuestaApplication) : SettingsBackend {
 
     override suspend fun exportTrouble(sections: Set<Section>): String? {
         if (Section.LANTERN !in sections) return null
-        return (lantern.read() as? GameRead.Unreadable)?.let { gameTrouble(it) + " The file was made without it." }
+        return (lantern.read() as? GameRead.Unreadable)?.let { gameTrouble(it) + " " + tr("The file was made without it.") }
     }
 
     override suspend fun saveLastExportTs(ts: Long) = store.saveLastExportTs(ts)

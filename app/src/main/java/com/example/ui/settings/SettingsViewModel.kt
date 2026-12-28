@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import com.example.text.trn
+import com.example.text.tr
+import com.example.data.sync.shownError
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -258,8 +261,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                             authState = s[1] as AuthState,
                             waitingToUpload = waiting,
                             lastSyncAt = s[2] as Long,
-                            lastSyncError = s[3] as String?,
-                            lastBackupError = s[4] as String?,
+                            lastSyncError = (s[3] as String?)?.let(::shownError), // stored in English
+                            lastBackupError = (s[4] as String?)?.let(::shownError),
                             charName = ch?.name ?: "Adventurer",
                             charFace = ch?.face ?: "🧙",
                             deviceId = devId,
@@ -350,7 +353,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     // ---- Sync block ----
 
     /** Opti `syncConnect()`: a plain Connect clears a pending force push (sync.js:141-143). */
-    override fun connect() = launchSafe(onError = { _toasts.tryEmit("Error: ${it.localizedMessage}") }) {
+    override fun connect() = launchSafe(onError = { _toasts.tryEmit(tr("Error: {error}", "error" to shownError(it.localizedMessage))) }) {
         _openUrl.tryEmit(backend.authorizationUri(forForcePush = false))
     }
 
@@ -367,11 +370,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
      */
     fun handleRound(r: SyncResult?) {
         when (r) {
-            SyncResult.NeedsFirstConnectChoice -> launchSafe(onError = { _toasts.tryEmit("Sync failed: ${it.localizedMessage}") }) {
+            SyncResult.NeedsFirstConnectChoice -> launchSafe(onError = { _toasts.tryEmit(tr("Sync failed: {error}", "error" to shownError(it.localizedMessage))) }) {
                 val p = backend.firstConnectPreview()
                 _state.update { it.copy(firstConnect = p) }
             }
-            SyncResult.InterlockRefused -> _toasts.tryEmit(SyncManager.INTERLOCK_REFUSED_MESSAGE)
+            SyncResult.InterlockRefused -> _toasts.tryEmit(shownError(SyncManager.INTERLOCK_REFUSED_MESSAGE))
             else -> Unit
         }
     }
@@ -428,10 +431,15 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /** The OS prompt answered: granted -> "Permission granted!" and On; else "Permission: denied" and Off. */
     fun onNotificationPermissionResult(granted: Boolean) = launchSafe {
         if (granted) {
-            _toasts.tryEmit("Permission granted!")
+            _toasts.tryEmit(tr("Permission granted!"))
             backend.setNotificationsEnabled(true)
         } else {
-            _toasts.tryEmit("Permission: " + backend.notificationPermission())
+            _toasts.tryEmit(when (val p = backend.notificationPermission()) {
+                "denied" -> tr("Permission: denied")
+                "default" -> tr("Permission: default")
+                "granted" -> tr("Permission: granted")
+                else -> p
+            })
             backend.setNotificationsEnabled(false)
         }
         refresh()
@@ -440,11 +448,11 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /** Opti `testNotification()`. */
     override fun testNotification() {
         if (backend.notificationPermission() != "granted") {
-            _toasts.tryEmit("Notification permission not granted")
+            _toasts.tryEmit(tr("Notification permission not granted"))
             return
         }
         backend.postTestNotification()
-        _toasts.tryEmit("Test notification sent")
+        _toasts.tryEmit(tr("Test notification sent"))
     }
 
     // ---- WP-8.15: Appearance (Opti openCat('appearance') / openOpt, app.js:6686-6692, 6872-6894) ----
@@ -466,7 +474,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         launchSafe(onError = { e ->
             thickWanted = null
             _state.update { it.copy(card = it.card.copy(cardThick = thickStored)) }
-            _toasts.tryEmit("Error: ${e.localizedMessage}")
+            _toasts.tryEmit(tr("Error: {error}", "error" to shownError(e.localizedMessage)))
         }) {
             try {
                 while (true) {
@@ -512,7 +520,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val perform = buzz
         val r = if (perform != null && _state.value.haptics) safe(false) { perform() } else false
         buzzLast = r
-        _toasts.tryEmit("Vibrate returned: $r")
+        _toasts.tryEmit(tr("Vibrate returned: {result}", "result" to r.toString()))
         val d = diag()
         _state.update { it.copy(hapticsDiag = d, option = "haptics") }
         return d
@@ -533,7 +541,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val r = backend.setAvatarImage(uri)
         val e = r.exceptionOrNull()
         if (e == null) _toasts.tryEmit(AvatarStore.SET_TOAST)
-        else _state.update { it.copy(alert = SettingsAlert("Error", (e as? AvatarRejectedException)?.message ?: AvatarStore.READ_ERROR)) }
+        else _state.update { it.copy(alert = SettingsAlert(tr("Error"), (e as? AvatarRejectedException)?.message ?: AvatarStore.READ_ERROR)) }
     }
 
     override fun removeAvatarImage() = launchSafe {
@@ -572,7 +580,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     private fun readImport(read: suspend () -> String) = launchImport { beginImport(read()) }
 
     private fun launchImport(block: suspend () -> Unit) =
-        launchSafe(onError = { _toasts.tryEmit("Import Error: ${it.localizedMessage}") }) { block() }
+        launchSafe(onError = { _toasts.tryEmit(tr("Import Error: {error}", "error" to shownError(it.localizedMessage))) }) { block() }
 
     /** Opti `importData(ev)`: parse, detect, hash gate, then the section picker; errors as Opti's alerts. */
     fun beginImport(text: String) = launchSafe {
@@ -585,15 +593,15 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             return@launchSafe
         }
         if (p.detected.isEmpty() && p.unknownSections.isNotEmpty()) {
-            _state.update { it.copy(alert = SettingsAlert("Import Error", "This backup was made by a newer version of Questa. Update Questa, then import it again.")) }
+            _state.update { it.copy(alert = SettingsAlert(tr("Import Error"), tr("This backup was made by a newer version of Questa. Update Questa, then import it again."))) }
             return@launchSafe
         }
         if (p.detected.isEmpty() && p.gameProblem != null) {
-            _state.update { it.copy(alert = SettingsAlert("The Lantern Road", p.gameProblem)) }
+            _state.update { it.copy(alert = SettingsAlert(tr("The Lantern Road"), p.gameProblem)) }
             return@launchSafe
         }
         if (p.detected.isEmpty()) {
-            _state.update { it.copy(alert = SettingsAlert("Error", "That file does not look like a valid Questa backup.")) }
+            _state.update { it.copy(alert = SettingsAlert(tr("Error"), tr("That file does not look like a valid Questa backup."))) }
             return@launchSafe
         }
         pendingImportText = text
@@ -633,7 +641,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         val picked = pk.picked
         if (picked.isEmpty()) return
         if (pk.import) {
-            show(SettingsConfirm(ConfirmOp.IMPORT, "Import", SettingsTexts.importConfirmText(pk.mode, picked.size, _state.value.connected)))
+            show(SettingsConfirm(ConfirmOp.IMPORT, tr("Import"), SettingsTexts.importConfirmText(pk.mode, picked.size, _state.value.connected)))
             return
         }
         _state.update { it.copy(picker = null) }
@@ -648,7 +656,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     /** The backup file text for [sections] (all = the normal full backup). */
     suspend fun exportText(sections: Set<Section>): String {
         val text = backend.exportText(sections)
-        backend.exportTrouble(sections)?.let { msg -> _state.update { it.copy(alert = SettingsAlert("The Lantern Road", msg)) } }
+        backend.exportTrouble(sections)?.let { msg -> _state.update { it.copy(alert = SettingsAlert(tr("The Lantern Road"), msg)) } }
         return text
     }
 
@@ -660,7 +668,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     fun onExported(sections: Set<Section>, shared: Boolean) = launchSafe {
         val full = ExportSections.isFull(sections)
         if (full && !shared) backend.saveLastExportTs(backend.nowMs())
-        if (full && shared) show(SettingsConfirm(ConfirmOp.SHARED_SAVED, SettingsTexts.SHARED_TITLE, SettingsTexts.SHARED_TEXT, no = "No"))
+        if (full && shared) show(SettingsConfirm(ConfirmOp.SHARED_SAVED, SettingsTexts.SHARED_TITLE, SettingsTexts.SHARED_TEXT, no = tr("No")))
         backend.logExport(if (!full) "Created partial export" else if (shared) "Created backup file via Share" else "Created backup file via Download")
     }
 
@@ -764,7 +772,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                     _toasts.tryEmit(SettingsTexts.FC_DISABLED)
                     return
                 }
-                show(SettingsConfirm(ConfirmOp.FIRST_CONNECT_PUSH, SettingsTexts.FC_TITLE, SettingsTexts.FC_PUSH_CONFIRM, yes = "Replace", no = "Cancel"))
+                show(SettingsConfirm(ConfirmOp.FIRST_CONNECT_PUSH, SettingsTexts.FC_TITLE, SettingsTexts.FC_PUSH_CONFIRM, yes = tr("Replace"), no = tr("Cancel")))
             }
         }
     }
@@ -774,8 +782,8 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     private fun runFirstConnect(c: FirstConnectChoice) = launchSafe {
         val r = backend.resolveFirstConnect(c)
         if (FirstConnect.isEmptyLocalRefusal(r)) _toasts.tryEmit(SettingsTexts.FC_DISABLED)
-        else if (r is SyncResult.Error) _toasts.tryEmit("Sync failed: ${r.msg}")
-        else if (r == SyncResult.InterlockRefused) _toasts.tryEmit(SyncManager.INTERLOCK_REFUSED_MESSAGE)
+        else if (r is SyncResult.Error) _toasts.tryEmit(tr("Sync failed: {error}", "error" to shownError(r.msg)))
+        else if (r == SyncResult.InterlockRefused) _toasts.tryEmit(shownError(SyncManager.INTERLOCK_REFUSED_MESSAGE))
         refresh()
     }
 
@@ -788,14 +796,14 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         when (backend.saveAppKey(key)) {
             SaveAppKeyResult.Saved -> {
                 _state.update { it.copy(appKeyDialog = false) }
-                _toasts.tryEmit("App key saved")
+                _toasts.tryEmit(tr("App key saved"))
             }
             SaveAppKeyResult.SavedAndReset -> {
                 _state.update { it.copy(appKeyDialog = false) }
-                _toasts.tryEmit("App key changed. Dropbox was disconnected and sync was reset.")
+                _toasts.tryEmit(tr("App key changed. Dropbox was disconnected and sync was reset."))
             }
-            SaveAppKeyResult.DisconnectFirst -> _toasts.tryEmit("Disconnect Dropbox first.")
-            SaveAppKeyResult.NotReady -> _toasts.tryEmit("Sync is not ready, restart the app.")
+            SaveAppKeyResult.DisconnectFirst -> _toasts.tryEmit(tr("Disconnect Dropbox first."))
+            SaveAppKeyResult.NotReady -> _toasts.tryEmit(tr("Sync is not ready, restart the app."))
         }
         refresh()
     }
@@ -816,36 +824,36 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         when (op) {
             ConfirmOp.DISCONNECT -> launchSafe {
                 backend.disconnect()
-                _toasts.tryEmit("Dropbox disconnected")
+                _toasts.tryEmit(tr("Dropbox disconnected"))
                 refresh()
             }
             ConfirmOp.FORCE_PUSH -> launchSafe {
-                _toasts.tryEmit("Pushing this device's data to Dropbox…")
+                _toasts.tryEmit(tr("Pushing this device's data to Dropbox…"))
                 reportForce(backend.forcePush(), SettingsTexts.FORCE_PUSH_DONE)
             }
             ConfirmOp.FORCE_PULL -> launchSafe {
-                _toasts.tryEmit("Pulling Dropbox's data onto this device…")
+                _toasts.tryEmit(tr("Pulling Dropbox's data onto this device…"))
                 reportForce(backend.forcePull(), SettingsTexts.FORCE_PULL_DONE)
             }
             ConfirmOp.FORCE_PUSH_EVENTS -> launchSafe {
-                _toasts.tryEmit("Re-uploading events to Dropbox…")
+                _toasts.tryEmit(tr("Re-uploading events to Dropbox…"))
                 val r = try { backend.forcePushEvents() } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     SyncResult.Error(com.example.data.sync.ErrorKind.INTERNAL, e.message ?: e.toString())
                 }
                 if (r is SyncResult.Error) {
                     // The engine records "event force push failed: <msg>" (Opti syncCfgSave lastError).
-                    _toasts.tryEmit("Force push failed: " + r.msg.removePrefix("event force push failed: "))
+                    _toasts.tryEmit(tr("Force push failed: {error}", "error" to shownError(r.msg.removePrefix("event force push failed: "))))
                 } else if (r == SyncResult.InterlockRefused) {
-                    _toasts.tryEmit("Force push failed: " + SyncManager.INTERLOCK_REFUSED_MESSAGE)
+                    _toasts.tryEmit(tr("Force push failed: {error}", "error" to shownError(SyncManager.INTERLOCK_REFUSED_MESSAGE)))
                 } else {
-                    _toasts.tryEmit("Event history re-uploaded to Dropbox.")
+                    _toasts.tryEmit(tr("Event history re-uploaded to Dropbox."))
                 }
                 refresh()
             }
             // Opti confirmConnectForForcePush: the intent flag is set BEFORE the redirect (WP-8.I W4).
-            ConfirmOp.CONNECT_FORCE_PUSH -> launchSafe(onError = { _toasts.tryEmit("Could not start connect (storage unavailable).") }) {
+            ConfirmOp.CONNECT_FORCE_PUSH -> launchSafe(onError = { _toasts.tryEmit(tr("Could not start connect (storage unavailable).")) }) {
                 val uri = backend.authorizationUri(forForcePush = true)
-                _toasts.tryEmit("Connecting to Dropbox…")
+                _toasts.tryEmit(tr("Connecting to Dropbox…"))
                 _openUrl.tryEmit(uri)
             }
             ConfirmOp.RESET -> launchSafe {
@@ -855,9 +863,9 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    val msg = e.message ?: e.toString()
-                    _state.update { it.copy(alert = SettingsAlert("Reset Error",
-                        "The reset did not finish: $msg\n\nSome data may already have been erased. Check Settings before continuing.")) }
+                    val msg = shownError(e.message ?: e.toString())
+                    _state.update { it.copy(alert = SettingsAlert(tr("Reset Error"),
+                        tr("The reset did not finish: {error}\n\nSome data may already have been erased. Check Settings before continuing.", "error" to msg))) }
                 }
                 refresh()
             }
@@ -885,32 +893,43 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
             try {
                 val r = backend.importBackup(text, picked.toSet(), pk.mode)
                 if (r.sections.isEmpty() && r.gameNote != null) {
-                    _state.update { it.copy(alert = SettingsAlert("The Lantern Road", r.gameNote)) }
+                    _state.update { it.copy(alert = SettingsAlert(tr("The Lantern Road"), shownNote(r.gameNote))) }
                 } else if (Section.EVENTS in r.sections) {
-                    _toasts.tryEmit("Imported · ${r.eventsAdded} events restored")
+                    _toasts.tryEmit(trn("Imported · {n} events restored", "Imported · {n} events restored", r.eventsAdded))
                     // Opti app.js:8578-8586.
-                    val alert = if (r.eventsFailed > 0) SettingsAlert("Import incomplete",
-                        "The sections you picked were restored, but only ${r.eventsAdded} of ${r.eventsAdded + r.eventsFailed}" +
-                            " events could be written to this device. Keep your backup file and free up storage, then import again.", r.summary)
-                    else SettingsAlert("Import complete", "${r.eventsAdded} events restored to this device.", r.summary)
+                    val alert = if (r.eventsFailed > 0) SettingsAlert(tr("Import incomplete"),
+                        trn("The sections you picked were restored, but only {added} of {n} events could be written to this device. Keep your backup file and free up storage, then import again.",
+                            "The sections you picked were restored, but only {added} of {n} events could be written to this device. Keep your backup file and free up storage, then import again.",
+                            r.eventsAdded + r.eventsFailed, "added" to r.eventsAdded), r.summary)
+                    else SettingsAlert(tr("Import complete"), trn("{n} events restored to this device.", "{n} events restored to this device.", r.eventsAdded), r.summary)
                     // One dialog: the tasks first, then the game.
-                    _state.update { it.copy(alert = alert.copy(text = withNote(alert.text, r.gameNote))) }
+                    _state.update { it.copy(alert = alert.copy(text = withNote(alert.text, r.gameNote?.let(::shownNote)))) }
                 } else {
-                    _toasts.tryEmit("Imported")
-                    val text = if (r.full) null else "Restored: " + r.sections.joinToString(", ") { s -> SettingsTexts.sectionLabel(s) } +
-                        ".\n\nEverything else on this device was left as it was."
-                    val said = if (text == null) r.gameNote else withNote(text, r.gameNote)
-                    if (said != null) _state.update { it.copy(alert = SettingsAlert("Import complete", said)) }
+                    _toasts.tryEmit(tr("Imported"))
+                    val text = if (r.full) null else tr("Restored: {parts}.\n\nEverything else on this device was left as it was.",
+                        "parts" to r.sections.joinToString(", ") { s -> SettingsTexts.sectionLabel(s) })
+                    val note = r.gameNote?.let(::shownNote)
+                    val said = if (text == null) note else withNote(text, note)
+                    if (said != null) _state.update { it.copy(alert = SettingsAlert(tr("Import complete"), said)) }
                 }
                 try { backend.startDay() } catch (e: CancellationException) { throw e } catch (e: Exception) { }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.message ?: e.toString()
-                _state.update { it.copy(alert = SettingsAlert("Import Error",
-                    "The import did not finish: $msg\n\nSome of your data may already have been replaced. Keep your backup file and try importing it again.")) }
+                val msg = shownError(e.message ?: e.toString())
+                _state.update { it.copy(alert = SettingsAlert(tr("Import Error"),
+                    tr("The import did not finish: {error}\n\nSome of your data may already have been replaced. Keep your backup file and try importing it again.", "error" to msg))) }
             }
             refresh()
+        }
+    }
+
+    /** The import's note about the game: the lines the importer words in English are translated here. */
+    private fun shownNote(note: String): String = note.split("\n").joinToString("\n") { line ->
+        when {
+            line.startsWith("Install here: ") -> tr("Install here: {story}", "story" to line.removePrefix("Install here: "))
+            line == "The Lantern Road could not be saved on this device." -> tr("The Lantern Road could not be saved on this device.")
+            else -> line
         }
     }
 
@@ -918,7 +937,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
 
     private fun reportForce(r: SyncResult, done: String) {
         when (r) {
-            is SyncResult.Error -> _toasts.tryEmit("Sync failed: ${r.msg}")
+            is SyncResult.Error -> _toasts.tryEmit(tr("Sync failed: {error}", "error" to shownError(r.msg)))
             SyncResult.NeedsFirstConnectChoice, SyncResult.InterlockRefused -> handleRound(r)
             else -> _toasts.tryEmit(done)
         }
@@ -930,7 +949,7 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
     private fun show(c: SettingsConfirm) = _state.update { it.copy(confirm = c) }
 
     /** Runs an action of the user. Once begun it is finished also when the app closes in the middle. */
-    private fun launchSafe(onError: (Exception) -> Unit = { _toasts.tryEmit("Error: ${it.localizedMessage}") }, block: suspend () -> Unit) {
+    private fun launchSafe(onError: (Exception) -> Unit = { _toasts.tryEmit(tr("Error: {error}", "error" to shownError(it.localizedMessage))) }, block: suspend () -> Unit) {
         viewModelScope.launch {
             withContext(NonCancellable) {
                 try {
@@ -956,17 +975,17 @@ class SettingsViewModel(private val backend: SettingsBackend) : ViewModel(), Set
         /** Opti's import error alerts (app.js:8220-8246). */
         fun importErrorAlert(text: String, e: Throwable): SettingsAlert {
             if (e is UnknownFieldCodeException) {
-                return SettingsAlert("Import Error", "This backup was made by a newer version of" +
-                    " Questa. It uses a field this build does not understand (\"" + e.fieldCode + "\"). Update Questa, then import it again.")
+                return SettingsAlert(tr("Import Error"), tr("This backup was made by a newer version of Questa. It uses a field this build does not understand (\"{code}\"). Update Questa, then import it again.",
+                    "code" to e.fieldCode))
             }
             if ((e.message ?: "").contains("hash mismatch")) {
-                return SettingsAlert("Import Error", "This file appears to be corrupted or tampered with (hash mismatch). Import cancelled.")
+                return SettingsAlert(tr("Import Error"), tr("This file appears to be corrupted or tampered with (hash mismatch). Import cancelled."))
             }
             val head = text.removePrefix("﻿").trimStart().firstOrNull()
             return if (head != null && head != '{') {
-                SettingsAlert("Error", "That looks like a CSV or Markdown export. Those are for other apps and cannot be imported. Only a backup .json file can be imported.")
+                SettingsAlert(tr("Error"), tr("That looks like a CSV or Markdown export. Those are for other apps and cannot be imported. Only a backup .json file can be imported."))
             } else {
-                SettingsAlert("Error", "That file does not look like a valid Questa backup.")
+                SettingsAlert(tr("Error"), tr("That file does not look like a valid Questa backup."))
             }
         }
 

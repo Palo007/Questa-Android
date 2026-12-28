@@ -4,6 +4,8 @@ import androidx.datastore.preferences.core.Preferences
 import com.example.data.local.entities.EventLogEntity
 import com.example.data.sync.SyncKeys
 import com.example.data.sync.merge.ConflictEvent
+import com.example.text.tr
+import com.example.text.trn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -16,45 +18,45 @@ import kotlinx.coroutines.flow.map
 val NOTES_OPTIONS: List<Pair<String, Int>> = listOf("Off" to 0, "1 line" to 1, "2 lines" to 2, "3 lines" to 3, "5 lines" to 5)
 
 object AppearanceTexts {
-    const val LANTERN_LABEL = "The Lantern Road"
-    const val LANTERN_DESC = "The story game behind your avatar. Turning it off hides it and keeps your progress."
-    const val LANTERN_STRIP_LABEL = "Show the Shade above my tasks"
-    const val LANTERN_STRIP_DESC = "A slim line with the creature your tasks are wearing down. Tap it to open the game."
-    const val LANTERN_TIP = "Finished tasks give sparks, and sparks open new scenes. " +
-        "The game never changes your tasks, gold or HP. A Questa backup contains the game too."
+    val LANTERN_LABEL: String get() = tr("The Lantern Road")
+    val LANTERN_DESC: String get() = tr("The story game behind your avatar. Turning it off hides it and keeps your progress.")
+    val LANTERN_STRIP_LABEL: String get() = tr("Show the Shade above my tasks")
+    val LANTERN_STRIP_DESC: String get() = tr("A slim line with the creature your tasks are wearing down. Tap it to open the game.")
+    val LANTERN_TIP: String get() = tr("Finished tasks give sparks, and sparks open new scenes. The game never changes your tasks, gold or HP. A Questa backup contains the game too.")
+    // English on purpose: the game screens use it as the key of their own translation.
     const val LANTERN_CREDITS = "Art: the fox, the moth, the other Shades and the small lantern drawn as SVG by Claude; " +
         "the river, the road, the ferrywoman and the large lantern generated with Google Gemini."
-    const val NOTES_LABEL = "Note lines"
-    const val NOTES_DESC = "Lines of a task's notes shown in the list preview."
-    const val NOTES_TITLE = "Note lines on cards"
-    const val NOTES_HINT = "How many lines of a task's notes preview on the list (default 3, like Habitica)."
-    const val THICK_LABEL = "Card thickness"
-    const val THICK_DESC = "Minimum height of each card."
-    const val STREAKS_LABEL = "Streak badges"
-    const val STREAKS_DESC = "Show the 🔥 streak count on daily cards. Streaks keep counting either way."
-    const val HIDE_DIAG_LABEL = "Hide sync & diagnostic events"
+    val NOTES_LABEL: String get() = tr("Note lines")
+    val NOTES_DESC: String get() = tr("Lines of a task's notes shown in the list preview.")
+    val NOTES_TITLE: String get() = tr("Note lines on cards")
+    val NOTES_HINT: String get() = tr("How many lines of a task's notes preview on the list (default 3, like Habitica).")
+    val THICK_LABEL: String get() = tr("Card thickness")
+    val THICK_DESC: String get() = tr("Minimum height of each card.")
+    val STREAKS_LABEL: String get() = tr("Streak badges")
+    val STREAKS_DESC: String get() = tr("Show the 🔥 streak count on daily cards. Streaks keep counting either way.")
+    val HIDE_DIAG_LABEL: String get() = tr("Hide sync & diagnostic events")
     /** Matches [FeedFilters.DIAGNOSTIC_KINDS]; conflict decisions have their own toggle. */
-    const val HIDE_DIAG_DESC = "Hide diagnostic events (app lifecycle, storage, clock skew and clock resets, quota errors) from the Activity Feed."
-    const val HIDE_CONFLICTS_LABEL = "Hide conflict decisions"
-    const val HIDE_CONFLICTS_DESC = "Hide sync conflict resolution events from the Activity Feed."
-    const val PAUSE_LABEL = "Pause tracking"
-    const val PAUSE_DESC = "Prevent HP loss and streak breaks when away. Dailies still give rewards."
-    const val HAPTICS_HINT = "Vibration feedback when you tap buttons, check tasks, and complete dailies. Requires device support."
-    const val HAPTICS_DND = "If buzz() returns \"accepted\" but no vibration is felt: Android DND / Silent mode suppresses vibration silently. The API has no way to detect this."
-    const val AVATAR_TIP = "Type an emoji, or upload a PNG, JPEG or GIF (max 1 MB) to use as your avatar. An uploaded image takes priority over the emoji."
+    val HIDE_DIAG_DESC: String get() = tr("Hide diagnostic events (app lifecycle, storage, clock skew and clock resets, quota errors) from the Activity Feed.")
+    val HIDE_CONFLICTS_LABEL: String get() = tr("Hide conflict decisions")
+    val HIDE_CONFLICTS_DESC: String get() = tr("Hide sync conflict resolution events from the Activity Feed.")
+    val PAUSE_LABEL: String get() = tr("Pause tracking")
+    val PAUSE_DESC: String get() = tr("Prevent HP loss and streak breaks when away. Dailies still give rewards.")
+    val HAPTICS_HINT: String get() = tr("Vibration feedback when you tap buttons, check tasks, and complete dailies. Requires device support.")
+    val HAPTICS_DND: String get() = tr("If buzz() returns \"accepted\" but no vibration is felt: Android DND / Silent mode suppresses vibration silently. The API has no way to detect this.")
+    val AVATAR_TIP: String get() = tr("Type an emoji, or upload a PNG, JPEG or GIF (max 1 MB) to use as your avatar. An uploaded image takes priority over the emoji.")
 
     /** Opti `nl === 0 ? 'Off' : nl + ' line' + (nl === 1 ? '' : 's')`. */
-    fun notesLabel(n: Int): String = if (n == 0) "Off" else "$n line" + (if (n == 1) "" else "s")
+    fun notesLabel(n: Int): String = if (n == 0) tr("Off") else trn("{n} line", "{n} lines", n)
 
     /** Opti `cp === 0 ? 'Default' : '+' + cp + ' px'` (app.js:6842). */
-    fun cardThickLabel(px: Int): String = if (px == 0) "Default" else "+$px px"
+    fun cardThickLabel(px: Int): String = if (px == 0) tr("Default") else "+$px px"
 
     /** Opti's haptics diagnostics line (app.js:6966). */
     fun hapticsDiagLine(d: HapticsDiag): String =
-        "API: " + d.type + " · Last: " + (d.lastResult?.toString() ?: "(none)") + " · Count: " + d.count +
+        tr("API: {type} · Last: {last} · Count: {count}", "type" to d.type, "last" to (d.lastResult?.toString() ?: tr("(none)")), "count" to d.count) +
             // MIUI/HyperOS and OEM skins ship haptic_feedback_enabled=0, which silently zeroes
             // the TOUCH vibration usage (vibrator service log: "ignored_for_settings").
-            if (d.systemHapticsOff) " · System touch vibration OFF — enable it in Android settings (Sound & vibration)" else ""
+            if (d.systemHapticsOff) " · " + tr("System touch vibration OFF — enable it in Android settings (Sound & vibration)") else ""
 }
 
 /**

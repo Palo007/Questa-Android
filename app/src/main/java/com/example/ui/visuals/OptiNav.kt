@@ -26,18 +26,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.theme.OptiSelectorTokens
+import com.example.text.tr
+import com.example.text.trKey
 
 /**
  * Opti's nav buttons (index.html:1067-1073): the emoji icon and the label per Kotlin tab name.
  * The Activity tab (CR-KT-012, was Logs) is Kotlin-only (no Opti button); it takes a clipboard emoji.
  */
 fun navItem(tab: String): Pair<String, String> = when (tab) {
-    "Habits" -> "🔁" to "Habits"
-    "Dailies" -> "📅" to "Dailies"
-    "Todos" -> "✅" to "To-Dos"
-    "Analytics" -> "📊" to "Analytics"
-    "Rewards" -> "🏪" to "Rewards"
-    "Activity" -> "📋" to "Activity"
+    "Habits" -> "🔁" to trKey("tab|Habits")
+    "Dailies" -> "📅" to trKey("tab|Dailies")
+    "Todos" -> "✅" to trKey("tab|To-Dos")
+    "Analytics" -> "📊" to trKey("tab|Analytics")
+    "Rewards" -> "🏪" to trKey("tab|Rewards")
+    "Activity" -> "📋" to trKey("tab|Activity")
     else -> "•" to tab
 }
 
@@ -95,7 +97,7 @@ fun OptiNavBar(tabs: List<String>, selected: Int, maxWidth: Dp, onSelect: (Int) 
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(icon, fontSize = 20.sp)
-                    Text(label, fontSize = 11.sp, color = if (on) OptiRootTokens.Accent else OptiRootTokens.Muted, maxLines = 1)
+                    Text(tr(label), fontSize = 11.sp, color = if (on) OptiRootTokens.Accent else OptiRootTokens.Muted, maxLines = 1)
                 }
             }
         }

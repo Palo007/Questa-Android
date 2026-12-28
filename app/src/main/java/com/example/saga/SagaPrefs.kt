@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.LocaleList
 import com.example.saga.packs.PackLang
+import com.example.text.AppText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +37,9 @@ class SagaPrefs private constructor(context: Context) {
     /** Its own file, which no backup or phone transfer takes: another phone has its own language. */
     private val languagePrefs = context.getSharedPreferences("lantern_language", Context.MODE_PRIVATE)
 
-    /** The language of the stories, a code; "" = as this device. Kept here only, never in the game. */
+    private val assets = context.assets
+
+    /** The language of the whole app and the stories, a code; "" = as this device. Kept here only, never in the game. */
     private val _storyLanguage = MutableStateFlow(languagePrefs.getString(KEY_LANGUAGE, "").orEmpty())
     val storyLanguage: StateFlow<String> = _storyLanguage.asStateFlow()
 
@@ -55,17 +58,22 @@ class SagaPrefs private constructor(context: Context) {
     fun setStoryLanguage(code: String) {
         languagePrefs.edit().putString(KEY_LANGUAGE, code).apply()
         _storyLanguage.value = code
-        _language.value = _language.value.copy(choice = code)
+        val speak = _language.value.copy(choice = code)
+        AppText.use(assets, speak)
+        _language.value = speak
     }
 
     /** The language to show a story in that has [has]. */
     fun shownLanguage(has: Collection<String>): String = language.value.of(has)
 
     fun deviceChanged() {
-        _language.value = _language.value.copy(device = readDevice())
+        val speak = _language.value.copy(device = readDevice())
+        AppText.use(assets, speak)
+        _language.value = speak
     }
 
     init {
+        AppText.use(assets, _language.value)
         // The phone's language can change while the app lives.
         context.registerComponentCallbacks(object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) = deviceChanged()

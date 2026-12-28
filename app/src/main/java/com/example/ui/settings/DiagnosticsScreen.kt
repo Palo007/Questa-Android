@@ -34,6 +34,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.text.tr
 import java.io.File
 
 private val DiagBg = Color(0xFF000000)
@@ -62,24 +63,24 @@ internal fun DiagnosticsDialog(v: DiagnosticsView, actions: SettingsActions, onR
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OptiFlexRow(Modifier.fillMaxWidth()) {
-                OptiButton("Copy all", Kind.GHOST, Modifier.testTag("diag_copy")) { copyDiagnostics(context, v.exportText) }
-                OptiButton("Share", Kind.GHOST, Modifier.testTag("diag_share")) { shareDiagnostics(context, v) }
-                OptiButton("Save file", Kind.GHOST, Modifier.testTag("diag_export")) { actions.exportDiagnostics() }
-                OptiButton("Close", Kind.GHOST, Modifier.testTag("diag_close")) { actions.closeDiagnostics() }
+                OptiButton(tr("Copy all"), Kind.GHOST, Modifier.testTag("diag_copy")) { copyDiagnostics(context, v.exportText) }
+                OptiButton(tr("Share"), Kind.GHOST, Modifier.testTag("diag_share")) { shareDiagnostics(context, v) }
+                OptiButton(tr("Save file"), Kind.GHOST, Modifier.testTag("diag_export")) { actions.exportDiagnostics() }
+                OptiButton(tr("Close"), Kind.GHOST, Modifier.testTag("diag_close")) { actions.closeDiagnostics() }
             }
             // CR-KT-022: manual re-run of the one-shot completion-history backfill (idempotent;
             // the boot hook normally has it covered -- this is the "after a sync" fallback path).
-            OptiButton("Restore completion history", Kind.GHOST, Modifier.testTag("restore_history_button")) { onRepairHistory() }
+            OptiButton(tr("Restore completion history"), Kind.GHOST, Modifier.testTag("restore_history_button")) { onRepairHistory() }
             SelectionContainer(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxSize().background(DiagPanel).border(BorderStroke(1.dp, DiagLine))
                         .verticalScroll(rememberScrollState()).padding(8.dp)
                 ) {
-                    Mono("Diagnostics", bold = true)
+                    Mono(tr("Diagnostics"), bold = true)
                     v.rows.forEach { (k, value) -> Mono("$k: $value", Modifier.testTag("diag_row_$k")) }
                     Mono("")
-                    Mono("Recent errors (newest first): " + v.ring.size, bold = true, modifier = Modifier.testTag("diag_ring_title"))
-                    if (v.ring.isEmpty()) Mono("none")
+                    Mono(tr("Recent errors (newest first): {count}", "count" to v.ring.size), bold = true, modifier = Modifier.testTag("diag_ring_title"))
+                    if (v.ring.isEmpty()) Mono(tr("errors|none"))
                     v.ring.forEachIndexed { i, line -> Mono(line, Modifier.testTag("diag_ring_$i")) }
                 }
             }
@@ -99,7 +100,7 @@ private fun Mono(text: String, modifier: Modifier = Modifier, bold: Boolean = fa
 private fun copyDiagnostics(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText("Questa diagnostics", text))
-    Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, tr("Diagnostics copied"), Toast.LENGTH_SHORT).show()
 }
 
 private fun shareDiagnostics(context: Context, v: DiagnosticsView) {
@@ -113,8 +114,8 @@ private fun shareDiagnostics(context: Context, v: DiagnosticsView) {
             putExtra(Intent.EXTRA_SUBJECT, "Questa diagnostics")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(share, "Share diagnostics"))
+        context.startActivity(Intent.createChooser(share, tr("Share diagnostics")))
     } catch (e: Exception) {
-        Toast.makeText(context, "Share error: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, tr("Share error: {error}", "error" to e.localizedMessage.toString()), Toast.LENGTH_LONG).show()
     }
 }

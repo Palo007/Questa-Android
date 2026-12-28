@@ -1,5 +1,8 @@
 package com.example.ui.analytics
 
+import com.example.text.trn
+import com.example.text.tr
+import com.example.text.AppText
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -222,8 +225,8 @@ private fun AnStreakRow(title: String, right: String) {
 
 /** `.anList` rows: optional 10dp dot, label, bold value (Opti `anListHTML`). */
 @Composable
-fun AnList(rows: List<AnRow>, locale: Locale = Locale.getDefault()) {
-    if (rows.isEmpty()) { AnNote("No data in this window."); return }
+fun AnList(rows: List<AnRow>, locale: Locale = AppText.locale) {
+    if (rows.isEmpty()) { AnNote(tr("No data in this window.")); return }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         rows.forEach { r -> AnListRow(r.color, r.label, AnalyticsCalc.loc(r.v, locale)) }
     }
@@ -260,9 +263,9 @@ fun LegendChips(items: List<LegendItem>) {
 @Composable
 fun HeatLegend() {
     Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text("Less", color = T.Muted, fontSize = 11.sp)
+        Text(tr("heat|Less"), color = T.Muted, fontSize = 11.sp)
         AnalyticsCalc.HEAT_LEGEND.forEach { Box(Modifier.size(HEAT_CELL).background(cssColor(it), RoundedCornerShape(2.dp))) }
-        Text("More", color = T.Muted, fontSize = 11.sp)
+        Text(tr("heat|More"), color = T.Muted, fontSize = 11.sp)
     }
 }
 
@@ -279,9 +282,9 @@ internal fun barColor(colors: List<String?>, i: Int, default: Color): Color = co
 
 /** Opti `svgBars` (viewBox 300 x 90, `xMidYMax meet`, 0.5 baseline, top-rounded bars, tap = pin tip). */
 @Composable
-fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accent, locale: Locale = Locale.getDefault(),
+fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accent, locale: Locale = AppText.locale,
               unit: String = "reps", barColors: List<String?> = emptyList()) {
-    if (values.isEmpty()) { EmptyChart(300f / 90f, "No data"); return }
+    if (values.isEmpty()) { EmptyChart(300f / 90f, tr("No data")); return }
     val geom = remember(values) { AnalyticsCalc.barsGeom(values) }
     val tip = LocalTip.current
     val key = remember { Any() }
@@ -321,7 +324,7 @@ fun BarsChart(labels: List<String>, values: List<Double>, color: Color = T.Accen
 @Composable
 fun SparkChart(chart: SeriesChart) {
     val geom = remember(chart) { AnalyticsCalc.sparkGeom(chart.series.map { it.v }, chart.cumulative, chart.h) }
-    if (geom == null) { EmptyChart(300f / chart.h, "No data in this window"); return }
+    if (geom == null) { EmptyChart(300f / chart.h, tr("No data in this window")); return }
     val color = cssColor(chart.color)
     val tip = LocalTip.current
     val key = remember { Any() }
@@ -359,10 +362,10 @@ fun SparkChart(chart: SeriesChart) {
 
 /** Opti `svgCompare` (viewBox 300 x 110): one cumulative line per metric in METRIC_COLORS. */
 @Composable
-fun CompareChart(c: CompareSeries, zone: ZoneId, locale: Locale = Locale.getDefault()) {
+fun CompareChart(c: CompareSeries, zone: ZoneId, locale: Locale = AppText.locale) {
     val lines = remember(c) { AnalyticsCalc.compareGeom(c) }
-    if (lines == null) { EmptyChart(300f / 110f, "No data in this window"); return }
-    val tips = remember(c) { AnalyticsCalc.compareTips(c, zone, locale) }
+    if (lines == null) { EmptyChart(300f / 110f, tr("No data in this window")); return }
+    val tips = remember(c, locale, AppText.lang) { AnalyticsCalc.compareTips(c, zone, locale) }
     val tip = LocalTip.current
     val key = remember { Any() }
     var sel by remember(c) { mutableStateOf<Pair<Int, Int>?>(null) } // indexes: new data drops them
@@ -487,7 +490,7 @@ internal fun AnChip(text: String, on: Boolean, dashed: Boolean = false, onDouble
                 role = if (dashed) Role.Button else Role.Tab
                 if (!dashed) selected = on
                 this.onClick(label = null, action = { tap(); true })
-                if (onDoubleTap != null) this.onLongClick(label = "Edit", action = { onDoubleTap(); true })
+                if (onDoubleTap != null) this.onLongClick(label = tr("Edit"), action = { onDoubleTap(); true })
             }
             .padding(horizontal = 5.dp, vertical = 2.dp))
 }
@@ -554,14 +557,14 @@ private fun TagChip(name: String, color: String, on: Boolean, onClick: () -> Uni
 // ---- views -------------------------------------------------------------------------------------------------------
 /** Draws one Opti `renderView` result. */
 @Composable
-fun ViewBodyContent(body: ViewBody, locale: Locale = Locale.getDefault()) {
+fun ViewBodyContent(body: ViewBody, locale: Locale = AppText.locale) {
     when (body) {
         is ViewBody.Cards -> AnCards(body.cards)
         is ViewBody.Note -> AnNote(body.text)
         is ViewBody.TagSummary -> {
             FullCard { BarsChart(body.bars.map { it.label }, body.bars.map { it.v }, T.Accent, locale, unit = "") }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                body.rows.forEach { r -> AnListRow(r.color, r.name, "${r.count} items · ${r.comp} done · ${r.created} new") }
+                body.rows.forEach { r -> AnListRow(r.color, r.name, trn("{n} items", "{n} items", r.count) + " · " + trn("{n} done", "{n} done", r.comp) + " · " + trn("{n} new", "{n} new", r.created)) }
             }
         }
         is ViewBody.ListRows -> AnList(body.rows, locale)
@@ -579,27 +582,27 @@ private fun ViewsSection(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from: Lo
                          onExport: () -> Unit, onImport: () -> Unit, onNew: () -> Unit, onEdit: (String) -> Unit) {
     val views = d.views
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("📐 Custom views (${views.size}/20)", color = T.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(tr("📐 Custom views ({count}/20)", "count" to views.size), color = T.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompactBtn("📥 Export", "an_export", onExport)
-            CompactBtn("📤 Import", "an_import", onImport)
+            CompactBtn(tr("📥 Export"), "an_export", onExport)
+            CompactBtn(tr("📤 Import"), "an_import", onImport)
         }
     }
-    if (views.isEmpty()) AnNote("No view sections yet. Tap “+ Add view section” to build one.")
+    if (views.isEmpty()) AnNote(tr("No view sections yet. Tap “+ Add view section” to build one."))
     views.forEachIndexed { i, v ->
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).testTag("an_view_section")) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // name and meta share what the buttons leave, so a long name never pushes them out
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(v.name, color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(AnalyticsCalc.viewName(v.name), color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(AnalyticsCalc.viewMetaLabel(v, d.metrics, p), color = T.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
                 AnMini("↑", enabled = i > 0) { vm.moveView(v.id, -1) }
                 AnMini("↓", enabled = i < views.size - 1) { vm.moveView(v.id, 1) }
-                AnMini("edit") { onEdit(v.id) }
+                AnMini(tr("edit")) { onEdit(v.id) }
             }
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                val body = remember(v, d, p, from, to) { AnalyticsCalc.renderView(v, d, p, from, to, now, zone) }
+                val body = remember(v, d, p, from, to, AppText.lang, AppText.locale) { AnalyticsCalc.renderView(v, d, p, from, to, now, zone) }
                 ViewBodyContent(body)
             }
         }
@@ -608,9 +611,9 @@ private fun ViewsSection(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from: Lo
     if (views.size < 20) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp).background(T.Panel, RoundedCornerShape(8.dp))
             .border(1.dp, T.Line, RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onNew).padding(10.dp).testTag("an_add_view"), contentAlignment = Alignment.Center) {
-            Text("+ Add view section", color = T.Accent, fontSize = 12.sp)
+            Text(tr("+ Add view section"), color = T.Accent, fontSize = 12.sp)
         }
-    } else AnNote("Maximum of 20 view sections reached.")
+    } else AnNote(tr("Maximum of 20 view sections reached."))
 }
 
 @Composable
@@ -631,51 +634,51 @@ private fun CompactBtn(text: String, tag: String, onClick: () -> Unit) {
 private fun ViewBuilder(vm: AnalyticsViewModel, draft: ViewDraft, onDraft: (ViewDraft) -> Unit, d: AnData, p: AnPrefs, from: Long, to: Long, now: Long, zone: ZoneId,
                         onEditMetric: (String?) -> Unit, onClose: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 26.dp)) {
-        Text(if (draft.id != null) "Edit view" else "New view", color = T.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
-        FieldLabel("Name")
-        AnInput(draft.name, { onDraft(draft.copy(name = it)) }, "e.g. Weekly completions", Modifier.fillMaxWidth(), tag = "an_view_name")
-        FieldLabel("Data")
-        Seg(AnalyticsCalc.V_SOURCES, { draft.source == it }, { onDraft(vm.draftSet(draft, "source", it)) })
+        Text(if (draft.id != null) tr("Edit view") else tr("New view"), color = T.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+        FieldLabel(tr("Name"))
+        AnInput(draft.name, { onDraft(draft.copy(name = it)) }, tr("e.g. Weekly completions"), Modifier.fillMaxWidth(), tag = "an_view_name")
+        FieldLabel(tr("Data"))
+        Seg(AnalyticsCalc.V_SOURCES.map { tr(it.first) to it.second }, { draft.source == it }, { onDraft(vm.draftSet(draft, "source", it)) })
         if (draft.source == "metric") {
-            FieldLabel("Reps metric")
+            FieldLabel(tr("Reps metric"))
             Seg(d.metrics.map { it.name to it.id }, { draft.metricId == it }, { onDraft(vm.draftSet(draft, "metricId", it)) }) {
                 val shape = RoundedCornerShape(8.dp)
                 Box(Modifier.widthIn(min = 50.dp).height(36.dp).background(T.Panel, shape).border(1.dp, T.Line, shape).clickable { onEditMetric(null) }.padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center) { Text("+ new metric", color = T.Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    contentAlignment = Alignment.Center) { Text(tr("+ new metric"), color = T.Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
             }
-            if (draft.metricId != null) Box(Modifier.padding(top = 8.dp, bottom = 2.dp)) { AnMini("Edit this metric") { onEditMetric(draft.metricId) } }
-            else if (d.metrics.isEmpty()) Text("No reps metrics yet — tap “+ new metric” to create one.", color = T.Muted, fontSize = 11.sp, lineHeight = 1.4.em, modifier = Modifier.padding(top = 8.dp))
+            if (draft.metricId != null) Box(Modifier.padding(top = 8.dp, bottom = 2.dp)) { AnMini(tr("Edit this metric")) { onEditMetric(draft.metricId) } }
+            else if (d.metrics.isEmpty()) Text(tr("No reps metrics yet — tap “+ new metric” to create one."), color = T.Muted, fontSize = 11.sp, lineHeight = 1.4.em, modifier = Modifier.padding(top = 8.dp))
         }
         if (draft.source !in AnalyticsCalc.V_SPECIAL) {
-            FieldLabel("Group by")
-            Seg(AnalyticsCalc.V_GROUPS, { draft.group == it }, { onDraft(vm.draftSet(draft, "group", it)) })
-            FieldLabel("Chart")
-            Seg(AnalyticsCalc.V_CHARTS, { draft.chart == it }, { onDraft(vm.draftSet(draft, "chart", it)) })
+            FieldLabel(tr("Group by"))
+            Seg(AnalyticsCalc.V_GROUPS.map { tr(it.first) to it.second }, { draft.group == it }, { onDraft(vm.draftSet(draft, "group", it)) })
+            FieldLabel(tr("Chart"))
+            Seg(AnalyticsCalc.V_CHARTS.map { tr(it.first) to it.second }, { draft.chart == it }, { onDraft(vm.draftSet(draft, "chart", it)) })
             if (draft.source != "metric") {
-                FieldLabel("Only these types (optional)")
-                Seg(AnalyticsCalc.V_TYPES, { it in draft.types }, { ty -> onDraft(draft.copy(types = if (ty in draft.types) draft.types - ty else draft.types + ty)) })
+                FieldLabel(tr("Only these types (optional)"))
+                Seg(AnalyticsCalc.V_TYPES.map { tr(it.first) to it.second }, { it in draft.types }, { ty -> onDraft(draft.copy(types = if (ty in draft.types) draft.types - ty else draft.types + ty)) })
                 if (d.tags.isNotEmpty()) {
-                    FieldLabel("Only these tags (optional)")
+                    FieldLabel(tr("Only these tags (optional)"))
                     FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         d.tags.forEach { g -> TagChip(g.name, g.color, g.id in draft.tags) { onDraft(draft.copy(tags = if (g.id in draft.tags) draft.tags - g.id else draft.tags + g.id)) } }
                     }
                 }
             }
         } else {
-            Text("This view shows a fixed summary layout and ignores grouping, chart and filters.", color = T.Muted, fontSize = 11.sp, lineHeight = 1.4.em, modifier = Modifier.padding(top = 8.dp))
+            Text(tr("This view shows a fixed summary layout and ignores grouping, chart and filters."), color = T.Muted, fontSize = 11.sp, lineHeight = 1.4.em, modifier = Modifier.padding(top = 8.dp))
         }
-        FieldLabel("Preview")
+        FieldLabel(tr("Preview"))
         Column(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 300.dp).background(T.Panel, RoundedCornerShape(8.dp)).border(1.dp, T.Line, RoundedCornerShape(8.dp))
             .verticalScroll(rememberScrollState()).padding(8.dp)) {
-            val body = remember(draft, d, p, from, to) { AnalyticsCalc.renderView(draft.asView(), d, p, from, to, now, zone) }
+            val body = remember(draft, d, p, from, to, AppText.lang, AppText.locale) { AnalyticsCalc.renderView(draft.asView(), d, p, from, to, now, zone) }
             ViewBodyContent(body)
         }
         // phone width (< 480): two per row, 11sp, danger full-width last (index.html:1016-1036)
         FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-            if (draft.id != null) AnBtn("Clone", BtnKind.GHOST, Modifier.weight(1f), 11) { vm.cloneView(draft); onClose() }
-            AnBtn("Cancel", BtnKind.GHOST, Modifier.weight(1f), 11) { onClose() }
-            AnBtn("Save", BtnKind.PRIMARY, Modifier.weight(1f).testTag("an_view_save"), 11) { if (vm.saveView(draft)) onClose() }
-            if (draft.id != null) AnBtn("Delete", BtnKind.DANGER, Modifier.fillMaxWidth(), 11) { vm.deleteView(draft.id); onClose() }
+            if (draft.id != null) AnBtn(tr("Clone"), BtnKind.GHOST, Modifier.weight(1f), 11) { vm.cloneView(draft); onClose() }
+            AnBtn(tr("Cancel"), BtnKind.GHOST, Modifier.weight(1f), 11) { onClose() }
+            AnBtn(tr("Save"), BtnKind.PRIMARY, Modifier.weight(1f).testTag("an_view_save"), 11) { if (vm.saveView(draft)) onClose() }
+            if (draft.id != null) AnBtn(tr("Delete"), BtnKind.DANGER, Modifier.fillMaxWidth(), 11) { vm.deleteView(draft.id); onClose() }
         }
     }
 }
@@ -685,12 +688,12 @@ private fun ViewBuilder(vm: AnalyticsViewModel, draft: ViewDraft, onDraft: (View
 private fun MetricEditor(vm: AnalyticsViewModel, draft: MetricDraft, onDraft: (MetricDraft) -> Unit, tasks: List<TaskEntity>, onSave: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
     AnCard(Modifier.fillMaxWidth().testTag("an_metric_editor")) {
         Column(Modifier.padding(2.dp)) {
-            Text(if (draft.mid != null) "Edit metric" else "New metric", color = T.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp))
-            MLabel("Name", Modifier.padding(top = 10.dp))
-            AnInput(draft.name, { onDraft(draft.copy(name = it)) }, "e.g. Zdvihy", Modifier.fillMaxWidth(), bg = InputBg, radius = 9.dp, tag = "an_metric_name")
-            MLabel("How habits are matched", Modifier.padding(top = 12.dp))
+            Text(if (draft.mid != null) tr("Edit metric") else tr("New metric"), color = T.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp))
+            MLabel(tr("Name"), Modifier.padding(top = 10.dp))
+            AnInput(draft.name, { onDraft(draft.copy(name = it)) }, tr("e.g. Zdvihy"), Modifier.fillMaxWidth(), bg = InputBg, radius = 9.dp, tag = "an_metric_name")
+            MLabel(tr("How habits are matched"), Modifier.padding(top = 12.dp))
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(InputBg).border(1.dp, T.Line, RoundedCornerShape(9.dp)).height(IntrinsicSize.Min)) {
-                listOf(false to "By keyword", true to "Pick exact habits").forEachIndexed { i, (ex, label) ->
+                listOf(false to tr("By keyword"), true to tr("Pick exact habits")).forEachIndexed { i, (ex, label) ->
                     if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(T.Line))
                     val on = draft.exact == ex
                     Box(Modifier.weight(1f).background(if (on) T.Accent else Color.Transparent).clickable(role = Role.Tab) { if (draft.exact != ex) onDraft(draft.copy(exact = ex)) }.semantics { selected = on }.padding(horizontal = 8.dp, vertical = 9.dp),
@@ -698,53 +701,53 @@ private fun MetricEditor(vm: AnalyticsViewModel, draft: MetricDraft, onDraft: (M
                 }
             }
             if (!draft.exact) {
-                MLabel("Habit title contains", Modifier.padding(top = 10.dp))
-                AnInput(draft.keyword, { onDraft(draft.copy(keyword = it)) }, "e.g. zdvih", Modifier.fillMaxWidth(), bg = InputBg, radius = 9.dp, tag = "an_metric_kw")
-                MHint("Counts the number in each matching habit title × your + taps.")
+                MLabel(tr("Habit title contains"), Modifier.padding(top = 10.dp))
+                AnInput(draft.keyword, { onDraft(draft.copy(keyword = it)) }, tr("e.g. zdvih"), Modifier.fillMaxWidth(), bg = InputBg, radius = 9.dp, tag = "an_metric_kw")
+                MHint(tr("Counts the number in each matching habit title × your + taps."))
             } else {
-                MHint("Pick the habits to include. Each habit’s reps-per-tap defaults to the number in its title — set a value to override.")
+                MHint(tr("Pick the habits to include. Each habit’s reps-per-tap defaults to the number in its title — set a value to override."))
                 Row(Modifier.padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MLabel("Selected")
+                    MLabel(tr("Selected"))
                     Text(draft.habits.size.toString(), color = T.Ink, fontSize = 11.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.background(T.Panel2, RoundedCornerShape(999.dp)).border(1.dp, T.Line, RoundedCornerShape(999.dp)).widthIn(min = 20.dp).padding(horizontal = 7.dp, vertical = 1.dp))
                 }
-                if (draft.habits.isEmpty()) MEmpty("No habits selected yet — add some below.")
+                if (draft.habits.isEmpty()) MEmpty(tr("No habits selected yet — add some below."))
                 else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     draft.habits.forEach { (hid, reps) ->
                         val t = tasks.firstOrNull { it.id == hid }
                         val titleNum = t?.let { AnalyticsCalc.jsNum(it.repsPerTap?.takeIf { n -> n != 0 }?.toDouble() ?: AnalyticsCalc.repsPerTap(it.title)) } ?: ""
                         Row(Modifier.fillMaxWidth().background(InputBg, RoundedCornerShape(10.dp)).border(1.dp, T.Line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.size(22.dp).background(T.Panel, CircleShape).border(1.dp, T.Line, CircleShape).clickable(role = Role.Button) { onDraft(draft.copy(habits = draft.habits.filterNot { it.first == hid })) }.semantics { contentDescription = "Remove habit" },
+                            Box(Modifier.size(22.dp).background(T.Panel, CircleShape).border(1.dp, T.Line, CircleShape).clickable(role = Role.Button) { onDraft(draft.copy(habits = draft.habits.filterNot { it.first == hid })) }.semantics { contentDescription = tr("Remove habit") },
                                 contentAlignment = Alignment.Center) { Text("×", color = T.Muted, fontSize = 15.sp, lineHeight = 1.em) }
                             Text(t?.title ?: hid, color = T.Ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             AnInput(reps, { v -> onDraft(draft.copy(habits = draft.habits.map { if (it.first == hid) hid to v else it })) }, titleNum, Modifier.width(62.dp), number = true, textAlign = TextAlign.End)
-                            Text("/tap", color = T.Muted, fontSize = 11.sp)
+                            Text(tr("/tap"), color = T.Muted, fontSize = 11.sp)
                         }
                     }
                 }
-                MLabel("Add habits", Modifier.padding(top = 12.dp, bottom = 6.dp))
+                MLabel(tr("Add habits"), Modifier.padding(top = 12.dp, bottom = 6.dp))
                 var filter by remember { mutableStateOf("") }
-                AnInput(filter, { filter = it }, "Search habits…", Modifier.fillMaxWidth().padding(bottom = 6.dp), bg = InputBg, radius = 9.dp)
+                AnInput(filter, { filter = it }, tr("Search habits…"), Modifier.fillMaxWidth().padding(bottom = 6.dp), bg = InputBg, radius = 9.dp)
                 val chosen = draft.habits.map { it.first }.toSet()
                 val fl = filter.trim().lowercase(Locale.ROOT)
                 val habits = tasks.filter { it.type == "habit" && it.id !in chosen && (fl.isEmpty() || it.title.lowercase(Locale.ROOT).contains(fl)) }
                 Column(Modifier.fillMaxWidth().heightIn(max = 200.dp).background(InputBg, RoundedCornerShape(10.dp)).border(1.dp, T.Line, RoundedCornerShape(10.dp)).verticalScroll(rememberScrollState())) {
-                    if (habits.isEmpty()) MEmpty(if (fl.isNotEmpty()) "No matching habits." else "All habits added.")
+                    if (habits.isEmpty()) MEmpty(if (fl.isNotEmpty()) tr("No matching habits.") else tr("All habits added."))
                     habits.take(50).forEachIndexed { i, t ->
                         if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(T.Line))
                         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onDraft(draft.copy(habits = draft.habits + (t.id to ""))) }.padding(horizontal = 11.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(t.title, color = T.Ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("+ add", color = T.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(tr("+ add"), color = T.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AnBtn("Save", BtnKind.PRIMARY, Modifier.weight(1f).testTag("an_metric_save")) { onSave() }
-                AnBtn("Cancel", BtnKind.GHOST, Modifier.weight(1f)) { onCancel() }
-                if (draft.mid != null) AnBtn("Delete", BtnKind.DANGER, Modifier.weight(1f)) { onDelete() }
+                AnBtn(tr("Save"), BtnKind.PRIMARY, Modifier.weight(1f).testTag("an_metric_save")) { onSave() }
+                AnBtn(tr("Cancel"), BtnKind.GHOST, Modifier.weight(1f)) { onCancel() }
+                if (draft.mid != null) AnBtn(tr("Delete"), BtnKind.DANGER, Modifier.weight(1f)) { onDelete() }
             }
         }
     }
@@ -764,15 +767,15 @@ private fun MEmpty(text: String) = Text(text, color = T.Muted, fontSize = 12.sp,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from: Long, to: Long, now: Long, zone: ZoneId, inlineMetric: MetricDraft?, onInlineMetric: (MetricDraft?) -> Unit) {
-    val locale = Locale.getDefault()
+    val locale = AppText.locale
     val days = max(1L, AnalyticsCalc.jsRound((to - from).toDouble() / AnalyticsCalc.DAY))
-    AnSection("Reps metric")
+    AnSection(tr("Reps metric"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         val active = AnalyticsCalc.activeMetric(d.metrics, p)
         d.metrics.forEach { m ->
             AnChip(m.name, m.id == active?.id, onDoubleTap = { onInlineMetric(vm.metricDraft(m.id)) }) { onInlineMetric(null); vm.selectMetric(m.id) }
         }
-        AnChip("+ add", false, dashed = true) { onInlineMetric(MetricDraft()) }
+        AnChip(tr("+ add"), false, dashed = true) { onInlineMetric(MetricDraft()) }
     }
     inlineMetric?.let { md ->
         MetricEditor(vm, md, { onInlineMetric(it) }, d.tasks,
@@ -781,7 +784,7 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
     }
     val m = AnalyticsCalc.activeMetric(d.metrics, p)
     val kw = if (m == null) "" else if (m.exact) m.name else m.keyword
-    val mname = m?.name ?: "(no metric)"
+    val mname = m?.name ?: tr("(no metric)")
     val model = remember(d, p, from, to) {
         object {
             val reps = AnalyticsCalc.cumulativeReps(d.events, m, from, to)
@@ -798,61 +801,61 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
         }
     }
     val reps = model.reps
-    AnSection("$mname — totals over time")
+    AnSection(tr("{metric} — totals over time", "metric" to mname))
     var run = 0.0
-    val cumTips = model.series.map { run += it.v; "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n∑ " + AnalyticsCalc.loc(run, locale) + " total" }
+    val cumTips = model.series.map { run += it.v; "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n" + tr("∑ {total} total", "total" to AnalyticsCalc.loc(run, locale)) }
     AnCards(listOf(
-        AnCardData("In window", AnalyticsCalc.loc(reps.total, locale), "${reps.taps} taps · ${days}d"),
-        AnCardData("Per-day avg", AnalyticsCalc.loc(AnalyticsCalc.jsRound(reps.total / days).toDouble(), locale), "in this window"),
-    )) { FullCard("Cumulative over window") { SparkChart(SeriesChart(model.series, true, "var(--accent)", 70, cumTips)) } }
-    if (reps.matched > 0) AnNote("Matched habits: " + reps.byTask.entries.joinToString(", ") { it.key + " (" + AnalyticsCalc.jsNum(it.value) + ")" } + ".")
-    else AnNote("No habits contain \"$kw\" in this window. Edit the metric (double-tap its chip) or pick a keyword that appears in a habit title.")
-    if (reps.missingTapPts > 0) AnNote("Note: ${reps.missingTapPts} older imported point(s) predate Habitica logging individual + taps, so those reps are not counted. Newer activity is exact.")
+        AnCardData(tr("In window"), AnalyticsCalc.loc(reps.total, locale), trn("{n} taps", "{n} taps", reps.taps) + " · " + tr("{days}d", "days" to days)),
+        AnCardData(tr("Per-day avg"), AnalyticsCalc.loc(AnalyticsCalc.jsRound(reps.total / days).toDouble(), locale), tr("in this window")),
+    )) { FullCard(tr("Cumulative over window")) { SparkChart(SeriesChart(model.series, true, "var(--accent)", 70, cumTips)) } }
+    if (reps.matched > 0) AnNote(tr("Matched habits: {habits}.", "habits" to reps.byTask.entries.joinToString(", ") { it.key + " (" + AnalyticsCalc.jsNum(it.value) + ")" }))
+    else AnNote(tr("No habits contain \"{keyword}\" in this window. Edit the metric (double-tap its chip) or pick a keyword that appears in a habit title.", "keyword" to kw))
+    if (reps.missingTapPts > 0) AnNote(trn("Note: {n} older imported point(s) predate Habitica logging individual + taps, so those reps are not counted. Newer activity is exact.", "Note: {n} older imported point(s) predate Habitica logging individual + taps, so those reps are not counted. Newer activity is exact.", reps.missingTapPts))
 
     val mile = model.mile
-    AnSection("$mname — lifetime milestones (since ${mile.firstDate?.let { AnalyticsCalc.fmtDate(it, zone) } ?: "—"})")
+    AnSection(tr("{metric} — lifetime milestones (since {date})", "metric" to mname, "date" to (mile.firstDate?.let { AnalyticsCalc.fmtDate(it, zone) } ?: "—")))
     AnCards(listOf(
-        AnCardData("All-time reps", AnalyticsCalc.loc(mile.total, locale), "${mile.taps} taps"),
-        AnCardData("Biggest day", AnalyticsCalc.loc(mile.biggestV, locale), mile.biggestDay?.let { AnalyticsCalc.fmtDate(it.d, zone) } ?: "—"),
-        AnCardData("Activity days", AnalyticsCalc.loc(mile.activityDays.toDouble(), locale), "days you did it"),
-        AnCardData("Exact-rep days", AnalyticsCalc.loc(mile.repDays.toDouble(), locale), "of ${mile.activityDays} active"),
+        AnCardData(tr("All-time reps"), AnalyticsCalc.loc(mile.total, locale), trn("{n} taps", "{n} taps", mile.taps)),
+        AnCardData(tr("Biggest day"), AnalyticsCalc.loc(mile.biggestV, locale), mile.biggestDay?.let { AnalyticsCalc.fmtDate(it.d, zone) } ?: "—"),
+        AnCardData(tr("Activity days"), AnalyticsCalc.loc(mile.activityDays.toDouble(), locale), tr("days you did it")),
+        AnCardData(tr("Exact-rep days"), AnalyticsCalc.loc(mile.repDays.toDouble(), locale), trn("of {n} active", "of {n} active", mile.activityDays)),
     ))
-    if (mile.activityDays > mile.repDays) AnNote("${mile.activityDays - mile.repDays} active day(s) have no exact tap count in the Habitica export (exact-only policy: they count as activity but contribute 0 reps, so totals are a verified floor, never estimated).")
+    if (mile.activityDays > mile.repDays) AnNote(trn("{n} active day(s) have no exact tap count in the Habitica export (exact-only policy: they count as activity but contribute 0 reps, so totals are a verified floor, never estimated).", "{n} active day(s) have no exact tap count in the Habitica export (exact-only policy: they count as activity but contribute 0 reps, so totals are a verified floor, never estimated).", mile.activityDays - mile.repDays))
 
-    AnSection("$mname — reps per day")
-    FullCard("Repetitions done each day") {
-        SparkChart(SeriesChart(model.series, false, "var(--mp)", 60, model.series.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n🔁 " + AnalyticsCalc.loc(it.v, locale) + " reps" }))
+    AnSection(tr("{metric} — reps per day", "metric" to mname))
+    FullCard(tr("Repetitions done each day")) {
+        SparkChart(SeriesChart(model.series, false, "var(--mp)", 60, model.series.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n" + AnalyticsCalc.repsLine(it.v, locale) }))
     }
-    AnSection("$mname — by ${model.bdMode}")
+    AnSection(if (model.bdMode == "month") tr("{metric} — by month", "metric" to mname) else tr("{metric} — by week", "metric" to mname))
     FullCard { BarsChart(model.bd.map { it.label }, model.bd.map { it.v }, T.Accent, locale) }
 
-    AnSection("$mname — per-year totals")
-    if (model.yr.isEmpty()) AnNote("No reps recorded yet.")
-    else AnCards(model.yr.map { AnCardData(it.label, AnalyticsCalc.loc(it.v, locale), "reps") })
+    AnSection(tr("{metric} — per-year totals", "metric" to mname))
+    if (model.yr.isEmpty()) AnNote(tr("No reps recorded yet."))
+    else AnCards(model.yr.map { AnCardData(it.label, AnalyticsCalc.loc(it.v, locale), tr("reps")) })
 
-    AnSection("All metrics — comparison")
-    FullCard("Cumulative (all metrics, this window)") { CompareChart(model.cmp, zone, locale) }
-    if (model.totals.isNotEmpty()) AnCards(model.totals.mapIndexed { i, (mm, r) -> AnCardData(mm.name, AnalyticsCalc.loc(r.total, locale), "${r.taps} taps", AnalyticsCalc.METRIC_COLORS[i % AnalyticsCalc.METRIC_COLORS.size]) })
+    AnSection(tr("All metrics — comparison"))
+    FullCard(tr("Cumulative (all metrics, this window)")) { CompareChart(model.cmp, zone, locale) }
+    if (model.totals.isNotEmpty()) AnCards(model.totals.mapIndexed { i, (mm, r) -> AnCardData(mm.name, AnalyticsCalc.loc(r.total, locale), trn("{n} taps", "{n} taps", r.taps), AnalyticsCalc.METRIC_COLORS[i % AnalyticsCalc.METRIC_COLORS.size]) })
 
     val adh = model.adh
     val avgPct = if (adh.isNotEmpty()) AnalyticsCalc.jsRound(adh.sumOf { it.pct } / adh.size * 100) else 0L
-    AnSection("Daily adherence")
+    AnSection(tr("Daily adherence"))
     AnCards(listOf(
-        AnCardData("Avg completion", "$avgPct%", "${adh.size} tracked days"),
-        AnCardData("Days logged", adh.size.toString(), "with due dailies"),
+        AnCardData(tr("Avg completion"), "$avgPct%", trn("{n} tracked days", "{n} tracked days", adh.size)),
+        AnCardData(tr("Days logged"), adh.size.toString(), tr("with due dailies")),
     )) {
-        FullCard("Completion % over window") {
+        FullCard(tr("Completion % over window")) {
             SparkChart(SeriesChart(adh.map { DayVal(it.d, it.pct * 100) }, false, "var(--green)", 70,
-                adh.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n✅ " + AnalyticsCalc.jsRound(it.pct * 100) + "% complete\n☑️ " + it.done + " of " + it.tot + " dailies" }))
+                adh.map { "📅 " + AnalyticsCalc.fmtDate(it.d, zone) + "\n" + tr("✅ {percent}% complete", "percent" to AnalyticsCalc.jsRound(it.pct * 100)) + "\n" + trn("☑️ {done} of {n} dailies", "☑️ {done} of {n} dailies", it.tot, "done" to it.done) }))
         }
     }
-    AnSection("Activity heatmap")
+    AnSection(tr("Activity heatmap"))
     val maxI = max(1.0, model.inten.values.maxOrNull() ?: 0.0)
     Heatmap(AnalyticsCalc.heatmapCells(from, to, model.inten, maxI, zone))
     HeatLegend()
-    AnSection("Streak leaderboard")
-    if (model.streaks.isNotEmpty()) model.streaks.take(12).forEach { (t, s) -> AnStreakRow(t, "🔥 $s") } else AnNote("No dailies yet.")
-    AnNote("History reflects dated value/tap snapshots from Habitica (engagement events), not a per-calendar-day completion grid. Counts shown are from logged + taps and completion flags.")
+    AnSection(tr("Streak leaderboard"))
+    if (model.streaks.isNotEmpty()) model.streaks.take(12).forEach { (t, s) -> AnStreakRow(t, "🔥 $s") } else AnNote(tr("No dailies yet."))
+    AnNote(tr("History reflects dated value/tap snapshots from Habitica (engagement events), not a per-calendar-day completion grid. Counts shown are from logged + taps and completion flags."))
     Lifecycle(d, from, to, zone)
 }
 
@@ -860,16 +863,16 @@ private fun DetailDashboard(vm: AnalyticsViewModel, d: AnData, p: AnPrefs, from:
 @Composable
 private fun Lifecycle(d: AnData, from: Long, to: Long, zone: ZoneId) {
     fun inWin(ms: Long) = ms != 0L && ms >= from && ms <= to
-    AnSection("🗂️ Items created & updated")
-    val cards = listOf("habit" to "Habits", "daily" to "Dailies", "todo" to "To-Dos").map { (ty, label) ->
+    AnSection(tr("🗂️ Items created & updated"))
+    val cards = listOf("habit" to tr("Habits"), "daily" to tr("Dailies"), "todo" to tr("To-Dos")).map { (ty, label) ->
         val items = d.tasks.filter { it.type == ty }
         val c = items.count { inWin(AnalyticsCalc.createdMs(it)) }
         val u = items.count { val um = AnalyticsCalc.updatedMs(it); um != AnalyticsCalc.createdMs(it) && inWin(um) }
-        AnCardData(label, items.size.toString(), "$c new · $u upd")
+        AnCardData(label, items.size.toString(), trn("{n} new", "{n} new", c) + " · " + trn("{n} upd", "{n} upd", u))
     } + d.rewards.let { rs ->
         val c = rs.count { inWin(AnalyticsCalc.createdMs(it)) }
         val u = rs.count { val um = AnalyticsCalc.updatedMs(it); um != AnalyticsCalc.createdMs(it) && inWin(um) }
-        AnCardData("Rewards", rs.size.toString(), "$c new · $u upd")
+        AnCardData(tr("Rewards"), rs.size.toString(), trn("{n} new", "{n} new", c) + " · " + trn("{n} upd", "{n} upd", u))
     }
     AnCards(cards)
     data class It(val title: String, val type: String, val c: Long, val u: Long)
@@ -878,11 +881,11 @@ private fun Lifecycle(d: AnData, from: Long, to: Long, zone: ZoneId) {
     val recentC = all.filter { it.c != 0L }.sortedByDescending { it.c }.take(8)
     val recentU = all.filter { it.u != 0L && it.u != it.c }.sortedByDescending { it.u }.take(8)
     fun icon(ty: String) = when (ty) { "habit" -> "🔁"; "daily" -> "📅"; "todo" -> "✅"; "reward" -> "🎁"; else -> "•" }
-    AnSection("Recently created")
-    if (recentC.isEmpty()) AnNote("No dated items yet.") else recentC.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.c, zone)) }
-    AnSection("Recently updated")
-    if (recentU.isEmpty()) AnNote("No edits recorded yet (updates are tracked from now on).") else recentU.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.u, zone)) }
-    AnNote("“Updated” = you last used or edited the item then (a tap or a tick counts too). The new/upd counts respect the date range above; the recent lists are all-time.")
+    AnSection(tr("Recently created"))
+    if (recentC.isEmpty()) AnNote(tr("No dated items yet.")) else recentC.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.c, zone)) }
+    AnSection(tr("Recently updated"))
+    if (recentU.isEmpty()) AnNote(tr("No edits recorded yet (updates are tracked from now on).")) else recentU.forEach { AnStreakRow(icon(it.type) + " " + it.title, AnalyticsCalc.fmtDate(it.u, zone)) }
+    AnNote(tr("“Updated” = you last used or edited the item then (a tap or a tick counts too). The new/upd counts respect the date range above; the recent lists are all-time."))
 }
 
 // ---- collapsible `<details class="anDetails">` -----------------------------------------------------------------------
@@ -890,7 +893,7 @@ private fun Lifecycle(d: AnData, from: Long, to: Long, zone: ZoneId) {
 private fun AnDetails(summary: String, open: Boolean, onToggle: () -> Unit, tag: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(T.Line))
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clickable(role = Role.Button, onClick = onToggle).semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clickable(role = Role.Button, onClick = onToggle).semantics { stateDescription = if (open) tr("Expanded") else tr("Collapsed") }
             .padding(horizontal = 4.dp, vertical = 8.dp).testTag(tag)) {
             Text(if (open) "▾ " else "▸ ", color = T.Accent, fontSize = 13.sp)
             Text(summary, color = T.Muted, fontSize = 13.sp)
@@ -948,10 +951,10 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
             // .anStickyHeader
             Column(Modifier.fillMaxWidth().shadow(16.dp).background(OptiSelectorTokens.PageBg).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("📊 Analytics", color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(tr("📊 Analytics"), color = T.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.swipeNavExclusion(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        AnalyticsCalc.SNAP_CHIPS.forEach { (label, snap) -> AnChip(label, shown.snap == snap) { live = null; vm.selectSnap(snap) } }
+                        AnalyticsCalc.SNAP_CHIPS.forEach { (label, snap) -> AnChip(tr(label), shown.snap == snap) { live = null; vm.selectSnap(snap) } }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -974,7 +977,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
                         onEdit = { id -> vm.editDraft(id)?.let { draft = it } })
                 }
                 item {
-                    AnDetails("🔎 Full activity detail (reps, adherence, streaks, event log)", detailsOpen, { detailsOpen = !detailsOpen }, "an_details") {
+                    AnDetails(tr("🔎 Full activity detail (reps, adherence, streaks, event log)"), detailsOpen, { detailsOpen = !detailsOpen }, "an_details") {
                         DetailDashboard(vm, d, p, from, to, now, zone, inlineMetric) { inlineMetric = it }
                     }
                 }
@@ -985,7 +988,7 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp).clickable(role = Role.Button) { onSeeActivity(com.example.ui.activity.analyticsActivityRange(p.snap, p.toOff, feedFrom, feedTo)) }
                             .padding(horizontal = 4.dp, vertical = 8.dp).testTag("an_see_activity")) {
                             Text("📋 ", color = T.Accent, fontSize = 13.sp)
-                            Text("See activity for this period →", color = T.Muted, fontSize = 13.sp)
+                            Text(tr("See activity for this period →"), color = T.Muted, fontSize = 13.sp)
                         }
                     }
                 }
@@ -1016,8 +1019,8 @@ fun AnalyticsScreen(vm: AnalyticsViewModel, onModalChange: (key: String, open: B
         }
         if (importError) {
             AlertDialog(onDismissRequest = { importError = false }, containerColor = T.Bg,
-                title = { Text("Error", color = T.Ink) }, text = { Text("That file does not look like Questa views.", color = T.Ink) },
-                confirmButton = { TextButton(onClick = { importError = false }) { Text("OK", color = T.Accent) } })
+                title = { Text(tr("Error"), color = T.Ink) }, text = { Text(tr("That file does not look like Questa views."), color = T.Ink) },
+                confirmButton = { TextButton(onClick = { importError = false }) { Text(tr("OK"), color = T.Accent) } })
         }
     }
 }

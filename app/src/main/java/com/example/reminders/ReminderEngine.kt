@@ -1,5 +1,10 @@
 package com.example.reminders
 
+import java.util.Date
+import java.text.SimpleDateFormat
+import android.text.format.DateFormat
+import com.example.text.AppText
+import com.example.text.tr
 import com.example.data.local.entities.ReminderSpec
 import com.example.data.local.entities.TaskEntity
 import java.util.Calendar
@@ -179,14 +184,14 @@ object ReminderEngine {
 
     /** app.js:2127 `getReminderNotificationPayload`. */
     fun payload(t: TaskEntity, r: ReminderSpec, missed: Boolean): ReminderPayload {
-        val title = t.title.ifEmpty { "Questa Reminder" }
+        val title = t.title.ifEmpty { tr("Questa Reminder") }
         val notes = t.notes
         var body = when (t.type) {
-            "habit" -> if (notes.isNotEmpty()) "Nudge: $notes" else "Time to score your habit!"
-            "daily" -> if (notes.isNotEmpty()) "Daily reminder: $notes" else "Check off your daily task!"
-            else -> if (notes.isNotEmpty()) "To-Do due: $notes" else "Complete your to-do!"
+            "habit" -> if (notes.isNotEmpty()) tr("Nudge: {notes}", "notes" to notes) else tr("Time to score your habit!")
+            "daily" -> if (notes.isNotEmpty()) tr("Daily reminder: {notes}", "notes" to notes) else tr("Check off your daily task!")
+            else -> if (notes.isNotEmpty()) tr("To-Do due: {notes}", "notes" to notes) else tr("Complete your to-do!")
         }
-        if (missed) body = "Missed at ${r.time ?: "undefined"} - $body"
+        if (missed) body = tr("Missed at {time} - {text}", "time" to (r.time ?: "undefined"), "text" to body)
         return ReminderPayload(title = title, body = body, tag = "questa-${t.id}")
     }
 
@@ -194,9 +199,22 @@ object ReminderEngine {
     internal fun earlierPayload(t: TaskEntity, r: ReminderSpec, slotWall: Long, nowWall: Long): ReminderPayload {
         val at = localAt(slotWall)
         val daysBack = Math.floorDiv(nowWall, DAY_MS) - Math.floorDiv(slotWall, DAY_MS)
-        val day = if (daysBack == 1L) "yesterday" else "on ${DAY_NAMES[at.dow]} ${at.day} ${MONTH_NAMES[at.month - 1]}"
         val p = payload(t, r, missed = false)
-        return p.copy(body = "Missed $day at ${r.time} - ${p.body}")
+        val time = r.time.toString()
+        val body = if (daysBack == 1L) {
+            tr("Missed yesterday at {time} - {text}", "time" to time, "text" to p.body)
+        } else {
+            tr("Missed on {day} at {time} - {text}", "day" to dayLabel(at, slotWall), "time" to time, "text" to p.body)
+        }
+        return p.copy(body = body)
+    }
+
+    /** "Wed 23 Sep"; another language has its own order and names. [slotWall] reads as UTC. */
+    private fun dayLabel(at: LocalNow, slotWall: Long): String {
+        if (AppText.lang == "en") return "${DAY_NAMES[at.dow]} ${at.day} ${MONTH_NAMES[at.month - 1]}"
+        val format = SimpleDateFormat(DateFormat.getBestDateTimePattern(AppText.locale, "EEEdMMM"), AppText.locale)
+        format.timeZone = WALL
+        return format.format(Date(slotWall))
     }
 
     /** sync.js:681 `_inboxNormalizeDays`. */

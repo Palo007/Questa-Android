@@ -1,5 +1,6 @@
 package com.example.reminders
 
+import com.example.text.trKey
 import com.example.data.local.entities.ReminderSpec
 import java.util.Calendar
 import java.util.TimeZone
@@ -92,8 +93,8 @@ object ReminderEditorRules {
         return r
     }
 
-    const val PASSED_NOTICE = "Saved, but the reminder time has already passed"
-    const val NOTIFICATIONS_OFF_NOTICE = "Saved, but notifications are off: turn them on in Settings"
+    val PASSED_NOTICE = trKey("Saved, but the reminder time has already passed")
+    val NOTIFICATIONS_OFF_NOTICE = trKey("Saved, but notifications are off: turn them on in Settings")
     private val ISO_DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     /**

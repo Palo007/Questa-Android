@@ -1,5 +1,6 @@
 package com.example.ui.attachments
 
+import com.example.text.tr
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
@@ -45,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import com.example.R
 import com.example.data.attachments.AddResult
 import com.example.data.attachments.Attachment
 import com.example.data.attachments.AttachmentEditSession
@@ -98,10 +97,10 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
     var viewerAt by remember { mutableStateOf<Int?>(null) }
     var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val msgLimit = stringResource(R.string.attach_limit_reached)
-    val msgFailed = stringResource(R.string.attach_failed)
-    val msgRemoveFailed = stringResource(R.string.attach_remove_failed)
-    val msgNoCamera = stringResource(R.string.attach_no_camera)
+    val msgLimit = tr("Up to 5 images per task")
+    val msgFailed = tr("Could not add the image")
+    val msgRemoveFailed = tr("Could not remove the image")
+    val msgNoCamera = tr("No camera app found")
     val count = list.size + adding
     val remaining = AttachmentUiRules.remaining(count)
     val currentRemaining by rememberUpdatedState(remaining)
@@ -128,15 +127,15 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxWidth().testTag("attach_strip")) {
-        Text(stringResource(R.string.attach_images), fontSize = 13.sp, color = OptiRootTokens.Muted)
+        Text(tr("Images"), fontSize = 13.sp, color = OptiRootTokens.Muted)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             list.forEachIndexed { i, a ->
-                val desc = stringResource(R.string.attach_open, i + 1, list.size)
-                val removeLabel = stringResource(R.string.attach_remove)
+                val desc = tr("Open image {n} of {total}", "n" to i + 1, "total" to list.size)
+                val removeLabel = tr("Remove")
                 Box(
                     Modifier
                         .size(STRIP_THUMB_DP.dp)
@@ -154,7 +153,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
                 }
             }
             repeat(adding) {
-                val desc = stringResource(R.string.attach_adding)
+                val desc = tr("Adding image")
                 Box(
                     Modifier.size(STRIP_THUMB_DP.dp).border(1.dp, OptiRootTokens.Line, RoundedCornerShape(8.dp))
                         .semantics { contentDescription = desc },
@@ -166,7 +165,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
                     AddTile(enabled = id != null) { menuOpen = true }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.attach_choose_gallery)) },
+                            text = { Text(tr("Choose from gallery")) },
                             leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
                             modifier = Modifier.testTag("attach_menu_gallery"),
                             onClick = {
@@ -180,7 +179,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.attach_take_photo)) },
+                            text = { Text(tr("Take photo")) },
                             leadingIcon = { Icon(Icons.Outlined.PhotoCamera, contentDescription = null) },
                             modifier = Modifier.testTag("attach_menu_camera"),
                             onClick = {
@@ -206,7 +205,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
         }
         if (id == null) {
             Text(
-                stringResource(R.string.attach_save_first),
+                tr("Save the task first"),
                 fontSize = 12.sp,
                 color = OptiRootTokens.Muted,
                 modifier = Modifier.testTag("attach_save_first"),
@@ -217,7 +216,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
     removeTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { removeTarget = null },
-            title = { Text(stringResource(R.string.attach_remove_title)) },
+            title = { Text(tr("Remove image?")) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -234,11 +233,11 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
                         }
                     },
                     modifier = Modifier.testTag("attach_confirm_remove"),
-                ) { Text(stringResource(R.string.attach_remove), color = OptiRootTokens.Hp) }
+                ) { Text(tr("Remove"), color = OptiRootTokens.Hp) }
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) {
-                    Text(stringResource(R.string.attach_cancel), color = OptiRootTokens.Muted)
+                    Text(tr("Cancel"), color = OptiRootTokens.Muted)
                 }
             },
             containerColor = OptiRootTokens.Panel,
@@ -253,7 +252,7 @@ fun AttachmentStrip(taskId: String?, modifier: Modifier = Modifier) {
 
 @Composable
 private fun AddTile(enabled: Boolean, onClick: () -> Unit) {
-    val label = stringResource(R.string.attach_add)
+    val label = tr("Add image")
     Box(
         Modifier
             .size(STRIP_THUMB_DP.dp)

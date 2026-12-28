@@ -49,6 +49,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -176,6 +177,7 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
         super.onCreate()
         // WP-8.12-T1: the debug clock offset (no-op in release) before any clock read.
         com.example.data.clock.DebugClockOffset.load(this)
+        com.example.saga.SagaPrefs.forApp(this)   // before anything is worded: it sets the language of the app
         // §5.0 W1 step 0 (WP-8.21): file checks only, before any DB or DataStore access.
         val probe = StartupMigrations.captureStep0(this)
 
@@ -428,6 +430,23 @@ open class QuestaApplication : Application() { // open: TestQuestaApplication (8
             com.example.launcher.QuickLogBootstrap.start(this, applicationScope)
         } catch (e: Exception) {
             // Best effort, as Bubblewrap QuickLogBootstrap (never breaks the launch).
+        }
+
+        // Another language: the names outside the app's own screens (channels, launcher menu) follow it.
+        applicationScope.launch {
+            com.example.saga.SagaPrefs.forApp(this@QuestaApplication).language
+                .map { com.example.text.AppText.lang }.distinctUntilChanged().drop(1)
+                .collect {
+                    try {
+                        NotificationChannels.ensure(this@QuestaApplication)
+                        val menu = com.example.launcher.QuickLogBootstrap.defaultDeps(this@QuestaApplication)
+                        menu.publish(menu.auth.first(), menu.habits.first())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("AppText", "names outside the app not renewed", e)
+                    }
+                }
         }
 
         // Step 6: registered before step 7's own ON_START observer (dispatch order).

@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.text.tr
+import com.example.text.trn
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.PrimaryButton
 import com.example.ui.visuals.PrimaryInk
@@ -39,15 +41,16 @@ import com.example.ui.visuals.RyaScrim
 /** The sheet's copy, from Opti `drawYesterCheck` (app.js:2706-2724). */
 object RyaText {
     const val ICON = "🌅"
-    const val HEAD = "New day — quick check"
-    const val TITLE = "$ICON $HEAD"
-    const val BUTTON = "Start my day"
-    const val FINE = "Anything left unticked applies its miss damage now."
-    fun sub(n: Int): String =
-        "You had " + n + " " + (if (n == 1) "daily" else "dailies") + " due yesterday that " +
-            (if (n == 1) "isn't" else "aren't") +
-            " ticked. Tick anything you actually did to keep your 🔥 streak and avoid the HP hit."
-    fun note(on: Boolean): String = if (on) "Will restore streak · +XP" else "Leave unticked → counts as missed"
+    val HEAD: String get() = tr("New day — quick check")
+    val TITLE: String get() = "$ICON $HEAD"
+    val BUTTON: String get() = tr("Start my day")
+    val FINE: String get() = tr("Anything left unticked applies its miss damage now.")
+    fun sub(n: Int): String = trn(
+        "You had {n} daily due yesterday that isn't ticked. Tick anything you actually did to keep your 🔥 streak and avoid the HP hit.",
+        "You had {n} dailies due yesterday that aren't ticked. Tick anything you actually did to keep your 🔥 streak and avoid the HP hit.",
+        n,
+    )
+    fun note(on: Boolean): String = if (on) tr("Will restore streak · +XP") else tr("Leave unticked → counts as missed")
 }
 
 /**

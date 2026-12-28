@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.text.tr
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -57,12 +58,12 @@ fun ReminderSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (type) {
             "todo" -> {
-                SectionCaption("Reminder")
-                ReminderRow(Icons.Outlined.Notifications, "Remind me") {
+                SectionCaption(tr("Reminder"))
+                ReminderRow(Icons.Outlined.Notifications, tr("Remind me")) {
                     EditSwitch(value.enabled, toggle, Modifier.testTag("reminderEnabled"))
                 }
                 if (value.enabled) {
-                    ReminderRow(Icons.Outlined.CalendarToday, "On") {
+                    ReminderRow(Icons.Outlined.CalendarToday, tr("date|On")) {
                         ValuePill(reminderDateLabel(value.date) ?: value.date, Modifier.testTag("reminderDate")) {
                             val p = value.date.split("-").mapNotNull { it.toIntOrNull() }
                             // A stored date that is no date opens on today, so it can be replaced.
@@ -78,7 +79,7 @@ fun ReminderSection(
                 }
             }
             "daily" -> {
-                ReminderRow(Icons.Outlined.Notifications, "Remind me") {
+                ReminderRow(Icons.Outlined.Notifications, tr("Remind me")) {
                     if (value.enabled) {
                         ValuePill(time, Modifier.testTag("reminderTime"), pickTime)
                         Spacer(Modifier.width(8.dp))
@@ -88,16 +89,16 @@ fun ReminderSection(
                 if (value.enabled) {
                     // app.js:5922-5925: `(t.repeat||[])`, "Never" when no day is on.
                     Text(
-                        "Follows this daily's repeat days: ${repeatSummary(repeat ?: emptyList())}",
+                        tr("Follows this daily's repeat days: {days}", "days" to repeatSummary(repeat ?: emptyList())),
                         fontSize = 12.sp,
                         color = C.Muted
                     )
                 }
             }
             else -> {
-                ReminderRow(Icons.Outlined.Notifications, "Reminder") {
+                ReminderRow(Icons.Outlined.Notifications, tr("Reminder")) {
                     Text(
-                        if (value.enabled) time else "Off",
+                        if (value.enabled) time else tr("Off"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (value.enabled) C.Accent else C.Muted

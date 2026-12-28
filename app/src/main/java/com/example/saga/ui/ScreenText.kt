@@ -90,7 +90,7 @@ internal class ScreenText(
 
         val ENGLISH = ScreenText(PackLang.EN, emptyMap())
 
-        private fun inForm(forms: Forms, n: Int?, lang: String): String {
+        internal fun inForm(forms: Forms, n: Int?, lang: String): String {
             val form = when {
                 n == 1 -> "one"
                 (lang == "sk" || lang == "cs") && n in 2..4 -> "few"

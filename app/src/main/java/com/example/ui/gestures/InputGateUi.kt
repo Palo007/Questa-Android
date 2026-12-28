@@ -15,6 +15,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.example.text.tr
+import com.example.text.trKey
 import com.example.ui.theme.TextSecondary
 
 /** §5.0 B13 layer 2: true while `BootGate.pending`; every task card reads it (`gatedInput`). */
@@ -35,13 +37,13 @@ fun SyncGateBanner(pending: Boolean, waiting: Boolean = false, onStartNow: () ->
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp).testTag("sync_gate_banner"),
         ) {
-            Text(WAITING_BANNER, fontSize = 11.sp, color = TextSecondary, letterSpacing = 0.04.em)
-            TextButton(onClick = onStartNow, modifier = Modifier.testTag("sync_gate_start_now")) { Text("Start now", fontSize = 12.sp) }
+            Text(tr(WAITING_BANNER), fontSize = 11.sp, color = TextSecondary, letterSpacing = 0.04.em)
+            TextButton(onClick = onStartNow, modifier = Modifier.testTag("sync_gate_start_now")) { Text(tr("Start now"), fontSize = 12.sp) }
         }
         return
     }
     Text(
-        SYNC_GATE_BANNER,
+        tr(SYNC_GATE_BANNER),
         fontSize = 11.sp,
         color = TextSecondary,
         textAlign = TextAlign.Center,
@@ -77,10 +79,10 @@ fun StartupFailedPlaceholder(onOpenSettings: () -> Unit) {
     androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         StartupFailedBanner(true)
         androidx.compose.material3.TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("startup_failed_settings")) {
-            Text("Settings")
+            Text(tr("Settings"))
         }
     }
 }
 
-const val SYNC_GATE_BANNER = "syncing…"
-const val WAITING_BANNER = "Waiting for your other devices"
+val SYNC_GATE_BANNER = trKey("syncing…")
+val WAITING_BANNER = trKey("Waiting for your other devices")
