@@ -83,7 +83,9 @@ class ComponentVisualsTest {
     @Config(qualifiers = "w915dp-h600dp")
     @Test fun `nav bar caps at the same width`() {
         rule.setContent { OptiNavBar(listOf("Habits", "Dailies"), 0, 480.dp) {} }
-        rule.onNodeWithTag("nav_Habits").assertWidthIsEqualTo(240.dp).assertLeftPositionInRootIsEqualTo(217.5.dp)
+        rule.onNodeWithTag("bottom_nav_bar").assertWidthIsEqualTo(915.dp)
+        // The row is 480 wide from 217.5; 4 dp inside it at each end, then 2 dp on each side of every pill.
+        rule.onNodeWithTag("nav_Habits").assertWidthIsEqualTo(232.dp).assertLeftPositionInRootIsEqualTo(223.5.dp)
     }
 
     @Test fun `header has Opti's refresh before the gear, and it calls onRefresh`() {
