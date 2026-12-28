@@ -27,9 +27,10 @@ internal typealias Forms = Map<String, String>
  * The wording of the story screens. The English sentence in the code is the key of its translation in
  * `assets/lantern-ui/LL.json` (the same file as in the web app); without one the English is shown.
  *
- * `{name}` is a value; `{ember}`, `{opponent}`, `{road}` are words of the story: also `{embers}`, `{Ember}`,
- * `{an ember}`. A sentence is looked up with the English words of the story first ("Next ember: ..."), for only
- * those can be declined. Anything that is saved stays English: never use this there.
+ * `{name}` is a value; `{opponent}`, `{road}` are words of the story: also `{opponents}`, `{Opponent}`,
+ * `{an opponent}`. A sentence is looked up with the English words of the story first ("The road goes on"), for only
+ * those can be declined. What the player gathers is a spark in every story, for there is one purse; in the code it
+ * is still an ember. Anything that is saved stays English: never use this there.
  */
 internal class ScreenText(
     val lang: String,
@@ -67,7 +68,7 @@ internal class ScreenText(
         }
     }
 
-    /** Null when [name] is no word of the story. Without a number `{embers}` is the plural of a list. */
+    /** Null when [name] is no word of the story. Without a number `{opponents}` is the plural of a list. */
     private fun word(name: String, lang: String, n: Int?): String? {
         val (an, found, s) = STORY_WORD.matchEntire(name)?.destructured ?: return null
         val key = found.lowercase()
@@ -85,7 +86,7 @@ internal class ScreenText(
 
     companion object {
         private val PLACE = Regex("\\{([^{}]+)\\}")
-        private val STORY_WORD = Regex("(an )?(ember|opponent|road)(s?)", RegexOption.IGNORE_CASE)
+        private val STORY_WORD = Regex("(an )?(opponent|road)(s?)", RegexOption.IGNORE_CASE)
 
         val ENGLISH = ScreenText(PackLang.EN, emptyMap())
 

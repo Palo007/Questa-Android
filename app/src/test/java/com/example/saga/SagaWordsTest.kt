@@ -49,25 +49,23 @@ class SagaWordsTest {
     @Test fun `the Lantern Road keeps its words and only it has a lantern`() {
         // Its own words win over anything a file could say.
         val words = SagaWords.of(LANTERN_ROAD, moss)
-        assertEquals(listOf("ember", "Shade", "road"), listOf(words.ember, words.opponent, words.road))
+        assertEquals(listOf("Shade", "road"), listOf(words.opponent, words.road))
         val say = ScreenText.ENGLISH.of(words)
-        assertEquals("1 ember in your lantern", say.n("{n} ember in your lantern", "{n} embers in your lantern", 1))
-        assertEquals("3 embers", say.n("{n} {ember}", "{n} {embers}", 3))
+        assertEquals("A Shade on the road", say("{An opponent} on the {road}"))
     }
 
     @Test fun `a story has its own words, and plain ones where it names none`() {
         val words = SagaWords.of("moss", moss)
         val say = ScreenText.ENGLISH.of(words)
-        assertEquals("1 spore", say.n("{n} {ember}", "{n} {embers}", 1))
-        assertEquals("0 spores", say.n("{n} {ember}", "{n} {embers}", 0))
+        assertEquals("An owl on the stair", say("{An opponent} on the {road}"))
         val plain = SagaWords.of("moss", emptyMap())
-        assertEquals(listOf("ember", "opponent", "road"), listOf(plain.ember, plain.opponent, plain.road))
+        assertEquals(listOf("opponent", "road"), listOf(plain.opponent, plain.road))
         assertEquals(listOf("an owl", "an Ember", "a sleeper"), listOf("owl", "Ember", "sleeper").map(::withArticle))
     }
 
     @Test fun `the message after a task uses the words of the story`() {
         val say = ScreenText.ENGLISH.of(SagaWords.of("moss", moss))
-        assertEquals("+2 spores\nA find on the stair", chipText(Collected(embers = 2, find = true), say))
+        assertEquals("+2 sparks\nA find on the stair", chipText(Collected(embers = 2, find = true), say))
         assertEquals("3 strikes for the next owl", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true), say))
     }
 
@@ -85,7 +83,7 @@ class SagaWordsTest {
         var view by mutableStateOf(SagaView(ready = true, next = NextStep.None(CanPlay.OFF)))
         showRoad({ view })
         rule.onNodeWithText("No story chosen").assertExists()
-        rule.onNodeWithText("Your tasks still bring embers, but nothing strikes until you choose a story.").assertExists()
+        rule.onNodeWithText("Your tasks still bring sparks, but nothing strikes until you choose a story.").assertExists()
         rule.onNodeWithText("Choose a story").performClick()
         rule.onNodeWithTag("saga_today").performScrollTo().assertIsDisplayed()
 

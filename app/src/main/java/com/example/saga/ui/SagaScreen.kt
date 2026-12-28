@@ -247,14 +247,12 @@ fun SagaScreen(
                                 modifier = Modifier.weight(1f).semantics { heading() },
                             )
                         }
-                        val embers = say.n("{n} {ember}", "{n} {embers}", view.embers)
-                        val held = if (!words.lantern) embers
-                        else say.n("{n} ember in your lantern", "{n} embers in your lantern", view.embers)
+                        val embers = say.n("{n} spark", "{n} sparks", view.embers)
                         Text(
                             embers,
                             color = OptiRootTokens.Gold,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("saga_embers").semantics { contentDescription = held },
+                            modifier = Modifier.testTag("saga_embers"),
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

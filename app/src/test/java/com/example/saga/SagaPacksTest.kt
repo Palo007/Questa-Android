@@ -305,7 +305,7 @@ class SagaPacksTest {
 
     @Test fun `start again asks first`() = asks(
         "saga_restart_moss", "Start The Moss Stair again from the beginning?",
-        "Gear and finds stay. Embers you spent stay spent. This can't be undone.", "Start again", "restart moss",
+        "Gear and finds stay. Sparks you spent stay spent. This can't be undone.", "Start again", "restart moss",
     )
 
     @Test fun `forget asks twice, and each question can be cancelled`() {
@@ -314,7 +314,7 @@ class SagaPacksTest {
         rule.onNodeWithTag("dialog_title").assertTextEquals("Forget The Moss Stair?")
         rule.onNodeWithTag("dialog_text").assertTextEquals(
             "This deletes the story, your place, its gear and your finds on all your devices. If you install it again, it starts as new.\n\n" +
-                "Your tasks, gold, level and other stories stay. Embers you spent stay spent. A copy of the present game is kept first.",
+                "Your tasks, gold, level and other stories stay. Sparks you spent stay spent. A copy of the present game is kept first.",
         )
         rule.onNodeWithTag("confirm_no").performClick()
         tap("saga_forget_moss")
@@ -373,7 +373,7 @@ class SagaPacksTest {
         show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.PLAYING)) }
         rule.onNodeWithText("Comes with Questa.").assertDoesNotExist()
         tap("saga_about_$LANTERN_ROAD")
-        listOf("A lantern, a river and a long road. Finished tasks light embers, and embers open new scenes.", "Comes with Questa.", AppearanceTexts.LANTERN_CREDITS)
+        listOf("A lantern, a river and a long road. Finished tasks give sparks, and sparks open new scenes.", "Comes with Questa.", AppearanceTexts.LANTERN_CREDITS)
             .forEach { rule.onNodeWithText(it).assertExists() }
         rule.onNodeWithTag("saga_export_$LANTERN_ROAD").assertDoesNotExist()
         rule.onNodeWithText("Version", substring = true).assertDoesNotExist()

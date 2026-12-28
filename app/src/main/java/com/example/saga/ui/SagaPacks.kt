@@ -62,7 +62,7 @@ import java.util.Locale
 internal const val ROAD_TITLE = "The Lantern Road"
 private const val NO_TITLE = "This story"
 private const val ROAD_SUMMARY =
-    "A lantern, a river and a long road. Finished tasks light embers, and embers open new scenes."
+    "A lantern, a river and a long road. Finished tasks give sparks, and sparks open new scenes."
 internal const val STEP_FAILED = "That did not work. Nothing was changed."
 internal const val EXPORT_DAMAGED = "A file of this story is damaged. Install the story again, then export it."
 
@@ -540,7 +540,7 @@ private fun StoryQuestion(step: StoryStep, row: StoryRow, onClose: () -> Unit, a
             ) { answer(actions.uninstall) }
             step == StoryStep.RESTART -> SagaQuestion(
                 say("Start {title} again from the beginning?", "title" to title),
-                say("Gear and finds stay. Embers you spent stay spent. This can't be undone."),
+                say("Gear and finds stay. Sparks you spent stay spent. This can't be undone."),
                 onClose, say("Start again"), say("Cancel"),
             ) { answer(actions.restart) }
             sure -> SagaQuestion(
@@ -553,7 +553,7 @@ private fun StoryQuestion(step: StoryStep, row: StoryRow, onClose: () -> Unit, a
                 say(
                     "This deletes the story, your place, its gear and your finds on all your devices. " +
                         "If you install it again, it starts as new.\n\n" +
-                        "Your tasks, gold, level and other stories stay. Embers you spent stay spent. " +
+                        "Your tasks, gold, level and other stories stay. Sparks you spent stay spent. " +
                         "A copy of the present game is kept first.",
                 ),
                 onClose, say("Forget"), say("Cancel"),

@@ -32,7 +32,7 @@ class ScreenTextTest {
         val labels = Virtue.entries.map { it.label } + Tier.entries.map { it.label } + StrikeNote.entries.map { it.label } +
             listOf(7, 9, 11, 13).map { targetWord(it)!! } +
             StoryStep.entries.flatMap { listOf(it.label, it.means) } + StoryState.entries.map { it.line } +
-            listOf(STEP_FAILED, EXPORT_DAMAGED, "Warrior", "Mage", "Ranger", "Bard", "habit", "daily", "None", "ember", "opponent", "road")
+            listOf(STEP_FAILED, EXPORT_DAMAGED, "Warrior", "Mage", "Ranger", "Bard", "habit", "daily", "None", "opponent", "road")
         val gear = File("$src/ui/SagaGear.kt").readText()
         val looks = Regex("""(?:SLOT|LOOK)_LABELS = mapOf\((.*)\)""").findAll(gear)
             .flatMap { line -> Regex("""to "([^"]*)"""").findAll(line.groupValues[1]).map { it.groupValues[1] } }.toList()
@@ -43,7 +43,7 @@ class ScreenTextTest {
     @Test fun `translations name the same values as their keys and have their forms`() {
         val names = { text: String ->
             Regex("""\{([^{}]+)\}""").findAll(text).map { it.groupValues[1] }
-                .filterNot { Regex("(an )?(ember|opponent|road)s?", RegexOption.IGNORE_CASE).matches(it) }.toSet()
+                .filterNot { Regex("(an )?(opponent|road)s?", RegexOption.IGNORE_CASE).matches(it) }.toSet()
         }
         val wrong = texts.filter { (key, forms) -> forms.values.any { names(it) != names(key) } }.keys
         assertEquals(emptySet<String>(), wrong)
@@ -53,16 +53,16 @@ class ScreenTextTest {
 
     private val road = ScreenText("sk", texts)
 
-    private fun ScreenText.embers(n: Int) = n("{n} {ember}", "{n} {embers}", n)
+    private fun ScreenText.sparks(n: Int) = n("{n} spark", "{n} sparks", n)
 
-    private fun ScreenText.next(n: Int) = n("Next {ember}: {n} more task.", "Next {ember}: {n} more tasks.", n)
+    private fun ScreenText.next(n: Int) = n("Next spark: {n} more task.", "Next spark: {n} more tasks.", n)
 
     private val guarded = "{An opponent} stands in the way. Your tasks wear it down."
 
     @Test fun `the Lantern Road in Slovak`() {
-        assertEquals(listOf("1 uhlík", "2 uhlíky", "5 uhlíkov"), listOf(1, 2, 5).map { road.embers(it) })
+        assertEquals(listOf("1 iskra", "2 iskry", "5 iskier"), listOf(1, 2, 5).map { road.sparks(it) })
         assertEquals("Cesta pokračuje", road("The {road} goes on"))
-        assertEquals("Ďalší uhlík: ešte 2 úlohy.", road.next(2))
+        assertEquals("Ďalšia iskra: ešte 2 úlohy.", road.next(2))
         assertEquals("Nobody has this sentence.", road("Nobody has this sentence."))
     }
 
@@ -73,41 +73,46 @@ class ScreenTextTest {
         null,
         "",
         0,
-        mapOf("sk" to mapOf("manifest/words/ember/one" to "spóra", "manifest/words/ember/few" to "spóry", "manifest/words/ember/other" to "spór")),
+        mapOf("sk" to mapOf(
+            "manifest/words/ember/one" to "spóra", "manifest/words/ember/few" to "spóry", "manifest/words/ember/other" to "spór",
+            "manifest/words/opponent/one" to "sova", "manifest/words/opponent/other" to "sov",
+        )),
     )
 
     @Test fun `a story with Slovak forms of its words`() {
         val say = road.of(SagaWords.of("moss", moss, mossInfo()))
-        assertEquals(listOf("1 spóra", "2 spóry", "5 spór"), listOf(1, 2, 5).map { say.embers(it) })
-        assertEquals("Ďalšia odmena (spóra): ešte 2 úlohy.", say.next(2))
+        assertEquals(listOf("1 iskra", "2 iskry", "5 iskier"), listOf(1, 2, 5).map { say.sparks(it) })
+        assertEquals("Ďalšia iskra: ešte 2 úlohy.", say.next(2))
+        assertEquals("Cesta ešte nie je voľná (sova). Pomôže plnenie úloh.", say(guarded))
     }
 
     @Test fun `a story with only English words`() {
         val say = road.of(SagaWords.of("moss", moss))
-        assertEquals("2 spores", say.embers(2))
-        assertEquals("Ďalšia odmena (spore): ešte 2 úlohy.", say.next(2))
+        assertEquals("2 iskry", say.sparks(2))
+        assertEquals("Cesta ešte nie je voľná (owl). Pomôže plnenie úloh.", say(guarded))
+        assertEquals("Ďalšia iskra: ešte 2 úlohy.", say.next(2))
     }
 
     @Test fun `a story with the default words`() {
         val say = road.of(SagaWords.of("moss", emptyMap()))
-        assertEquals("2 uhlíky", say.embers(2))
-        assertEquals("Ďalší uhlík: ešte 2 úlohy.", say.next(2))
+        assertEquals("2 iskry", say.sparks(2))
+        assertEquals("Ďalšia iskra: ešte 2 úlohy.", say.next(2))
         assertEquals("Cesta ešte nie je voľná (súper). Pomôže plnenie úloh.", say(guarded))
     }
 
     @Test fun `the same calls in English`() {
         val say = ScreenText.ENGLISH.of(SagaWords.of(LANTERN_ROAD, moss))
-        assertEquals(listOf("1 ember", "2 embers", "5 embers"), listOf(1, 2, 5).map { say.embers(it) })
+        assertEquals(listOf("1 spark", "2 sparks", "5 sparks"), listOf(1, 2, 5).map { say.sparks(it) })
         assertEquals("The road goes on", say("The {road} goes on"))
-        assertEquals("Next ember: 1 more task.", say.next(1))
-        assertEquals("Next ember: 2 more tasks.", say.next(2))
+        assertEquals("Next spark: 1 more task.", say.next(1))
+        assertEquals("Next spark: 2 more tasks.", say.next(2))
         assertEquals("A Shade stands in the way. Your tasks wear it down.", say(guarded))
 
         val story = say.of(SagaWords.of("moss", moss))
-        assertEquals(listOf("1 spore", "2 spores"), listOf(1, 2).map { story.embers(it) })
+        assertEquals(listOf("1 spark", "2 sparks"), listOf(1, 2).map { story.sparks(it) })
         assertEquals("An owl stands in the way. Your tasks wear it down.", story(guarded))
-        assertEquals("an ember", say("{an ember}"))
-        assertEquals("a spore", story("{an ember}"))
+        assertEquals("a Shade", say("{an opponent}"))
+        assertEquals("an owl", story("{an opponent}"))
     }
 
     /** A token of Kotlin source: a string literal with its value, or a name or sign. */

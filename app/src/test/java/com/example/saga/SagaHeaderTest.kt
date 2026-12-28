@@ -49,7 +49,7 @@ class SagaHeaderTest {
             OptiHeader(CharacterEntity(updatedAt = 0L), onGear = {}, avatar = null, animate = false, onAvatarClick = { opened++ }, embers = 2)
         }
         compose.onNodeWithTag("lantern_badge", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Open The Lantern Road, 2 embers waiting").performClick()
+        compose.onNodeWithContentDescription("Open The Lantern Road, 2 sparks waiting").performClick()
         assertEquals(1, opened)
     }
 
@@ -100,10 +100,10 @@ class SagaHeaderTest {
     }
 
     @Test
-    fun theLabelUsesTheWordOfTheStoryBeingPlayed() {
+    fun theLabelCountsManySparks() {
         compose.setContent {
-            OptiHeader(CharacterEntity(updatedAt = 0L), onGear = {}, avatar = null, animate = false, onAvatarClick = {}, embers = 8, emberWord = "spore")
+            OptiHeader(CharacterEntity(updatedAt = 0L), onGear = {}, avatar = null, animate = false, onAvatarClick = {}, embers = 8)
         }
-        compose.onNodeWithContentDescription("Open The Lantern Road, 8 spores waiting").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open The Lantern Road, 8 sparks waiting").assertIsDisplayed()
     }
 }

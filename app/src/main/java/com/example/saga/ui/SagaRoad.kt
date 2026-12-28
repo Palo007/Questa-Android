@@ -78,7 +78,7 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
         next is NextStep.ChooseClass -> SagaButton(say("Choose your class"), showStory, Modifier.fillMaxWidth().testTag("saga_next"))
         next is NextStep.Road -> {
             SagaButton(
-                say("Open the next scene (1 {ember})"),
+                say("Open the next scene (1 spark)"),
                 { actions.openNext(); showStory() },
                 Modifier.fillMaxWidth().testTag("saga_next"),
                 enabled = view.embers > 0 && !next.guarded,
@@ -93,10 +93,10 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
             } else if (view.embers <= 0) {
                 SagaNote(
                     when (val n = view.today.toNextEmber) {
-                        null -> say("All of today's {embers} are lit. Your first task tomorrow brings the next.")
+                        null -> say("You have all of today's sparks. Your first task tomorrow brings the next.")
                         1 ->
                             if (words.lantern) say("Finish a task you have not done today to light the lantern.")
-                            else say("Finish a task you have not done today for the next {ember}.")
+                            else say("Finish a task you have not done today for the next spark.")
                         else ->
                             if (words.lantern) {
                                 say.n(
@@ -106,8 +106,8 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
                                 )
                             } else {
                                 say.n(
-                                    "Finish {n} more different tasks today for the next {ember}.",
-                                    "Finish {n} more different tasks today for the next {ember}.",
+                                    "Finish {n} more different tasks today for the next spark.",
+                                    "Finish {n} more different tasks today for the next spark.",
                                     n,
                                 )
                             }
@@ -145,7 +145,7 @@ internal fun noStoryTexts(say: ScreenText, why: CanPlay, title: String, pack: St
     )
     else -> Triple(
         say("No story chosen"),
-        say("Your tasks still bring embers, but nothing strikes until you choose a story."),
+        say("Your tasks still bring sparks, but nothing strikes until you choose a story."),
         say("Choose a story"),
     )
 }

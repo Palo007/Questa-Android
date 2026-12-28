@@ -281,20 +281,18 @@ internal fun packFiles(): PackFiles? {
 }
 
 /**
- * The three words a story has for what the game counts and shows. [lantern]: only the Lantern Road has one,
+ * The two words a story has for what the game shows. [lantern]: only the Lantern Road has one,
  * so only its texts name it.
  */
 internal class SagaWords(
-    val ember: String,
     val opponent: String,
     val road: String,
     val lantern: Boolean = false,
     /** Null without files. */
     private val files: PackInfo? = null,
 ) {
-    /** [word] = ember, opponent or road. */
+    /** [word] = opponent or road. */
     operator fun get(word: String): String = when (word) {
-        "ember" -> ember
         "opponent" -> opponent
         else -> road
     }
@@ -303,12 +301,12 @@ internal class SagaWords(
     fun forms(word: String, lang: String): Forms? = files?.wordForms(word, lang)
 
     companion object {
-        val ROAD = SagaWords("ember", "Shade", "road", lantern = true)
+        val ROAD = SagaWords("Shade", "road", lantern = true)
 
         /** "" = no story chosen: the texts stay as they were before there were packages. */
         fun of(pack: String, words: Map<String, String>, files: PackInfo? = null): SagaWords =
             if (pack == LANTERN_ROAD || pack.isEmpty()) ROAD
-            else SagaWords(words["ember"] ?: "ember", words["opponent"] ?: "opponent", words["road"] ?: "road", files = files)
+            else SagaWords(words["opponent"] ?: "opponent", words["road"] ?: "road", files = files)
     }
 }
 

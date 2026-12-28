@@ -192,7 +192,7 @@ class SagaScreenTest {
     @Test fun `the strip names the shade and opens the game`() {
         var opened = 0
         rule.setContent { SagaStrip(SagaView(ready = true, embers = 1, shade = shade), onClick = { opened++ }) }
-        rule.onNodeWithText("The Fogling, 9 of 15 strikes, 1 ember").assertIsDisplayed().performClick()
+        rule.onNodeWithText("The Fogling, 9 of 15 strikes, 1 spark").assertIsDisplayed().performClick()
         assertEquals(1, opened)
     }
 
@@ -209,7 +209,7 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_next").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("The Fogling stands in the way. Your tasks wear it down.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Morning run: 3 strikes").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Next ember: 2 more tasks.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Next spark: 2 more tasks.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("saga_vow").performScrollTo().performClick()
         rule.onNodeWithTag("saga_vow_d1").performScrollTo().performClick()
         rule.onNodeWithTag("saga_vow_confirm").performScrollTo().performClick()
@@ -231,7 +231,7 @@ class SagaScreenTest {
     }
 
     @Test fun `the message after a task is one text`() {
-        assertEquals("+1 ember\n3 strikes, Fog 9/15", chipText(Collected(1, 3, "Fog", 9, 15)))
+        assertEquals("+1 spark\n3 strikes, Fog 9/15", chipText(Collected(1, 3, "Fog", 9, 15)))
         assertEquals("Fog has fallen!", chipText(Collected(0, 3, "Fog", 15, 15, fell = true)))
         assertEquals(null, chipText(Collected()))
         assertEquals("3 strikes for the next Shade", chipText(Collected(0, 3, "Fog", 15, 15, forNext = true)))
@@ -251,7 +251,7 @@ class SagaScreenTest {
         rule.onNodeWithText("Finish 3 more different tasks today to light the lantern.").assertExists()
         today = TodayView(toNextEmber = null)
         rule.waitForIdle()
-        rule.onNodeWithText("All of today's embers are lit. Your first task tomorrow brings the next.").assertExists()
+        rule.onNodeWithText("You have all of today's sparks. Your first task tomorrow brings the next.").assertExists()
     }
 
     @Test fun `after the last shade nothing is promised for strikes`() {

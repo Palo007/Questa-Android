@@ -76,7 +76,7 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
     val shade = view.shade
     val words = sagaWords(view.pack)
     val say = screenText(words)
-    val embers = say.n("{n} {ember}", "{n} {embers}", view.embers)
+    val embers = say.n("{n} spark", "{n} sparks", view.embers)
     val why = (view.next as? NextStep.None)?.why
     val line = when {
         why != null -> AnnotatedString(noStoryTexts(say, why, view.storyTitle(say), view.pack).first)
@@ -128,9 +128,8 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             }
             if (shade != null && !shade.fallen) ShadeBar(shade)
         }
-        // A story may have a long word here; the name beside it needs the room.
         Text(
-            if (words.lantern) "\uD83C\uDFEE${view.embers}" else embers,
+            "\u2728${view.embers}",
             color = OptiRootTokens.Gold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 96.dp).clearAndSetSemantics {},
         )
@@ -178,8 +177,8 @@ internal fun TodayPart(today: TodayView, shade: ShadeView?, words: SagaWords, ca
         }
         today.toNextEmber.let {
             SagaNote(
-                if (it == null) say("All of today's {embers} are lit.")
-                else say.n("Next {ember}: {n} more task.", "Next {ember}: {n} more tasks.", it),
+                if (it == null) say("You have all of today's sparks.")
+                else say.n("Next spark: {n} more task.", "Next spark: {n} more tasks.", it),
             )
         }
         val useful = shade != null && (!shade.fallen || shade.moreToCome)
@@ -206,8 +205,8 @@ internal fun StrikeRules(words: SagaWords) {
         Text(say("Your tasks light this {road}"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         SagaBody(
             say(
-                "Every stage has {an opponent} in the way. Finishing your real tasks wears it down. They also give {embers}, " +
-                    "and {an ember} opens the next scene.",
+                "Every stage has {an opponent} in the way. Finishing your real tasks wears it down. They also give sparks, " +
+                    "and a spark opens the next scene.",
             ),
         )
         SagaNote(say("+ on a habit: 1 strike, up to 3 a day"))
@@ -265,7 +264,7 @@ internal fun VowPart(tasks: List<TaskRef>, onVow: (taskId: String) -> Unit) {
 /** The one short message after a task, or null when there is nothing to say. [say] has the words of [c]'s story. */
 internal fun chipText(c: Collected, say: ScreenText = ScreenText.ENGLISH.of(SagaWords.of(c.pack, emptyMap()))): String? {
     val parts = mutableListOf<String>()
-    if (c.embers > 0) parts += say.n("+{n} {ember}", "+{n} {embers}", c.embers)
+    if (c.embers > 0) parts += say.n("+{n} spark", "+{n} sparks", c.embers)
     val name = c.shadeName
     if (name != null && c.fell) {
         parts += say("{name} has fallen!", "name" to name)

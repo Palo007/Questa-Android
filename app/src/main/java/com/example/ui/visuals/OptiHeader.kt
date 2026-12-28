@@ -96,8 +96,6 @@ fun OptiHeader(
     // The Lantern Road: null (switched off) leaves the header exactly as it is without the game.
     onAvatarClick: (() -> Unit)? = null,
     embers: Int = 0,
-    /** What the story being played calls one of them. */
-    emberWord: String = "ember",
     /** Drawn instead of the emoji; an uploaded picture goes first. */
     hero: HeroLook? = null,
 ) {
@@ -128,7 +126,7 @@ fun OptiHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OptiDims.AVATAR_GAP.dp)) {
             if (onAvatarClick == null) Avatar(character.face, avatar, paused, animate)
-            else LanternAvatar(embers, emberWord, onAvatarClick) { Avatar(character.face, avatar, paused, animate, hero) }
+            else LanternAvatar(embers, onAvatarClick) { Avatar(character.face, avatar, paused, animate, hero) }
             Column(Modifier.weight(1f)) {
                 Text(character.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("char_name"))
                 Text(
@@ -177,12 +175,12 @@ fun OptiHeader(
 }
 
 /**
- * The avatar as the way into The Lantern Road, with a small lantern badge while embers wait.
+ * The avatar as the way into The Lantern Road, with the number of sparks while some wait.
  * Compose widens the touch target of a clickable to 48 dp, so the header does not move.
  */
 @Composable
-private fun LanternAvatar(embers: Int, word: String, onClick: () -> Unit, avatar: @Composable () -> Unit) {
-    val waiting = "$embers " + if (embers == 1) word else "${word}s"
+private fun LanternAvatar(embers: Int, onClick: () -> Unit, avatar: @Composable () -> Unit) {
+    val waiting = "$embers " + if (embers == 1) "spark" else "sparks"
     Box(
         Modifier
             .clickable(onClick = onClick)
@@ -195,7 +193,7 @@ private fun LanternAvatar(embers: Int, word: String, onClick: () -> Unit, avatar
         avatar()
         if (embers > 0) {
             Text(
-                "🏮$embers", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Gold, softWrap = false,
+                "✨$embers", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = OptiRootTokens.Gold, softWrap = false,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = 5.dp, y = 4.dp)

@@ -73,7 +73,6 @@ import com.example.saga.ui.SagaSettingsBlock
 import com.example.saga.ui.SagaStrip
 import com.example.saga.ui.SagaViewModel
 import com.example.saga.ui.rememberSagaFiles
-import com.example.saga.ui.sagaWords
 import com.example.data.local.entities.QuickLogMode
 import com.example.launcher.QuickLogShortcutEditor
 import com.example.ui.gestures.SheetBackHandler
@@ -367,7 +366,6 @@ fun DashboardScreen(
                             character = character,
                             onAvatarClick = if (lanternOn) sagaViewModel::openGear else null,
                             embers = embers,
-                            emberWord = sagaWords(lanternStrip.pack).ember,
                             hero = hero,
                             onGear = { viewModel.openSettings(SettingsRoute.Root) },
                             onRefresh = { settingsViewModel.syncNow() },

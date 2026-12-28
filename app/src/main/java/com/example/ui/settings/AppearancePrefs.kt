@@ -20,7 +20,7 @@ object AppearanceTexts {
     const val LANTERN_DESC = "The story game behind your avatar. Turning it off hides it and keeps your progress."
     const val LANTERN_STRIP_LABEL = "Show the Shade above my tasks"
     const val LANTERN_STRIP_DESC = "A slim line with the creature your tasks are wearing down. Tap it to open the game."
-    const val LANTERN_TIP = "Finished tasks light embers, and embers open new scenes. " +
+    const val LANTERN_TIP = "Finished tasks give sparks, and sparks open new scenes. " +
         "The game never changes your tasks, gold or HP. A Questa backup contains the game too."
     const val LANTERN_CREDITS = "Art: the fox, the moth, the other Shades and the small lantern drawn as SVG by Claude; " +
         "the river, the road, the ferrywoman and the large lantern generated with Google Gemini."
