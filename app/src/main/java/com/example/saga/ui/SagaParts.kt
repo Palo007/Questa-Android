@@ -97,7 +97,6 @@ internal fun SagaButton(
     ) { Text(text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
 }
 
-/** A panel with the card look of the app. */
 /** A small picture above the text that says it all, so it is silent for a screen reader. */
 @Composable
 internal fun SmallPicture(name: String?, pack: String) = SagaPicture(name, null, Modifier.width(96.dp), pack)
@@ -116,6 +115,7 @@ internal fun SagaChip(text: String, onClick: () -> Unit, modifier: Modifier = Mo
     ) { Text(text, color = OptiRootTokens.Ink) }
 }
 
+/** A panel with the card look of the app. */
 @Composable
 internal fun SagaCard(
     modifier: Modifier = Modifier,
