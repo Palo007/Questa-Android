@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -29,9 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -229,11 +233,19 @@ internal fun Welcome(words: SagaWords) {
 @Composable
 internal fun HowItWorks(words: SagaWords, welcome: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var tapped by remember { mutableStateOf(false) }   // not when the page only comes back unfolded
+    val button = remember { BringIntoViewRequester() }
+    LaunchedEffect(open) {
+        if (!open || !tapped) return@LaunchedEffect
+        withFrameNanos {}   // the new text is laid out first, or there is nowhere to scroll to
+        // Taller than any screen, so the button goes to the top and the text fills the rest.
+        button.bringIntoView(Rect(0f, 0f, 1f, 10_000f))
+    }
     val say = screenText(words)
     SagaButton(
         say(if (open) "Hide how this works" else "How this works"),
-        { open = !open },
-        Modifier.fillMaxWidth().testTag("saga_how"),
+        { open = !open; tapped = true },
+        Modifier.fillMaxWidth().bringIntoViewRequester(button).testTag("saga_how"),
         primary = false,
     )
     if (!open) return
