@@ -49,7 +49,23 @@ data class Choice(
 
 /** A line the user writes. [key] is used in the text as `{key}`. */
 @Serializable
-data class NameInput(val key: String, val prompt: String, val default: String, val maxLength: Int = 40)
+data class NameInput(
+    val key: String,
+    val prompt: String,
+    val default: String,
+    val maxLength: Int = 40,
+    /** [HABITS] or [REWARDS]: names of the user's own that can be tapped. */
+    val pick: String? = null,
+) {
+    companion object {
+        const val HABITS = "habits"
+        const val REWARDS = "rewards"
+    }
+}
+
+/** One more paragraph of a scene, for whom [requires] holds. */
+@Serializable
+data class Also(val requires: Condition, val text: String)
 
 @Serializable
 data class Scene(
@@ -63,11 +79,30 @@ data class Scene(
     /** When not met, the scene [otherwise] is played in this one's place. */
     val requires: Condition? = null,
     val otherwise: String? = null,
+    /** All that hold are added to [text], in order. */
+    val also: List<Also> = emptyList(),
+    /** Shown under the text: [ITEMS], [HELPERS] or [CHRONICLE]. */
+    val show: String? = null,
     val choices: List<Choice>,
-)
+) {
+    companion object {
+        const val ITEMS = "items"
+        const val HELPERS = "helpers"
+        const val CHRONICLE = "chronicle"
+    }
+}
 
 @Serializable
-data class Stage(val number: Int, val title: String, val scenes: List<String>)
+data class Stage(
+    val number: Int,
+    val title: String,
+    val scenes: List<String>,
+    /** On the road card before the first scene. */
+    val opening: String? = null,
+    val openingAlt: String? = null,
+    /** Key of a word: once the user has it, every roll of this stage gets +1. */
+    val ward: String? = null,
+)
 
 @Serializable
 data class ClassInfo(
@@ -82,7 +117,7 @@ data class ClassInfo(
 data class Item(val id: String, val name: String, val text: String, val picture: String? = null)
 
 @Serializable
-data class MemoryInfo(val id: String, val line: String)
+data class MemoryInfo(val id: String, val line: String, val picture: String? = null)
 
 /** The Shade of a stage. [falls] may use `{task}`: the task that landed the last strike. */
 @Serializable
@@ -91,12 +126,27 @@ data class ShadeInfo(
     val name: String,
     val picture: String? = null,
     val pictureAlt: String? = null,
+    /** In place of [picture] once it has fallen. */
+    val fallPicture: String? = null,
+    val fallPictureAlt: String? = null,
     val arrives: String,
     val falls: String,
 )
 
 @Serializable
-data class FindInfo(val id: String, val text: String)
+data class FindInfo(val id: String, val text: String, val picture: String? = null)
+
+/** A picture that shows from [at] finished tasks on. */
+@Serializable
+data class ProgressInfo(val at: Int, val picture: String, val pictureAlt: String)
+
+/** Whoever brings the finds, for a hero with [memory] from [stage] on. */
+@Serializable
+data class FinderInfo(val memory: String, val stage: Int, val picture: String, val pictureAlt: String, val line: String)
+
+/** The title of the saga for this [choice]. */
+@Serializable
+data class TitleInfo(val scene: String, val choice: String, val title: String)
 
 /** Something to wear. [slot] and [virtue] as in `LanternGear`; a [rare] one is only left by a Shade, never sold. */
 @Serializable
@@ -126,6 +176,10 @@ data class SagaBook(
     val shades: List<ShadeInfo> = emptyList(),
     val finds: List<FindInfo> = emptyList(),
     val gear: List<GearInfo> = emptyList(),
+    /** [ProgressInfo.at] rises from 0. */
+    val progress: List<ProgressInfo> = emptyList(),
+    val finder: FinderInfo? = null,
+    val titles: List<TitleInfo> = emptyList(),
 ) {
     private val byId: Map<String, Scene> by lazy { scenes.associateBy { it.id } }
 
@@ -142,7 +196,7 @@ data class SagaBook(
 
     fun gearInfo(id: String): GearInfo? = gear.firstOrNull { it.id == id }
 
-    fun memoryLine(id: String): String? = memories.firstOrNull { it.id == id }?.line
+    fun memory(id: String): MemoryInfo? = memories.firstOrNull { it.id == id }
 
     /** The stage holding scene [id] (also when [id] stands in for a road scene), or null. */
     fun stageOf(id: String): Stage? = stages.firstOrNull { st ->
@@ -190,6 +244,9 @@ object SagaContent {
         shades = parts.flatMap { it.shades },
         finds = parts.flatMap { it.finds },
         gear = parts.flatMap { it.gear },
+        progress = parts.flatMap { it.progress }.sortedBy { it.at },
+        finder = parts.firstNotNullOfOrNull { it.finder },
+        titles = parts.flatMap { it.titles },
     )
 
     /** [files] = file contents, any order. */

@@ -57,7 +57,7 @@ class SagaContentTest {
     @Test
     fun theBookHasThePlannedShape() {
         assertEquals(3, book.prologue.size)
-        assertEquals(listOf(1, 2, 3, 4, 5), book.stages.map { it.number })
+        assertEquals((1..12).toList(), book.stages.map { it.number })
         book.stages.forEach { assertEquals("stage ${it.number}", 4, it.scenes.size) }
         assertEquals(4, book.classes.size)
     }
@@ -65,9 +65,14 @@ class SagaContentTest {
     @Test
     fun everyPictureExists() {
         val drawables = File("src/main/res/drawable-nodpi").list()!!.map { it.substringBeforeLast('.') }.toSet()
-        val wanted = book.scenes.mapNotNull { it.picture } + book.items.mapNotNull { it.picture }
+        val wanted = book.scenes.mapNotNull { it.picture } + book.items.mapNotNull { it.picture } +
+            book.memories.mapNotNull { it.picture } + book.finds.mapNotNull { it.picture } + book.stages.mapNotNull { it.opening } +
+            book.shades.mapNotNull { it.fallPicture } + book.progress.map { it.picture } + listOfNotNull(book.finder?.picture)
         assertEquals(emptyList<String>(), wanted.filter { it !in drawables })
     }
+
+    /** Kept for the journal alone, so nothing asks for them later on the road. */
+    private val journalOnly = setOf("INN", "RIVAL", "LASTLAMP", "TREAT", "BREATH")
 
     @Test
     fun everyMemoryIsSetAndUsedLater() {
@@ -78,10 +83,12 @@ class SagaContentTest {
             }
             val used = order.indexOfLast { id ->
                 val scene = book.scene(id)!!
-                scene.requires?.memory == memory.id || scene.choices.any { it.requires?.memory == memory.id }
+                scene.requires?.memory == memory.id || scene.choices.any { it.requires?.memory == memory.id } ||
+                    scene.also.any { it.requires.memory == memory.id || it.requires.notMemory == memory.id }
             }
             assertTrue("${memory.id} is never set", set >= 0)
-            assertTrue("${memory.id} is not used after it is set", used > set)
+            if (memory.id in journalOnly) assertTrue("${memory.id} is used, so it is no longer an exception", used < 0)
+            else assertTrue("${memory.id} is not used after it is set", used > set)
         }
     }
 
@@ -109,8 +116,8 @@ class SagaContentTest {
 
     @Test
     fun noPlaceholderIsLeftUnfilled() {
-        val texts = book.scenes.flatMap { s ->
-            listOf(s.title, s.text) + s.choices.flatMap { c ->
+        val texts = listOfNotNull(book.finder?.line) + book.scenes.flatMap { s ->
+            listOf(s.title, s.text) + s.also.map { it.text } + s.choices.flatMap { c ->
                 listOfNotNull(c.text, c.lockedHint) + c.all().map { it.text }
             }
         }
@@ -136,6 +143,72 @@ class SagaContentTest {
                 }
             }
         }
+    }
+
+    /** Of the new stages; s3_later and s5_rope of the old ones have only rolls that are open to all. */
+    @Test
+    fun aRollHasAFreeChoiceBesideIt() {
+        val bare = book.stages.filter { it.number >= 6 }.flatMap { it.scenes }.flatMap { id -> listOfNotNull(id, book.scene(id)!!.otherwise) }
+            .map { book.scene(it)!! }
+            .filter { s -> s.choices.any { it.roll != null } && s.choices.none { it.roll == null && it.requires == null } }
+        assertEquals(emptyList<String>(), bare.map { it.id })
+    }
+
+    @Test
+    fun noChoiceAddsAParagraphToItsOwnScene() {
+        val wrong = book.scenes.filter { s ->
+            val gained = s.choices.flatMap { it.all() }.let { all -> all.flatMap { it.memories } + all.flatMap { it.items } }
+            s.also.any { it.requires.memory in gained || it.requires.notMemory in gained || it.requires.item in gained }
+        }
+        assertEquals(emptyList<String>(), wrong.map { it.id })
+    }
+
+    @Test
+    fun theNewFieldsPointAtSomethingThatIsThere() {
+        val keys = book.scenes.flatMap { it.inputs }.map { it.key }.toSet()
+        assertEquals(listOf("wardThen"), book.stages.mapNotNull { it.ward })
+        assertTrue(book.stages.all { it.ward == null || it.ward in keys })
+        assertTrue(book.stages.all { (it.opening == null) == it.openingAlt.isNullOrBlank() })
+        assertTrue(book.shades.all { it.fallPicture != null && !it.fallPictureAlt.isNullOrBlank() })
+        assertEquals(emptyList<String?>(), book.scenes.mapNotNull { it.show }.filter { it !in setOf(Scene.ITEMS, Scene.HELPERS, Scene.CHRONICLE) })
+        assertEquals(
+            emptyList<String?>(),
+            book.scenes.flatMap { it.inputs }.mapNotNull { it.pick }.filter { it !in setOf(NameInput.HABITS, NameInput.REWARDS) },
+        )
+        assertEquals(0, book.progress.first().at)
+        assertEquals(book.progress.map { it.at }.distinct().sorted(), book.progress.map { it.at })
+        val memories = book.memories.map { it.id }.toSet()
+        assertTrue(book.finder!!.memory in memories)
+        assertTrue(book.scenes.flatMap { it.also }.all { it.requires.memory == null || it.requires.memory in memories })
+        for (title in book.titles) assertTrue(title.title, book.scene(title.scene)!!.choices.any { it.id == title.choice })
+        val last = book.scene(book.titles.first().scene)!!
+        assertEquals("every end has a title", last.choices.map { it.id }.toSet(), book.titles.filter { it.scene == last.id }.map { it.choice }.toSet())
+    }
+
+    /** The texts of the new fields have their keys and are laid over in Slovak. */
+    @Test
+    fun theNewTextsAreTranslated() {
+        val slovak = PackLang.checked(StrictJson.parse(File("src/main/assets/saga/sk/text.json").readBytes()), book, null)!!
+        val shown = PackLang.lay(book, slovak)
+        fun texts(b: SagaBook): Map<String, String?> =
+            b.stages.associate { "stages/${it.number}/openingAlt" to it.openingAlt } +
+                b.scenes.flatMap { s -> s.also.mapIndexed { i, a -> "scenes/${s.id}/also/$i/text" to a.text } } +
+                b.shades.associate { "shades/${it.stage}/fallPictureAlt" to it.fallPictureAlt } +
+                b.progress.mapIndexed { i, p -> "progress/$i/pictureAlt" to p.pictureAlt } +
+                mapOf("finder/pictureAlt" to b.finder!!.pictureAlt, "finder/line" to b.finder!!.line) +
+                b.titles.mapIndexed { i, t -> "titles/$i/title" to t.title }
+        val english = texts(book).filterValues { it != null }
+        val keys = PackLang.english(book)
+        for ((key, text) in english) {
+            assertEquals(key, text, keys[key]?.first)
+            assertEquals(key, slovak[key], texts(shown)[key])
+        }
+        assertEquals("only texts differ", book.scenes.map { s -> s.also.map { it.requires } }, shown.scenes.map { s -> s.also.map { it.requires } })
+        val max = keys.mapValues { it.value.second }
+        assertEquals(
+            listOf(300, 600, 300, 300, 300, 300, 80),
+            listOf("stages/6/openingAlt", "scenes/s12_return/also/0/text", "shades/6/fallPictureAlt", "progress/0/pictureAlt", "finder/pictureAlt", "finder/line", "titles/0/title").map { max[it] },
+        )
     }
 
     @Test

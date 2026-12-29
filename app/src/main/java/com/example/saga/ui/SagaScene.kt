@@ -8,11 +8,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
@@ -42,12 +46,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.saga.ChoiceView
+import com.example.saga.NameInput
 import com.example.saga.Odds
 import com.example.saga.OpenScene
 import com.example.saga.SagaBook
 import com.example.saga.SagaContent
 import com.example.saga.SagaEngine
 import com.example.saga.SagaView
+import com.example.saga.Scene
 import com.example.saga.SceneResult
 import com.example.saga.shared.ref
 import com.example.ui.theme.OptiRootTokens
@@ -61,6 +67,7 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
     open.stageTitle?.let { SagaNote(story(it)) }
     SagaHeading(story(scene.title))
     if (result != null) {
+        Extras(open, view, book)
         ResultPart(scene.id, result, view, book) {
             actions.finishScene()
             toRoad()
@@ -68,6 +75,7 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
         return
     }
     SagaBody(story(scene.text))
+    Extras(open, view, book)
 
     // Typed lines survive a rotation and leaving the page; a blank one stands for the default.
     val typed = scene.inputs.associate { input ->
@@ -86,6 +94,10 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("saga_input_${input.key}"),
             )
+            PickChips(input, view) {
+                value = it
+                actions.drafts[draft] = it
+            }
             input.key to value   // empty stays empty: the game saves the English default
         }
     }
@@ -96,6 +108,57 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
                 (if (useAlly) actions.chooseWithAlly else actions.choose)(c.choice.id, useSkill, typed)
             }
         }
+    }
+}
+
+/** What follows the text for this hero: more paragraphs, then what the scene shows him. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Extras(open: OpenScene, view: SagaView, book: SagaBook) {
+    val say = screenText()
+    open.also.forEach { SagaBody(story(it)) }
+    when (open.scene.show) {
+        Scene.ITEMS -> view.items.mapNotNull(book::item).takeIf { it.isNotEmpty() }?.let { items ->
+            SagaNote(say("What you carry"))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items.forEach { item ->
+                    Column(Modifier.width(96.dp).semantics(mergeDescendants = true) {}) {
+                        SmallPicture(item.picture, view.pack)
+                        SagaNote(story(SagaContent.fill(item.name, view.words)))
+                    }
+                }
+            }
+        }
+        Scene.HELPERS -> view.helpers.takeIf { it.isNotEmpty() }?.let { helpers ->
+            SagaCard(Modifier.testTag("saga_helpers")) {
+                SagaNote(say("Your helpers"))
+                helpers.forEach { SagaBody(it) }
+            }
+        }
+        Scene.CHRONICLE -> view.summary?.let { SummaryCard(it) }
+    }
+}
+
+/** So many names are offered for an input. */
+private const val PICKS = 8
+
+/** At most [max] long, and never half a character. */
+internal fun cut(text: String, max: Int): String =
+    text.take(max).let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }
+
+/** Names from the user's own list; a tap writes one into the field. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickChips(input: NameInput, view: SagaView, onPick: (String) -> Unit) {
+    val names = when (input.pick) {
+        NameInput.HABITS -> view.tasks.map { it.title }
+        NameInput.REWARDS -> view.rewards
+        else -> return
+    }.map { cut(it.trim(), input.maxLength).trim() }.filter { it.isNotEmpty() }.distinct().take(PICKS)
+    if (names.isEmpty()) return
+    SagaNote(screenText()("From your own list"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        names.forEachIndexed { i, name -> SagaChip(name, { onPick(name) }, Modifier.testTag("saga_pick_${input.key}_$i")) }
     }
 }
 
@@ -143,6 +206,7 @@ private fun ChoiceCard(
     val sum =
         if (c.gear > 0) say("{virtue} +{bonus} (gear +{gear})", "virtue" to virtue, "bonus" to bonus, "gear" to c.gear)
         else "$virtue +$bonus"
+    val ward = if (c.ward > 0) " (${say("Your ward")} +${c.ward})" else ""
     val word = roll?.let { targetWord(it.target) }
 
     SagaCard(
@@ -153,7 +217,7 @@ private fun ChoiceCard(
     ) {
         Text(story(choice.text), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         if (roll != null && odds != null) {
-            SagaNote(sum)
+            SagaNote(sum + ward)
             SagaNote(
                 if (word == null) say("Target {target}", "target" to roll.target)
                 else say("Target {target} ({level})", "target" to roll.target, "level" to say(word)),
@@ -229,10 +293,11 @@ private fun ResultPart(sceneId: String, result: SceneResult, view: SagaView, boo
         SagaHeading(say(tier.label))
     }
     SagaBody(story(result.outcome.text))
-    result.outcome.memories.mapNotNull(book::memoryLine).forEach {
+    result.outcome.memories.mapNotNull(book::memory).forEach {
         SagaCard(border = OptiRootTokens.Gold) {
             SagaNote(say("New memory"))
-            SagaBody(story(SagaContent.fill(it, view.words)))
+            SmallPicture(it.picture, view.pack)
+            SagaBody(story(SagaContent.fill(it.line, view.words)))
         }
     }
     result.outcome.items.mapNotNull(book::item).forEach {

@@ -63,7 +63,10 @@ object PackLang {
         )
         return book.copy(
             title = if (book.title.isEmpty()) "" else text("book/title", book.title, 80),
-            stages = book.stages.map { it.copy(title = text("stages/${it.number}/title", it.title, 80)) },
+            stages = book.stages.map {
+                val at = "stages/${it.number}"
+                it.copy(title = text("$at/title", it.title, 80), openingAlt = optional("$at/openingAlt", it.openingAlt, 300))
+            },
             scenes = book.scenes.map { s ->
                 val at = "scenes/${s.id}"
                 s.copy(
@@ -76,6 +79,7 @@ object PackLang {
                             default = text("$at/inputs/${it.key}/default", it.default, it.maxLength),
                         )
                     },
+                    also = s.also.mapIndexed { i, a -> a.copy(text = text("$at/also/$i/text", a.text, 600)) },
                     choices = s.choices.map { choice("$at/choices/${it.id}", it) },
                 )
             },
@@ -95,6 +99,7 @@ object PackLang {
                 it.copy(
                     name = text("$at/name", it.name, 80),
                     pictureAlt = optional("$at/pictureAlt", it.pictureAlt, 300),
+                    fallPictureAlt = optional("$at/fallPictureAlt", it.fallPictureAlt, 300),
                     arrives = text("$at/arrives", it.arrives, 1200),
                     falls = text("$at/falls", it.falls, 1200),
                 )
@@ -103,6 +108,11 @@ object PackLang {
             gear = book.gear.map {
                 it.copy(name = text("gear/${it.id}/name", it.name, 80), text = text("gear/${it.id}/text", it.text, 300))
             },
+            progress = book.progress.mapIndexed { i, p -> p.copy(pictureAlt = text("progress/$i/pictureAlt", p.pictureAlt, 300)) },
+            finder = book.finder?.let {
+                it.copy(pictureAlt = text("finder/pictureAlt", it.pictureAlt, 300), line = text("finder/line", it.line, 300))
+            },
+            titles = book.titles.mapIndexed { i, t -> t.copy(title = text("titles/$i/title", t.title, 80)) },
         )
     }
 

@@ -51,6 +51,7 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
                 SagaHeading(story(open.scene.title))
             }
             next is NextStep.Road -> {
+                if (next.numberInStage == 1) SagaPicture(next.stage.opening, next.stage.openingAlt, pack = view.pack)
                 Where(next.stage, book, next.numberInStage)
                 SagaHeading(story(title(next.sceneId)))
             }

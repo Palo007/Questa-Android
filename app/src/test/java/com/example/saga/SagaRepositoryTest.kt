@@ -1179,8 +1179,8 @@ class SagaRepositoryTest {
         val said = saga.collectEmbers()
         assertEquals("Damp" to 6, said.shadeName to said.strikes)
         assertTrue(said.find)
-        assertEquals(listOf("A snail"), view().finds)
-        assertEquals("A snail", view().today.find)
+        assertEquals(listOf(FindView("A snail")), view().finds)
+        assertEquals(FindView("A snail"), view().today.find)
         assertTrue(game().strikes.filter { it.day == game().days.last().day }.flatMap { it.hits }.all { it.target == "moss:1" })
 
         assertTrue(saga.activatePack(LANTERN_ROAD))

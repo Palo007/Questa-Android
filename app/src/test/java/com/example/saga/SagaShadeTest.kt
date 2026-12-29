@@ -226,7 +226,7 @@ class SagaShadeTest {
         repeat(2) { d ->
             ("abc").forEach { complete("$it$d") }
             assertTrue(saga.collectEmbers().find)
-            found += view().today.find!!
+            found += view().today.find!!.text
             complete("x$d")
             assertFalse(saga.collectEmbers().find)
             nowMs += day

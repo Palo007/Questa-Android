@@ -17,7 +17,7 @@ import kotlin.math.floor
  */
 
 /** Number of the Lantern Road's text this app knows. */
-const val LANTERN_CONTENT = 1L
+const val LANTERN_CONTENT = 2L
 
 /** The pack that comes with the app. */
 const val LANTERN_ROAD = "lantern-road"

@@ -53,9 +53,35 @@ data class SagaView(
     val fedBy: Map<Virtue, List<String>> = emptyMap(),
     /** What happened to each fallen Shade, in order. */
     val fallen: List<FallenShade> = emptyList(),
-    /** Texts of the road finds, newest first. */
-    val finds: List<String> = emptyList(),
+    /** The road finds, newest first. */
+    val finds: List<FindView> = emptyList(),
     val gear: GearView = GearView(),
+    /** Titles of the user's own rewards. */
+    val rewards: List<String> = emptyList(),
+    /** Different tasks finished, day by day. */
+    val doneTasks: Int = 0,
+    /** The picture that grows with [doneTasks]. */
+    val village: PictureView? = null,
+    /** Titles of the tasks that struck most. */
+    val helpers: List<String> = emptyList(),
+    /** Null when the story has no page for it. */
+    val summary: SagaSummary? = null,
+)
+
+data class PictureView(val name: String, val alt: String)
+
+data class FindView(val text: String, val picture: String? = null)
+
+/** The road so far. The user's words are only here once they are saved. */
+data class SagaSummary(
+    val days: Int,
+    val tasks: Int,
+    val fallen: Int,
+    /** The title the user chose for the saga. */
+    val title: String? = null,
+    val light: String? = null,
+    val stays: List<String> = emptyList(),
+    val promise: String? = null,
 )
 
 /** The hero as he is drawn. */
@@ -110,7 +136,7 @@ data class ShadeView(
     val moreToCome: Boolean = true,
 )
 
-data class FallenShade(val name: String, val text: String)
+data class FallenShade(val name: String, val text: String, val picture: PictureView? = null)
 
 data class TaskRef(
     val id: String,
@@ -128,9 +154,12 @@ data class TodayView(
     val toNextEmber: Int? = 1,
     /** Different tasks until today's find; null when [find] is set or there is nothing to find. */
     val toFind: Int? = null,
-    val find: String? = null,
+    val find: FindView? = null,
     /** The story [find] is from. */
     val findPack: String = "",
+    /** Who brought [find], and the line that says so; null = the hero found it. */
+    val finder: PictureView? = null,
+    val finderLine: String = "",
     /** Dailies due today and still open; null = none is due. */
     val dailiesLeft: Int? = null,
     val fullLantern: Boolean = false,
@@ -186,15 +215,19 @@ data class OpenScene(
     val stageTitle: String? = null,
     /** A task that can stand with the hero on one roll now (once per stage). */
     val ally: String? = null,
+    /** More paragraphs, for what this hero has lived through. */
+    val also: List<String> = emptyList(),
 )
 
 data class ChoiceView(
     val choice: Choice,
     val locked: Boolean,
-    /** The dice bonus without the skill and the ally (virtue value and gear); 0 without a roll. */
+    /** The dice bonus without the skill and the ally (virtue value, gear and ward); 0 without a roll. */
     val bonus: Int = 0,
     /** How much of [bonus] comes from gear. */
     val gear: Int = 0,
+    /** 1 when the user's ward helps, inside [bonus]. */
+    val ward: Int = 0,
     /** Null without a roll. */
     val odds: Odds? = null,
     val oddsWithSkill: Odds? = null,

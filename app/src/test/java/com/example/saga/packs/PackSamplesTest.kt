@@ -70,6 +70,50 @@ class PackSamplesTest {
         assertEquals("${failed.size} of ${all.size} failed", "", failed.joinToString("\n"))
     }
 
+    /** The Lantern Road has more fields than a package may use (CONTRACT-SAGA.md 2). */
+    @Test
+    fun theFieldsOfTheFullSagaAreRefused() {
+        val book = ZipInputStream(ByteArrayInputStream(resource("good-moss.questapack"))).use { zip ->
+            generateSequence { zip.nextEntry }.first { it.name == "en/book.json" }
+            Json.parseToJsonElement(zip.readBytes().toString(Charsets.UTF_8)).jsonObject
+        }
+        fun outcomeOf(changed: JsonObject): String {
+            val text = changed.toString().map { if (it.code < 128) it.toString() else "\\u%04x".format(it.code) }.joinToString("")
+            val add = JsonObject(mapOf("en/book.json" to JsonPrimitive(text)))
+            val data = build(JsonObject(mapOf("base" to JsonPrimitive("good-moss.questapack"), "add" to add)))
+            return try {
+                check(data, null).kind.name
+            } catch (e: PackError) {
+                e.code.name
+            }
+        }
+        fun json(text: String) = Json.parseToJsonElement(text)
+        fun inFirst(list: String, field: String, value: String): JsonObject {
+            val rows = book.getValue(list).jsonArray
+            return JsonObject(book + (list to JsonArray(listOf(JsonObject(rows[0].jsonObject + (field to json(value)))) + rows.drop(1))))
+        }
+        assertEquals("the same book without them", "NEW", outcomeOf(book))
+        val scene = book.getValue("scenes").jsonArray[0].jsonObject
+        val input = scene.getValue("inputs").jsonArray[0].jsonObject
+        val picking = JsonArray(listOf(JsonObject(input + ("pick" to JsonPrimitive("habits")))))
+        val changed = mapOf(
+            "fallPicture" to inFirst("shades", "fallPicture", "\"moss_king\""),
+            "fallPictureAlt" to inFirst("shades", "fallPictureAlt", "\"A king asleep\""),
+            "opening" to inFirst("stages", "opening", "\"moss_gate\""),
+            "openingAlt" to inFirst("stages", "openingAlt", "\"A map\""),
+            "ward" to inFirst("stages", "ward", "\"keepsake\""),
+            "pick" to inFirst("scenes", "inputs", picking.toString()),
+            "also" to inFirst("scenes", "also", "[]"),
+            "show" to inFirst("scenes", "show", "\"items\""),
+            "memory picture" to JsonObject(book + ("memories" to json("""[{"id":"M","line":"A line.","picture":"moss_gate"}]"""))),
+            "find picture" to JsonObject(book + ("finds" to json("""[{"id":"f1","text":"A snail.","picture":"moss_gate"}]"""))),
+            "progress" to JsonObject(book + ("progress" to json("[]"))),
+            "finder" to JsonObject(book + ("finder" to json("{}"))),
+            "titles" to JsonObject(book + ("titles" to json("[]"))),
+        )
+        assertEquals(changed.mapValues { "E_SHAPE" }, changed.mapValues { outcomeOf(it.value) })
+    }
+
     @Test
     fun otherLanguages() {
         assertEquals(setOf("sk"), check(resource("good-moss-sk.questapack"), null).langs.keys)

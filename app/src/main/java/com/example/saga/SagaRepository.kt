@@ -220,9 +220,12 @@ class SagaRepository(
     /** The book of a pack whose files are on this device. */
     fun book(pack: String = LANTERN_ROAD): SagaBook? = packs.books.value[pack]?.book
 
-    /** Re-emits after every change of the game, the books, the tags, the tasks or the gold. */
-    val view: Flow<SagaView> = combine(store.watch(), shelves, core.allTags, core.allTasks, gold) { stored, shelf, _, tasks, gold ->
-        buildView(stored, shelf, tasks, gold)
+    /** Titles; emits again after every change of the tags too. */
+    private val rewards: Flow<List<String>> = combine(core.allTags, core.allRewards) { _, list -> list.map { it.title } }
+
+    /** Re-emits after every change of the game, the books, the tags, the tasks, the rewards or the gold. */
+    val view: Flow<SagaView> = combine(store.watch(), shelves, core.allTasks, rewards, gold) { stored, shelf, tasks, rewards, gold ->
+        buildView(stored, shelf, tasks, gold, rewards)
     }
         .flowOn(Dispatchers.Default)
 
@@ -613,6 +616,7 @@ class SagaRepository(
             }
             if (ally != null && stage != null) allyStage = stage.number
             val bonus = virtueValue(hero, roll.virtue) + LanternGear.bonus(game, shelf.books, roll.virtue) +
+                SagaRules.ward(play.book, scene.id, story.words.toMap()) +
                 (if (skillStage != 0) SagaEngine.SKILL_BONUS else 0) + if (ally != null) SagaEngine.ALLY_BONUS else 0
             val tier = SagaEngine.tier(d1 + d2 + bonus, roll.target)
             outcome = outcomeOf(choice, tier)
@@ -1094,8 +1098,8 @@ class SagaRepository(
         lang: String,
     ) = ShadeView(
         name = SagaContent.fill(info.name, play.shownWords),
-        picture = info.picture,
-        pictureAlt = info.pictureAlt,
+        picture = info.fallPicture?.takeIf { shade.fellBy != null } ?: info.picture,
+        pictureAlt = if (shade.fellBy != null && info.fallPicture != null) info.fallPictureAlt else info.pictureAlt,
         text = shadeText(info, shade, play.shownWords, lang),
         health = shade.health.toInt(),
         damage = if (shade.fellBy != null) shade.health.toInt() else landed(game, play, shade),
@@ -1126,10 +1130,41 @@ class SagaRepository(
             strikes = rows.filter { row -> row.hits.any { it.run != DEAD_RUN } }.map { strikeLine(it, notes, tasks, shelf.wording) },
             toNextEmber = SagaEngine.tasksToNextEmber(count, day?.let { embersOf(it) } ?: 0),
             toFind = if (find != null || toFind.isEmpty()) null else (SagaEngine.FIND_AT - count).coerceAtLeast(1),
-            find = find?.let { (pack, id) -> shelf.shown[pack]?.finds?.firstOrNull { it.id == id }?.text },
+            find = find?.let { (pack, id) -> shelf.shown[pack]?.finds?.firstOrNull { it.id == id }?.view() },
             findPack = find?.first.orEmpty(),
             dailiesLeft = if (due.isEmpty()) null else due.count { !it.done },
             fullLantern = rows.any { it.task.isEmpty() },
+        )
+    }
+
+    private fun FindInfo.view() = FindView(text, picture)
+
+    /** [today] with the one who brings the finds of this story, if the hero has met him. */
+    private fun withFinder(today: TodayView, play: Play): TodayView {
+        val book = play.shown
+        val stage = roadId(play)?.let(play.book::stageOf) ?: play.book.stages.lastOrNull() ?: return today
+        val finder = book.finder ?: return today
+        if (today.find == null || today.findPack != play.pack.id) return today
+        if (!SagaRules.finder(play.book, play.story.memories, stage.number)) return today
+        return today.copy(
+            finder = PictureView(finder.picture, finder.pictureAlt),
+            finderLine = SagaContent.fill(finder.line, play.shownWords),
+        )
+    }
+
+    /** For a story with a page for it. */
+    private fun summary(game: LanternGame, play: Play): SagaSummary? {
+        if (play.book.scenes.none { it.show == Scene.CHRONICLE }) return null
+        val saved = play.story.words.map { it.first }.toSet()
+        fun word(key: String) = play.shownWords[key]?.takeIf { key in saved && it.isNotBlank() }
+        return SagaSummary(
+            days = game.days.count { it.tasks.isNotEmpty() },
+            tasks = SagaRules.done(game.days),
+            fallen = play.story.shades.count { it.fellBy != null },
+            title = SagaRules.title(play.shown, play.story.choices.map { it.scene to it.choice }),
+            light = word("companion"),
+            stays = listOf("kept", "kept2", "kept3").mapNotNull(::word),
+            promise = word("treat"),
         )
     }
 
@@ -1170,7 +1205,13 @@ class SagaRepository(
         )
     }
 
-    private fun buildView(stored: Stored, shelf: Shelf, tasks: List<TaskEntity>, gold: Double): SagaView {
+    private fun buildView(
+        stored: Stored,
+        shelf: Shelf,
+        tasks: List<TaskEntity>,
+        gold: Double,
+        rewards: List<String> = emptyList(),
+    ): SagaView {
         if (stored.broken) return SagaView(ready = true, broken = true, newer = stored.ofNewerApp)
         // Before the first collectEmbers there is no game: show the start, with no embers.
         val game = stored.game ?: newGame(0, "UTC", deviceId, "")
@@ -1199,6 +1240,11 @@ class SagaRepository(
                     .mapNotNull { titles[it.key] }.take(FED_BY_SHOWN)
             },
             gear = gearView(game, shelf.shown, shelf.books, gold),
+            rewards = rewards,
+            doneTasks = SagaRules.done(game.days),
+            helpers = SagaRules.helpers(
+                game.strikes.map { row -> row.task to row.hits.filter { it.run != DEAD_RUN }.sumOf { it.strikes } }, titles,
+            ),
         )
         return if (play == null) frame else withStory(frame, game, play, shelf.books, hero, tasks, shelf.lang(play.pack.id))
     }
@@ -1241,17 +1287,20 @@ class SagaRepository(
                     r.dice?.first?.toInt() ?: 0, r.dice?.second?.toInt() ?: 0, r.bonus.toInt(), r.target.toInt(), r.skill, r.ally,
                 )
             }
+            val ward = SagaRules.ward(play.book, raw.id, story.words.toMap())
             OpenScene(
                 scene = scene,
+                also = SagaRules.also(raw, hero).map(::fillText),
                 choices = scene.choices.map { c ->
                     val roll = c.roll
                     val gear = if (roll == null) 0 else LanternGear.bonus(game, books, roll.virtue)
-                    val bonus = if (roll == null) 0 else virtueValue(hero, roll.virtue) + gear
+                    val bonus = if (roll == null) 0 else virtueValue(hero, roll.virtue) + gear + ward
                     ChoiceView(
                         choice = c,
                         locked = !SagaEngine.meets(c.requires, hero),
                         bonus = bonus,
                         gear = gear,
+                        ward = if (roll == null) 0 else ward,
                         odds = roll?.let { SagaEngine.odds(it.target, bonus) },
                         oddsWithSkill = roll?.let { SagaEngine.odds(it.target, bonus + SagaEngine.SKILL_BONUS) },
                     )
@@ -1288,10 +1337,16 @@ class SagaRepository(
                 book.shade(shade.stage.toInt())?.let { shadeView(it, shade, game, play, tasks, lang) }
             },
             fallen = story.shades.filter { it.fellBy != null }.mapNotNull { row ->
-                book.shade(row.stage.toInt())?.let { FallenShade(fillText(it.name), shadeText(it, row, words, lang)) }
+                book.shade(row.stage.toInt())?.let {
+                    val picture = it.fallPicture?.let { name -> PictureView(name, it.fallPictureAlt.orEmpty()) }
+                    FallenShade(fillText(it.name), shadeText(it, row, words, lang), picture)
+                }
             },
             finds = play.pack.finds.asReversed().map { it.second }.distinct()
-                .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.text },
+                .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.view() },
+            today = withFinder(frame.today, play),
+            village = book.progress.getOrNull(SagaRules.progress(play.book, frame.doneTasks))?.let { PictureView(it.picture, it.pictureAlt) },
+            summary = summary(game, play),
         )
     }
 

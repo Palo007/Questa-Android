@@ -23,6 +23,7 @@ import com.example.saga.shared.canonValue
 import com.example.saga.shared.pack
 import com.example.saga.shared.parseLantern
 import com.example.saga.shared.toJson
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -106,6 +107,11 @@ class StoryVectorTest {
         assertEquals("story: ${failed.size} of ${cases.size} failed", "", failed.joinToString("\n"))
     }
 
+    /** The cases were made with content 1 of the road; what content 2 adds is in story-saga.json. */
+    private val bookOfContent1 = object : PackBooks {
+        override val books = MutableStateFlow(mapOf(LANTERN_ROAD to PackBook(book, 1L)))
+    }
+
     /** One case on its own databases. */
     private fun play(given: JsonObject, out: JsonObject) {
         val input = given["input"]?.jsonObject ?: JsonObject(emptyMap())
@@ -124,7 +130,7 @@ class StoryVectorTest {
             val start = game(given.getValue("game"))
             val seed = input.text("seed")?.toLong() ?: 0L
             val saga = SagaRepository(
-                sagaDb, core, OwnBook(book), { ZoneId.of("UTC") }, { seed }, deviceIdNow = { start.pack(LANTERN_ROAD)!!.story!!.dev },
+                sagaDb, core, bookOfContent1, { ZoneId.of("UTC") }, { seed }, deviceIdNow = { start.pack(LANTERN_ROAD)!!.story!!.dev },
             )
             val store = LanternStore(sagaDb)
             runBlocking {
