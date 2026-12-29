@@ -73,8 +73,10 @@ private fun ShadeBar(shade: ShadeView, modifier: Modifier = Modifier) {
 @Composable
 fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (!view.ready) return
-    val shade = view.shade
     val words = sagaWords(view.pack)
+    // A newcomer is invited first; the Shade stands there from the first count on.
+    val invite = words.lantern && view.isFresh(view.book)
+    val shade = view.shade.takeUnless { invite }
     val say = screenText(words)
     val embers = say.n("{n} spark", "{n} sparks", view.embers)
     val why = (view.next as? NextStep.None)?.why
@@ -84,6 +86,7 @@ fun SagaStrip(view: SagaView, onClick: () -> Unit, modifier: Modifier = Modifier
             val goesOn = view.walked >= view.roadLength
             AnnotatedString(
                 when {
+                    invite -> say("Your tasks can light a road. See how.")
                     words.lantern -> say(if (goesOn) "The Lantern Road goes on" else "The Lantern Road is open")
                     else -> say(if (goesOn) "The {road} goes on" else "The {road} is open")
                 },
@@ -196,6 +199,46 @@ internal fun TodayPart(today: TodayView, shade: ShadeView?, words: SagaWords, ca
             InStory(today.findPack) { SagaBody(story(it)) }
         }
     }
+}
+
+/** What the game is for, before its rules: the first thing a new player of The Lantern Road reads. */
+@Composable
+internal fun Welcome(words: SagaWords) {
+    val say = screenText(words)
+    SagaHeading(say("Your tasks can light a road"))
+    SagaPicture("art_scene_waking_road", null)
+    SagaBody(say("Ticking off a task is a small thing, and by supper it is mostly forgotten. On The Lantern Road it leaves a light behind. This is a story inside Questa, and only what you really do moves it on."))
+    SagaCard(Modifier.testTag("saga_welcome")) {
+        SagaPicture("art_item_first_mile_lantern", null, Modifier.width(120.dp).align(Alignment.CenterHorizontally))
+        Text(say("A task lights the lantern"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaBody(say("Water the plants, send that email, take the walk. The first task you finish each day brings a spark, and a spark opens the next scene: a minute of reading and a choice that is yours."))
+    }
+    SagaCard {
+        SagaPicture("art_shade_naysayer", null, Modifier.width(140.dp).align(Alignment.CenterHorizontally))
+        Text(say("What stops you gets a face"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaBody(say("The fog in your head, the long list of reasons, the word \"later\". On this road they are Shades, and every strike from a finished task wears one down. At the end of each stage your hero picks a new piece of gear."))
+    }
+    SagaCard {
+        SagaPicture("art_scene_x_welcome", null)
+        Text(say("The road waits for you"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
+        SagaBody(say("Miss a day, or a week, and you lose nothing on this road. The first task after a missed day even brings two sparks."))
+    }
+}
+
+/** Folded: the rules with their numbers and, once the story has begun, the [welcome] again. */
+@Composable
+internal fun HowItWorks(words: SagaWords, welcome: Boolean) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val say = screenText(words)
+    SagaButton(
+        say(if (open) "Hide how this works" else "How this works"),
+        { open = !open },
+        Modifier.fillMaxWidth().testTag("saga_how"),
+        primary = false,
+    )
+    if (!open) return
+    if (welcome) Welcome(words)
+    StrikeRules(words)
 }
 
 @Composable

@@ -39,7 +39,11 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
     }
     fun title(id: String) = book.scene(id)?.let { SagaContent.fill(it.title, view.words) }.orEmpty()
 
-    SagaCard {
+    // Before the first Begin: what this is for. Another story has only the rules.
+    val fresh = view.isFresh(book)
+    val welcome = fresh && words.lantern
+    if (welcome) Welcome(words)
+    else SagaCard {
         when {
             open != null -> {
                 val stage = book.stageOf(open.scene.id)
@@ -60,8 +64,9 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
         }
     }
 
-    if (view.roadLength > 0) RoadDrawing(view.walked, view.roadLength, say)
-    if (view.classId == null) StrikeRules(words)
+    if (view.roadLength > 0 && !welcome) RoadDrawing(view.walked, view.roadLength, say)
+    if (welcome) SagaBody(say("It begins with three short scenes. They cost nothing and no answer is wrong. What you do in them suggests who you are on this road."))
+    else if (fresh) StrikeRules(words)
 
     when {
         open != null -> SagaButton(say("Return to the scene"), showStory, Modifier.fillMaxWidth().testTag("saga_next"))
@@ -121,13 +126,19 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
         }
     }
 
-    view.shade?.let { shade ->
+    // The welcome stays free of numbers.
+    if (!welcome) view.shade?.let { shade ->
         ShadePart(shade, view.pack)
         if (view.classId != null && !shade.fallen && shade.vow == null) VowPart(view.tasks.filter { it.canStrike }, actions.vow)
     }
     view.gear.waiting?.let { PickCard(it, actions.pickGear) }
-    TodayPart(view.today, view.shade, words)
+    if (!welcome) TodayPart(view.today, view.shade, words)
+    if (welcome || !fresh) HowItWorks(words, welcome = words.lantern && !fresh)
 }
+
+/** Nothing of the story has been read yet. */
+internal fun SagaView.isFresh(book: SagaBook?): Boolean =
+    classId == null && scene == null && (next as? NextStep.Prologue)?.let { it.sceneId == book?.prologue?.firstOrNull() } == true
 
 /** Heading, text and button of the card for a story that can't be played. */
 internal fun noStoryTexts(say: ScreenText, why: CanPlay, title: String, pack: String): Triple<String, String, String> = when (why) {

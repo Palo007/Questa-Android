@@ -87,6 +87,45 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_next").performScrollTo().performClick()
     }
 
+    private val fogling = ShadeView("The Fogling", null, null, "It is grey.", health = 5, damage = 0, fallen = false, vow = null)
+
+    @Test fun `a newcomer reads what the road is for, and the rules are folded`() {
+        val begin = book.copy(prologue = listOf("s1", "s2"))
+        var current by mutableStateOf(SagaView(ready = true, pack = LANTERN_ROAD, book = begin, roadLength = 5, next = NextStep.Prologue("s1"), shade = fogling))
+        rule.setContent { SagaScreen(current, begin, SagaActions(), onClose = {}) }
+        rule.onNodeWithTag("saga_welcome").assertExists()
+        rule.onNodeWithTag("saga_next").assertExists()
+        listOf("saga_rules", "saga_shade", "saga_today").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
+        rule.onNodeWithTag("saga_how").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_rules").assertExists()
+        rule.onNodeWithTag("saga_how").performScrollTo().performClick()
+
+        // The second scene of the prologue: the welcome is read, but can be opened again.
+        current = current.copy(next = NextStep.Prologue("s2"))
+        rule.waitForIdle()
+        listOf("saga_welcome", "saga_rules").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
+        listOf("saga_shade", "saga_today").forEach { rule.onNodeWithTag(it).assertExists() }
+        rule.onNodeWithTag("saga_how").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_welcome").assertExists()
+        rule.onNodeWithTag("saga_rules").assertExists()
+    }
+
+    @Test fun `another story begins with the rules alone`() {
+        val moss = book.copy(title = "Moss", prologue = listOf("s1"))
+        rule.setContent {
+            SagaScreen(SagaView(ready = true, pack = "moss", book = moss, next = NextStep.Prologue("s1")), moss, SagaActions(), onClose = {})
+        }
+        rule.onNodeWithTag("saga_rules").assertExists()
+        rule.onNodeWithTag("saga_welcome").assertDoesNotExist()
+        rule.onNodeWithTag("saga_how").assertDoesNotExist()
+    }
+
+    @Test fun `the strip invites a newcomer`() {
+        val begin = book.copy(prologue = listOf("s1"))
+        rule.setContent { SagaStrip(SagaView(ready = true, pack = LANTERN_ROAD, book = begin, next = NextStep.Prologue("s1"), shade = fogling), onClick = {}) }
+        rule.onNodeWithTag("saga_strip").assertTextContains("Your tasks can light a road. See how.", substring = true)
+    }
+
     @Test fun `the top tabs speak Slovak`() {
         val say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText()))
         rule.setContent { CompositionLocalProvider(LocalScreenText provides say) { SagaScreen(view(), book, SagaActions(), onClose = {}) } }
