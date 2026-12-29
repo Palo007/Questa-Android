@@ -1114,7 +1114,9 @@ class SagaRepositoryTest {
         val real = SagaContent.load(
             java.io.File("src/main/assets/${SagaContent.DIR}").listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }.map { it.readText() }
         )
-        assertEquals(real.classes, SagaContent.CLASSES)
+        // The people of the Lantern Road speak its lines; the usual ones, for any other story, name nobody.
+        assertEquals(real.classes.map { it.copy(line = "") }, SagaContent.CLASSES.map { it.copy(line = "") })
+        assertEquals(emptyList<String>(), SagaContent.CLASSES.map { it.line }.filter { '"' in it })
     }
 
     @Test

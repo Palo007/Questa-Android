@@ -53,7 +53,7 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
             border = if (selected) OptiRootTokens.Gold else OptiRootTokens.Line,
         ) {
             Text(className(info.id).let { if (it.isEmpty()) it else say(it) }, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
-            if (info.id == suggested) Text(say("Suggested for you"), color = OptiRootTokens.Gold)
+            if (info.id == suggested) Text(say("Suggested by your first choices"), color = OptiRootTokens.Gold)
             if (selected) SagaNote(say("Selected"))
             SagaBody(story(SagaContent.fill(info.line, view.words)))
             val virtue = virtueLabel(info.virtue)

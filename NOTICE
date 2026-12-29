@@ -95,6 +95,8 @@ NOTES
    art_shade_tangle, art_shade_toll_taker and art_item_first_mile_lantern were
    drawn as SVG by Claude (Anthropic). art_item_first_mile_lantern_large,
    art_scene_rope_river, art_portrait_keykeeper and art_scene_waking_road were
-   generated with Google Gemini from prompts written by Claude.
+   generated with Google Gemini from prompts written by Claude. So were the
+   story scenes art_scene_p_*, art_scene_s1_* to art_scene_s5_* and
+   art_scene_x_*.
    The hero and the gear (app/src/main/assets/saga/hero-art.json) were drawn by
    Claude.
