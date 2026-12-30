@@ -46,6 +46,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.saga.ChoiceView
+import com.example.saga.ClassInfo
 import com.example.saga.NameInput
 import com.example.saga.Odds
 import com.example.saga.OpenScene
@@ -104,7 +105,7 @@ internal fun ScenePage(open: OpenScene, view: SagaView, book: SagaBook, actions:
 
     open.choices.forEach { c ->
         key(view.pack, scene.id, c.choice.id) {
-            ChoiceCard(c, open.skillReady, book.classInfo(view.classId)?.skill, open.ally) { useSkill, useAlly ->
+            ChoiceCard(c, open.skillReady, SagaContent.classOf(book, view.classId), open.ally) { useSkill, useAlly ->
                 (if (useAlly) actions.chooseWithAlly else actions.choose)(c.choice.id, useSkill, typed)
             }
         }
@@ -178,7 +179,7 @@ internal fun oddsText(say: ScreenText, o: Odds): String =
 private fun ChoiceCard(
     c: ChoiceView,
     skillReady: Boolean,
-    skill: String?,
+    hero: ClassInfo?,
     ally: String?,
     onPick: (useSkill: Boolean, useAlly: Boolean) -> Unit,
 ) {
@@ -227,7 +228,7 @@ private fun ChoiceCard(
         }
     }
     if (canBoost) {
-        val name = if (skill != null) story(skill) else AnnotatedString(say("Class skill"))
+        val name = if (hero != null) classText(hero, hero.skill, say) else AnnotatedString(say("Class skill"))
         BoostRow(
             say.styled("{skill}: +{bonus} on this roll, once per chapter", "skill" to name, "bonus" to SagaEngine.SKILL_BONUS),
             wantSkill, "saga_skill_${choice.id}",

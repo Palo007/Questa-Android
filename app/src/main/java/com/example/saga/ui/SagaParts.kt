@@ -79,7 +79,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import com.example.QuestaApplication
+import com.example.saga.ClassInfo
 import com.example.saga.PackInfo
+import com.example.saga.SagaContent
 import com.example.saga.SagaView
 import com.example.saga.Virtue
 import com.example.saga.shared.LANTERN_ROAD
@@ -304,6 +306,11 @@ internal fun story(text: String, lang: String = LocalStoryLang.current): Annotat
     buildAnnotatedString {
         withStyle(SpanStyle(localeList = LocaleList(lang))) { append(text) }
     }
+
+/** A [text] of the class [info]: of the story, or of the app for the usual classes. */
+@Composable
+internal fun classText(info: ClassInfo, text: String, say: ScreenText, words: Map<String, String> = emptyMap()): AnnotatedString =
+    if (info in SagaContent.CLASSES) AnnotatedString(say(text)) else story(SagaContent.fill(text, words))
 
 @Composable
 internal fun SagaHeading(text: String) = SagaHeading(AnnotatedString(text))

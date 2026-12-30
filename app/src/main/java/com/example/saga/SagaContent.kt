@@ -222,7 +222,7 @@ object SagaContent {
     /** Holds [DIR] and, for every other language, `LL/text.json`. */
     const val ROOT = "saga"
 
-    /** For a book without classes: the texts of The Lantern Road. */
+    /** For a book without classes. Texts of the app: `lantern-ui/LL.json` has their translations. */
     val CLASSES = listOf(
         ClassInfo("Warrior", "might", "Does the hard thing first.", "You like challenge, training and effort you can see.", "Stand Firm"),
         ClassInfo("Mage", "wit", "Looks twice, then acts once.", "You like learning, planning and quiet focus.", "Foresight"),

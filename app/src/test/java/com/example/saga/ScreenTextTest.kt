@@ -32,6 +32,7 @@ class ScreenTextTest {
         val labels = Virtue.entries.map { it.label } + Tier.entries.map { it.label } + StrikeNote.entries.map { it.label } +
             listOf(7, 9, 11, 13).map { targetWord(it)!! } +
             StoryStep.entries.flatMap { listOf(it.label, it.means) } + StoryState.entries.map { it.line } +
+            SagaContent.CLASSES.flatMap { listOf(it.line, it.fit, it.skill) } +
             listOf(STEP_FAILED, EXPORT_DAMAGED, "Warrior", "Mage", "Ranger", "Bard", "habit", "daily", "None", "opponent", "road")
         val gear = File("$src/ui/SagaGear.kt").readText()
         val looks = Regex("""(?:SLOT|LOOK)_LABELS = mapOf\((.*)\)""").findAll(gear)

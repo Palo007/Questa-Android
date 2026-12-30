@@ -179,7 +179,7 @@ fun OptiHeader(
 }
 
 /**
- * The avatar as the way into The Lantern Road, with the number of sparks while some wait.
+ * The avatar as the way into the story, with the number of sparks while some wait.
  * Compose widens the touch target of a clickable to 48 dp, so the header does not move.
  */
 @Composable
@@ -189,8 +189,8 @@ private fun LanternAvatar(embers: Int, onClick: () -> Unit, avatar: @Composable 
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = if (embers > 0) trn("Open The Lantern Road, {n} spark waiting", "Open The Lantern Road, {n} sparks waiting", embers)
-                    else tr("Open The Lantern Road")
+                contentDescription = if (embers > 0) trn("Open your story, {n} spark waiting", "Open your story, {n} sparks waiting", embers)
+                    else tr("Open your story")
             }
             .testTag("lantern_entry"),
     ) {

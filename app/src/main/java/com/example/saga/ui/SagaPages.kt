@@ -56,11 +56,11 @@ internal fun ClassPage(suggested: String?, view: SagaView, book: SagaBook, onCon
             Text(className(info.id).let { if (it.isEmpty()) it else say(it) }, color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
             if (info.id == suggested) Text(say("Suggested by your first choices"), color = OptiRootTokens.Gold)
             if (selected) SagaNote(say("Selected"))
-            SagaBody(story(SagaContent.fill(info.line, view.words)))
+            SagaBody(classText(info, info.line, say, view.words))
             val virtue = virtueLabel(info.virtue)
             SagaNote(say("Virtue: {virtue}", "virtue" to if (virtue.isEmpty()) virtue else say(virtue)))
-            SagaNote(story(SagaContent.fill(info.fit, view.words)))
-            val skill = story(info.skill)
+            SagaNote(classText(info, info.fit, say, view.words))
+            val skill = classText(info, info.skill, say)
             SagaNote(say.styled("{skill}: adds {bonus} to one roll per chapter", "skill" to skill, "bonus" to SagaEngine.SKILL_BONUS))
         }
     }
@@ -84,7 +84,7 @@ internal fun HeroPage(view: SagaView, book: SagaBook, tags: List<TagEntity>, act
     if (info == null) {
         SagaNote(say("Your class is chosen at the end of the prologue."))
     } else {
-        SagaBody(story(SagaContent.fill(info.line, view.words)))
+        SagaBody(classText(info, info.line, say, view.words))
         SagaNote(say("To change it, use the Orb of Rebirth on the Rewards tab."))
     }
 

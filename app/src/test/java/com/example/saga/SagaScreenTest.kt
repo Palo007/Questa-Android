@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import com.example.data.local.entities.TagEntity
 import com.example.data.sync.SafetyCopies
 import com.example.saga.shared.LANTERN_ROAD
+import com.example.saga.ui.ClassPage
 import com.example.saga.ui.HeroPage
 import com.example.saga.ui.LocalScreenText
 import com.example.saga.ui.SagaActions
@@ -139,6 +140,26 @@ class SagaScreenTest {
         ).forEach { (tag, text) -> rule.onNodeWithTag(tag).assertTextEquals(text) }
         rule.onNodeWithTag("saga_stories").performClick()
         rule.onNodeWithText("Príbehy").assertExists()
+    }
+
+    @Test fun `the usual classes speak Slovak, those of a story its own words`() {
+        val say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText()))
+        val own = SagaContent.CLASSES.first { it.id == "Mage" }.copy(line = "Reads the moss.", skill = "Moss Sight")
+        var shown by mutableStateOf(book.copy(classes = SagaContent.CLASSES))
+        rule.setContent {
+            CompositionLocalProvider(LocalScreenText provides say) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ClassPage("Mage", SagaView(ready = true), shown) {}
+                    HeroPage(SagaView(ready = true, classId = "Mage"), shown, emptyList(), SagaActions())
+                }
+            }
+        }
+        rule.onAllNodesWithText("Dvakrát sa pozrie, raz koná.").assertCountEquals(2)
+        rule.onNodeWithText("Baví ťa učenie, plánovanie a tiché sústredenie.").assertExists()
+        rule.onNodeWithText("Predvídavosť", substring = true).assertExists()
+        shown = book.copy(classes = listOf(own))
+        rule.onAllNodesWithText("Reads the moss.").assertCountEquals(2)
+        rule.onNodeWithText("Moss Sight", substring = true).assertExists()
     }
 
     @Test fun `it can start on the gear page`() {
