@@ -58,7 +58,7 @@ data class SagaView(
     val gear: GearView = GearView(),
     /** Titles of the user's own rewards. */
     val rewards: List<String> = emptyList(),
-    /** Different tasks finished, day by day. */
+    /** Tasks finished while this story was played, one a day each. */
     val doneTasks: Int = 0,
     /** The picture that grows with [doneTasks]. */
     val village: PictureView? = null,
@@ -79,10 +79,11 @@ data class SagaSummary(
     val fallen: Int,
     /** The title the user chose for the saga. */
     val title: String? = null,
-    val light: String? = null,
-    val stays: List<String> = emptyList(),
-    val promise: String? = null,
+    val kept: List<KeptRow> = emptyList(),
 )
+
+/** A line of the story and the user's own words behind it. */
+data class KeptRow(val label: String, val words: List<String>)
 
 /** The hero as he is drawn. */
 data class HeroLook(
@@ -157,7 +158,7 @@ data class TodayView(
     val find: FindView? = null,
     /** The story [find] is from. */
     val findPack: String = "",
-    /** Who brought [find], and the line that says so; null = the hero found it. */
+    /** The picture of who brought [find], null = none, and the line that says so, "" = the hero found it. */
     val finder: PictureView? = null,
     val finderLine: String = "",
     /** Dailies due today and still open; null = none is due. */

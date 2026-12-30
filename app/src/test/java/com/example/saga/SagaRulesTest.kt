@@ -1,7 +1,8 @@
 package com.example.saga
 
-import com.example.saga.shared.LanternDay
+import com.example.saga.shared.LanternHit
 import com.example.saga.shared.LanternParse
+import com.example.saga.shared.LanternRow
 import com.example.saga.shared.parseLantern
 import com.example.saga.ui.cut
 import kotlinx.serialization.json.Json
@@ -45,14 +46,17 @@ class SagaRulesTest {
             JsonArray(SagaRules.helpers(rows, given.texts("titles")).map(::JsonPrimitive))
         }
         "progress" -> JsonPrimitive(SagaRules.progress(book, given.number("done")))
-        "done" -> JsonPrimitive(
-            SagaRules.done(
-                given.getValue("days").jsonArray.map { day ->
-                    val tasks = day.jsonArray[1].jsonArray.map { row -> row.pair().let { it.first.content to it.second.content } }
-                    LanternDay(day.jsonArray[0].jsonPrimitive.int, false, tasks)
-                },
-            ),
-        )
+        "played" -> {
+            val strikes = given.getValue("strikes").jsonArray.map { row ->
+                val hits = row.jsonArray[2].jsonArray.map { it.jsonArray }
+                LanternRow(
+                    row.jsonArray[0].jsonPrimitive.int, row.jsonArray[1].jsonPrimitive.content,
+                    hits.map { LanternHit(it[0].jsonPrimitive.long, it[1].jsonPrimitive.content, it[2].jsonPrimitive.long) },
+                )
+            }
+            SagaRules.played(strikes, given.str("pack"), given.getValue("run").jsonPrimitive.long)
+                .let { JsonObject(mapOf("days" to JsonPrimitive(it.days), "tasks" to JsonPrimitive(it.tasks))) }
+        }
         "finder" -> JsonPrimitive(SagaRules.finder(book, given.strings("memories"), given.number("stage")))
         "title" -> {
             val choices = given.getValue("choices").jsonArray.map { row -> row.pair().let { it.first.content to it.second.content } }
@@ -64,7 +68,7 @@ class SagaRulesTest {
     @Test
     fun sharedCases() {
         val cases = vectors.getValue("cases").jsonArray.map { it.jsonObject }
-        assertEquals(32, cases.size)
+        assertEquals(35, cases.size)
         val failed = cases.mapNotNull { case ->
             val got = answer(case.str("fn"), case.getValue("in").jsonObject)
             if (got == case.getValue("out")) null else "${case.str("fn")}, ${case.str("name")}: ${case["out"]} expected, got $got"

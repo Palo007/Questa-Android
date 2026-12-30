@@ -5,31 +5,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,17 +31,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +44,7 @@ import com.example.saga.NextStep
 import com.example.saga.SagaBook
 import com.example.saga.SagaView
 import com.example.saga.Speak
+import com.example.saga.shared.LANTERN_ROAD
 import com.example.ui.theme.OptiRootTokens
 import com.example.ui.visuals.QuestaToastHost
 import com.example.ui.visuals.rememberToastState
@@ -147,13 +135,14 @@ fun SagaHost(viewModel: SagaViewModel) {
         onDismissRequest = viewModel::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg).windowInsetsPadding(insets)) {
+        Box(Modifier.fillMaxSize().background(OptiRootTokens.Bg)) {
             SagaScreen(
                 view, view.book ?: SagaBook(), actions, viewModel::close, tags,
                 paying = paying, stories = stories, packWork = packWork, storyActions = storyActions,
-                startPage = viewModel.startPage, speak = speak,
+                startPage = viewModel.startPage, opening = viewModel.opening, speak = speak, insets = insets,
             )
-            QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter))
+            val clear = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+            QuestaToastHost(toasts, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(clear))
         }
     }
 }
@@ -170,8 +159,10 @@ private fun trouble(view: SagaView): String? = when {
 
 enum class SagaPage { ROAD, STORY, HERO, GEAR, CHRONICLE, STORIES }
 
-/** Stateless apart from which page is shown. Back goes to the road first, then calls [onClose]. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Stateless apart from which page is shown. The bars stay where they are and the page scrolls between them.
+ * Back leads to [onClose] from the road and the list of stories, and to the road from the other pages.
+ */
 @Composable
 fun SagaScreen(
     view: SagaView,
@@ -185,11 +176,21 @@ fun SagaScreen(
     packWork: PackWork = PackWork(),
     storyActions: StoryActions = StoryActions(),
     startPage: SagaPage = SagaPage.ROAD,
+    /** Which opening of the game this is: a new one starts at [startPage], also when Android had put the app away. */
+    opening: String = "",
     /** For the stories page; the book and the texts in [view] are already in their language. */
     speak: Speak = Speak(),
+    /** The system bars and the keyboard: the bars paint under them. */
+    insets: WindowInsets = WindowInsets(0.dp),
 ) {
     // A file that was chosen before a restart of the app is being checked: its question comes on the stories page.
-    var page by rememberSaveable { mutableStateOf(if (packWork.checking) SagaPage.STORIES else startPage) }
+    val first = if (packWork.checking) SagaPage.STORIES else startPage
+    var page by rememberSaveable { mutableStateOf(first) }
+    var openedAs by rememberSaveable { mutableStateOf(opening) }
+    if (openedAs != opening) {
+        openedAs = opening
+        page = first
+    }
     // The story whose page was opened: that of another one is not shown unasked.
     var openedIn by rememberSaveable { mutableStateOf("") }
     // "Play this story" worked, but the view may still be that of the old story: its id and the page to go to.
@@ -207,103 +208,104 @@ fun SagaScreen(
     // The story page needs something on the table; otherwise the road is shown.
     val choosing = view.scene == null && view.next is NextStep.ChooseClass
     val noStory = (view.scene == null && !choosing) || view.pack != openedIn
-    val shown = if (page == SagaPage.STORY && noStory) SagaPage.ROAD else page
+    val words = sagaWords(view.pack)
+    val say = screenText(words)
+    // Before the first Begin there is only the welcome: no story to leaf through yet. Things from another story stay in reach.
+    val neverBegun = words.lantern && view.isFresh(book) && view.gear.owned.isEmpty() && view.finds.isEmpty()
+    val shown = if (page == SagaPage.STORY && noStory || page != SagaPage.STORIES && page != SagaPage.STORY && neverBegun) SagaPage.ROAD else page
+    // From the list of stories Back leads to the tasks, as from the road; before the first Begin to the welcome.
+    val closes = view.broken || shown == SagaPage.ROAD || shown == SagaPage.STORIES && packWork.question == null && !neverBegun
     val back: () -> Unit = {
         when {
-            shown == SagaPage.ROAD -> onClose()
+            closes -> onClose()
             shown == SagaPage.STORIES && packWork.question != null -> storyActions.drop()
             else -> go(SagaPage.ROAD)
         }
     }
     BackHandler(onBack = back)
-    val words = sagaWords(view.pack)
-    val say = screenText(words)
+    // The list of stories belongs to no story: no sparks and no pages of a story there.
+    val inside = view.ready && !view.broken && shown != SagaPage.STORIES && !(shown == SagaPage.ROAD && neverBegun)
+    // No system bar is this high, so it is the keyboard: the page needs the room of the tabs then.
+    val density = LocalDensity.current
+    val typing by remember(insets, density) { derivedStateOf { insets.getBottom(density) > with(density) { 120.dp.roundToPx() } } }
+    val tabs = inside && !typing
 
     CompositionLocalProvider(LocalStoryLang provides view.lang, LocalStories provides stories) {
-        Box(modifier.fillMaxSize().background(OptiRootTokens.Bg), contentAlignment = Alignment.TopCenter) {
-            // A new page, story, scene or result starts at the top, and so do the question and the message of a package.
-            key(shown, view.pack, view.scene?.scene?.id, view.scene?.result != null, packWork.checking, packWork.question, packWork.problem) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .testTag("saga_scroll"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+        Column(modifier.fillMaxSize().background(OptiRootTokens.Bg)) {
+            SagaTopBar(
+                title = when {
+                    shown == SagaPage.STORIES -> AnnotatedString(say("Stories"))
+                    book.title.isNotEmpty() -> story(book.title)
+                    view.pack == LANTERN_ROAD || !view.ready || view.broken -> AnnotatedString(say(ROAD_TITLE))
+                    else -> AnnotatedString(say("Stories"))
+                },
+                back = if (closes) say("Close") else say("Back"),
+                onBack = back,
+                sparks = if (inside) say.n("{n} spark", "{n} sparks", view.embers) else null,
+                allStories = say("All stories"),
+                onAllStories = pageActions.openStories,
+                insets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+            )
+            // Without the tab bar the page itself keeps clear of the system bar.
+            val sides = if (tabs) WindowInsetsSides.Horizontal else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+            Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(insets.only(sides)), contentAlignment = Alignment.TopCenter) {
+                // A new page, story, scene or result starts at the top, and so do the question and the message of a package.
+                key(shown, view.pack, view.scene?.scene?.id, view.scene?.result != null, packWork.checking, packWork.question, packWork.problem) {
                     Column(
-                        Modifier.widthIn(max = OptiRootTokens.AppWidthPx.dp).fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .testTag("saga_scroll"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = back, modifier = Modifier.size(48.dp).testTag("saga_back")) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = say("Back"), tint = OptiRootTokens.Ink)
-                            }
-                            Text(
-                                if (book.title.isNotEmpty()) story(book.title)
-                                else AnnotatedString(if (view.ready && !view.broken) say("Stories") else say(ROAD_TITLE)),
-                                color = OptiRootTokens.Ink,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f).semantics { heading() },
-                            )
-                        }
-                        val embers = say.n("{n} spark", "{n} sparks", view.embers)
-                        Text(
-                            embers,
-                            color = OptiRootTokens.Gold,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("saga_embers"),
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            maxItemsInEachRow = navColumns(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale),
-                            modifier = Modifier.fillMaxWidth(),
+                        Column(
+                            Modifier.widthIn(max = OptiRootTokens.AppWidthPx.dp).fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            @Composable
-                            fun tab(text: String, tag: String, open: () -> Unit) =
-                                SagaButton(text, open, Modifier.weight(1f).testTag(tag), primary = false, narrow = true)
-                            tab(say("Hero"), "saga_hero") { go(SagaPage.HERO) }
-                            tab(say("Gear"), "saga_gear") { go(SagaPage.GEAR) }
-                            tab(say("Chronicle"), "saga_chronicle") { go(SagaPage.CHRONICLE) }
-                            tab(say("Stories"), "saga_stories", pageActions.openStories)
-                        }
-
-                        trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(say(it)) } }
-                        if (!view.ready) {
-                            SagaNote(say("The lantern is being lit..."))
-                        } else if (!view.broken) {
-                            when (shown) {
-                                SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }
-                                SagaPage.STORY -> {
-                                    val open = view.scene
-                                    if (open != null) {
-                                        ScenePage(open, view, book, pageActions) { go(SagaPage.ROAD) }
-                                    } else {
-                                        ClassPage((view.next as? NextStep.ChooseClass)?.suggested, view, book) {
-                                            actions.chooseClass(it)
-                                            go(SagaPage.ROAD)
+                            trouble(view)?.let { SagaCard(Modifier.testTag("saga_trouble")) { SagaBody(say(it)) } }
+                            if (!view.ready) {
+                                SagaNote(say("The lantern is being lit..."))
+                            } else if (!view.broken) {
+                                when (shown) {
+                                    SagaPage.ROAD -> RoadPage(view, book, pageActions) { go(SagaPage.STORY) }
+                                    SagaPage.STORY -> {
+                                        val open = view.scene
+                                        if (open != null) {
+                                            ScenePage(open, view, book, pageActions) { go(SagaPage.ROAD) }
+                                        } else {
+                                            ClassPage((view.next as? NextStep.ChooseClass)?.suggested, view, book) {
+                                                actions.chooseClass(it)
+                                                go(SagaPage.ROAD)
+                                            }
                                         }
                                     }
-                                }
-                                SagaPage.HERO -> HeroPage(view, book, tags, actions)
-                                SagaPage.GEAR -> GearPage(view, actions, paying)
-                                SagaPage.CHRONICLE -> ChroniclePage(view)
-                                SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions, speak) { id ->
-                                    storyActions.play(id) { onTable -> entering = id to if (onTable) SagaPage.STORY else SagaPage.ROAD }
+                                    SagaPage.HERO -> HeroPage(view, book, tags, actions)
+                                    SagaPage.GEAR -> GearPage(view, actions, paying)
+                                    SagaPage.CHRONICLE -> ChroniclePage(view)
+                                    SagaPage.STORIES -> StoriesPage(stories, packWork, storyActions, speak) { id ->
+                                        storyActions.play(id) { onTable -> entering = id to if (onTable) SagaPage.STORY else SagaPage.ROAD }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            if (tabs) {
+                SagaTabBar(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) {
+                    @Composable
+                    fun tab(label: String, icon: String, tag: String, to: SagaPage) = SagaTab(
+                        label, icon,
+                        // A scene or the choice of a class is part of the story.
+                        selected = shown == to || to == SagaPage.ROAD && shown == SagaPage.STORY,
+                        Modifier.testTag(tag),
+                    ) { go(to) }
+                    tab(say("Story"), "\uD83D\uDCD6", "saga_story_tab", SagaPage.ROAD)
+                    tab(say("Hero"), "\uD83E\uDDD9", "saga_hero", SagaPage.HERO)
+                    tab(say("Gear"), "\uD83C\uDF92", "saga_gear", SagaPage.GEAR)
+                    tab(say("Chronicle"), "\uD83D\uDCDC", "saga_chronicle", SagaPage.CHRONICLE)
+                }
+            }
         }
     }
-}
-
-/** Four pages side by side, or two or one when the words need the room: never three and one. */
-internal fun navColumns(widthDp: Int, fontScale: Float): Int = when {
-    widthDp / fontScale >= 350 -> 4
-    widthDp / fontScale >= 200 -> 2
-    else -> 1
 }

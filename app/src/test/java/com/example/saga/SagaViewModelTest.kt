@@ -475,8 +475,8 @@ class SagaViewModelTest {
 
     @Test fun theLanternRoad_comesBackWithoutAFile() = withStories {
         fun road() = vm.stories.value.single { it.id == LANTERN_ROAD }
-        vm.uninstallStory(LANTERN_ROAD) { said += it }
-        ready()
+        // This app does not offer it any more; an older Questa on another device still can.
+        runBlocking { shared.get().uninstallPack(LANTERN_ROAD) }
         expect("it is not on") { StoryStep.INSTALL in road().steps || StoryStep.AGAIN in road().steps }
         expect("no story is on the table") { vm.view.value.book == null }
         vm.installRoad(road().steps.first()) { said += it }

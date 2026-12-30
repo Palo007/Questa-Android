@@ -154,6 +154,7 @@ fun replaceGame(own: LanternGame?, copy: LanternGame, now: Long, newId: String, 
     val epoch = epochs(mine, copy)
     val today = SagaEngine.dayOf(now, lanternZone(joined.zone, deviceZone))
     val yesterday = SagaEngine.dayStamp(SagaEngine.date(today).minusDays(1))
+    val packs = joined.packs.map { replacedPack(it, mine, copy, yesterday, epoch, now) }
     return joined.copy(
         gameId = own?.gameId ?: newId,
         saved = now,
@@ -161,8 +162,8 @@ fun replaceGame(own: LanternGame?, copy: LanternGame, now: Long, newId: String, 
         active = LanternActive(copy.active.pack, later(now, joined.active.at)),
         strikeFrom = now,
         // The taps of these two days may strike again.
-        strikes = copy.strikes.map { if (it.day >= yesterday) it.copy(hits = emptyList()) else it },
-        packs = joined.packs.map { replacedPack(it, mine, copy, epoch, now) },
+        strikes = copy.strikes.map { if (it.day >= yesterday) it.copy(hits = emptyList()) else it.moved(copy, packs) },
+        packs = packs,
     ).sorted()
 }
 
@@ -170,10 +171,22 @@ fun replaceGame(own: LanternGame?, copy: LanternGame, now: Long, newId: String, 
 private fun levelled(game: LanternGame, other: LanternGame) =
     game.copy(packs = game.packs.map { it.copy(gen = maxOf(it.gen, other.pack(it.id)?.gen ?: 0L)) })
 
-private fun replacedPack(joined: LanternPack, own: LanternGame, copy: LanternGame, epoch: Long, now: Long): LanternPack {
+/** The strikes that stay go over into the new run of their story, so what was finished in it still counts. */
+private fun LanternRow.moved(copy: LanternGame, packs: List<LanternPack>) = copy(
+    hits = hits.map { hit ->
+        val id = splitRef(hit.target).first
+        val old = copy.pack(id)?.story
+        val new = packs.firstOrNull { it.id == id }?.story
+        if (old != null && new != null && hit.run == old.run) hit.copy(run = new.run) else hit
+    },
+)
+
+/** The strikes of [copy] from the day [from] on are emptied, so only their damage goes into the Shades. */
+private fun replacedPack(joined: LanternPack, own: LanternGame, copy: LanternGame, from: Int, epoch: Long, now: Long): LanternPack {
     val a = own.pack(joined.id)
     val b = copy.pack(joined.id)
     val fromCopy = b != null && (b.story != null || a?.story == null)
+    val lost = if (fromCopy) copy.copy(strikes = copy.strikes.filter { it.day >= from }) else own
     val side = (if (fromCopy) b else a) ?: return joined
     // Above both gens, so the copy also stands against the side that forgot the pack.
     val differ = a != null && b != null && a.gen != b.gen
@@ -184,7 +197,7 @@ private fun replacedPack(joined: LanternPack, own: LanternGame, copy: LanternGam
         burnt = side.burnt,
         on = b?.on ?: side.on,
         onAt = if (b == null) side.onAt else later(now, maxOf(a?.onAt ?: 0L, b.onAt)),
-        story = side.story?.let { folded(if (fromCopy) copy else own, joined.id, it).copy(run = run, epoch = epoch) },
+        story = side.story?.let { folded(lost, joined.id, it).copy(run = run, epoch = epoch) },
     )
 }
 

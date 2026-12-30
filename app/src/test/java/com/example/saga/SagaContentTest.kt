@@ -183,6 +183,8 @@ class SagaContentTest {
         for (title in book.titles) assertTrue(title.title, book.scene(title.scene)!!.choices.any { it.id == title.choice })
         val last = book.scene(book.titles.first().scene)!!
         assertEquals("every end has a title", last.choices.map { it.id }.toSet(), book.titles.filter { it.scene == last.id }.map { it.choice }.toSet())
+        val kept = book.kept.flatMap { it.words }
+        assertTrue(kept.isNotEmpty() && kept.all { it in keys } && kept.size == kept.toSet().size)
     }
 
     /** The texts of the new fields have their keys and are laid over in Slovak. */
@@ -196,7 +198,8 @@ class SagaContentTest {
                 b.shades.associate { "shades/${it.stage}/fallPictureAlt" to it.fallPictureAlt } +
                 b.progress.mapIndexed { i, p -> "progress/$i/pictureAlt" to p.pictureAlt } +
                 mapOf("finder/pictureAlt" to b.finder!!.pictureAlt, "finder/line" to b.finder!!.line) +
-                b.titles.mapIndexed { i, t -> "titles/$i/title" to t.title }
+                b.titles.mapIndexed { i, t -> "titles/$i/title" to t.title } +
+                b.kept.mapIndexed { i, k -> "kept/$i/label" to k.label }
         val english = texts(book).filterValues { it != null }
         val keys = PackLang.english(book)
         for ((key, text) in english) {
@@ -206,8 +209,8 @@ class SagaContentTest {
         assertEquals("only texts differ", book.scenes.map { s -> s.also.map { it.requires } }, shown.scenes.map { s -> s.also.map { it.requires } })
         val max = keys.mapValues { it.value.second }
         assertEquals(
-            listOf(300, 600, 300, 300, 300, 300, 80),
-            listOf("stages/6/openingAlt", "scenes/s12_return/also/0/text", "shades/6/fallPictureAlt", "progress/0/pictureAlt", "finder/pictureAlt", "finder/line", "titles/0/title").map { max[it] },
+            listOf(300, 600, 300, 300, 300, 300, 80, 80),
+            listOf("stages/6/openingAlt", "scenes/s12_return/also/0/text", "shades/6/fallPictureAlt", "progress/0/pictureAlt", "finder/pictureAlt", "finder/line", "titles/0/title", "kept/0/label").map { max[it] },
         )
     }
 

@@ -1,5 +1,6 @@
 package com.example.saga.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,13 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,7 +27,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,10 +39,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.saga.GearInfo
 import com.example.saga.GearPick
 import com.example.saga.GearView
+import com.example.saga.HeroLook
 import com.example.saga.OwnedGear
 import com.example.saga.SagaView
 import com.example.saga.Virtue
@@ -46,10 +54,12 @@ import com.example.saga.shared.LanternGear
 import com.example.saga.shared.ref
 import com.example.saga.shared.splitRef
 import com.example.ui.theme.OptiRootTokens
+import com.example.ui.theme.OptiSelectorTokens
 import com.example.ui.theme.PrimaryNeon
 import com.example.ui.theme.SurfaceDark
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.visuals.OptiDims
 import com.example.ui.visuals.jsNum
 import java.io.Serializable
 import kotlin.math.floor
@@ -89,7 +99,7 @@ internal fun GearPage(view: SagaView, actions: SagaActions, paying: Boolean) {
         modifier = Modifier.testTag("saga_gear_bonus"),
     )
     SagaNote(say("Your gold: {gold}", "gold" to jsNum(floor(gear.gold * 100) / 100)), Modifier.testTag("saga_gear_gold"))
-    LookPart(gear.hero.looks, actions.look)
+    LookPart(gear.hero, actions.look)
     gear.waiting?.let { PickCard(it, actions.pickGear) }
 
     SagaHeading(say("Worn and carried"))
@@ -291,66 +301,100 @@ private fun Fold(text: String, tag: String, open: Boolean, spoken: String = text
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LookPart(looks: Map<String, Int>, onLook: (key: String, value: Int) -> Unit) {
+private fun LookPart(hero: HeroLook, onLook: (key: String, value: Int) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val say = screenText()
     Fold(say("Change your look"), "saga_look", open) { open = !open }
     if (!open) return
-    val art = rememberHeroArt()
+    LookRows(hero, rememberHeroArt(), onLook)
+}
+
+/** One row of six for each look. Each choice is the head of the hero with that one thing changed, without gear. */
+@Composable
+internal fun LookRows(hero: HeroLook, art: HeroArt?, onLook: (key: String, value: Int) -> Unit) {
+    val say = screenText()
+    val chosen = LanternGear.LOOKS.mapValues { (key, look) -> hero.looks[key] ?: look.default }
     LanternGear.LOOKS.forEach { (key, look) ->
         SagaNote(LOOK_LABELS[key]?.let { say(it) }.orEmpty())
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.selectableGroup(),
-        ) {
+        // No space between the cells: each keeps half of the gap itself, so all of it can be tapped.
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
             look.values.forEach { value ->
-                val colors = when (key) {
-                    "skin" -> art?.skin
-                    "haircolor" -> art?.hair
-                    else -> null
-                }
-                LookChoice(key, value, look.values.last, (looks[key] ?: look.default) == value, colors?.get(value.toString())?.first()) {
-                    onLook(key, value)
-                }
+                // A hero without hair borrows the first hair to show the colours on.
+                val bald = key == "haircolor" && chosen["hair"] == 0
+                val shown = chosen + (if (bald) mapOf("hair" to 1) else emptyMap()) + (key to value)
+                LookChoice(
+                    key, value, look.values.last, chosen[key] == value, art, HeroLook(hero.classId, looks = shown),
+                    Modifier.weight(1f),
+                ) { onLook(key, value) }
             }
         }
     }
 }
 
+/** A small picture of [shown]; until the drawing is here its number. */
 @Composable
-private fun LookChoice(key: String, value: Int, last: Int, selected: Boolean, swatch: Color?, onPick: () -> Unit) {
+private fun LookChoice(
+    key: String,
+    value: Int,
+    last: Int,
+    selected: Boolean,
+    art: HeroArt?,
+    shown: HeroLook,
+    modifier: Modifier,
+    onPick: () -> Unit,
+) {
     val none = key == "hair" && value == 0
     val say = screenText()
     val label = if (none) say("None") else "$value"
     val name = LOOK_LABELS[key]?.let { say(it) }.orEmpty()
     val spoken = if (none) say("{look}: None", "look" to name)
     else say("{look} {value} of {last}", "look" to name, "value" to value, "last" to last)
-    Row(
-        Modifier
+    Box(
+        modifier
             .testTag("saga_look_${key}_$value")
             .selectable(selected = selected, role = Role.RadioButton, onClick = onPick)
-            .heightIn(min = 48.dp)
-            .widthIn(min = 48.dp)
             .semantics { contentDescription = spoken },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        if (swatch != null) {
-            Box(
-                Modifier
-                    .size(24.dp)
-                    .background(swatch, CircleShape)
-                    .border(if (selected) 2.dp else 1.dp, if (selected) OptiRootTokens.Gold else OptiRootTokens.Line, CircleShape),
-            )
+        Box(
+            Modifier
+                .padding(3.dp)
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(CardShape)
+                .background(OptiRootTokens.Panel)
+                .border(
+                    if (selected) 2.dp else OptiDims.CARD_BORDER.dp,
+                    if (selected) OptiRootTokens.Accent else OptiRootTokens.Line,
+                    CardShape,
+                )
+                .padding(3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (art != null) {
+                LookPicture(
+                    art, shown, if (key == "face") HERO_CLOSE else HERO_FACE,
+                    Modifier.fillMaxWidth().aspectRatio(1f).testTag("saga_look_picture_${key}_$value"),
+                )
+            } else {
+                Text(label, color = OptiRootTokens.Ink, fontSize = 13.sp, textAlign = TextAlign.Center)
+            }
         }
-        Text(
-            if (selected) "[$label]" else label,
-            color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-        )
+        if (selected) CheckMark(Modifier.align(Alignment.TopEnd).testTag("saga_look_mark_${key}_$value"))
+    }
+}
+
+/** The round mark of the chosen tile. Drawn, so it says nothing: the choice is already read as selected. */
+@Composable
+private fun CheckMark(modifier: Modifier) {
+    Canvas(modifier.size(18.dp)) {
+        drawCircle(OptiRootTokens.Accent)
+        val tick = Path().apply {
+            moveTo(size.width * 0.27f, size.height * 0.52f)
+            lineTo(size.width * 0.43f, size.height * 0.68f)
+            lineTo(size.width * 0.74f, size.height * 0.34f)
+        }
+        drawPath(tick, OptiSelectorTokens.ToastBg, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -74,7 +74,7 @@ object PackCheck {
             }
         }
         val source = IdentityHashMap<JsonElement, String>()
-        val book = joinBook(parsed.filterKeys { it.startsWith("en/") }, source)
+        val book = joinBook(parsed.filterKeys { it.startsWith("en/") }, source, manifest.engine)
         checkRefs(book, files, source)
         if (manifest.cover !in files) throw PackError(PackCode.E_REF, manifest.cover)
         checkPlay(book, source)
@@ -301,10 +301,13 @@ object PackCheck {
     private class Many(val of: Kind, val min: Int = 0, val max: Int = Int.MAX_VALUE) : Kind
     private class Shape(vararg val fields: Field) : Kind
 
-    private class Field(val name: String, val kind: Kind, val optional: Boolean = false)
+    private class Field(val name: String, val kind: Kind, val optional: Boolean = false, val engine: Int = 1)
 
     private fun req(name: String, kind: Kind) = Field(name, kind)
     private fun opt(name: String, kind: Kind) = Field(name, kind, optional = true)
+
+    /** An optional field that needs a package of engine 2 (CONTRACT-SAGA.md 7.1). */
+    private fun later(name: String, kind: Kind) = Field(name, kind, optional = true, engine = 2)
 
     private val LOCAL_ID = Regex("[A-Za-z0-9][A-Za-z0-9_]{0,39}")
     private val NAME = Regex("[a-z0-9][a-z0-9_]{0,63}")
@@ -326,33 +329,48 @@ object PackCheck {
             opt("result", outcome), opt("triumph", outcome), opt("cost", outcome), opt("setback", outcome),
             opt("leans", Id),
         )
-        val input = Shape(req("key", Id), req("prompt", line), req("default", line), opt("maxLength", Num(1, 60)))
+        val input = Shape(
+            req("key", Id), req("prompt", line), req("default", line), opt("maxLength", Num(1, 60)), later("pick", Id),
+        )
+        val also = Shape(req("requires", condition), req("text", Text(600)))
         val scene = Shape(
             req("id", Id), req("title", short), req("text", long), opt("picture", PictureName), opt("pictureAlt", line),
             opt("inputs", Many(input, 0, 4)), opt("requires", condition), opt("otherwise", Id),
-            req("choices", Many(choice, 1, 6)),
+            req("choices", Many(choice, 1, 6)), later("also", Many(also, 0, 10)), later("show", Id),
         )
-        val stage = Shape(req("number", Num(1, 20)), req("title", short), req("scenes", Many(Id, 1, 40)))
+        val stage = Shape(
+            req("number", Num(1, 20)), req("title", short), req("scenes", Many(Id, 1, 40)),
+            later("opening", PictureName), later("openingAlt", line), later("ward", Id),
+        )
         val classInfo = Shape(req("id", Id), req("virtue", Id), req("line", line), req("fit", line), req("skill", line))
         val item = Shape(req("id", Id), req("name", short), req("text", line), opt("picture", PictureName))
-        val memory = Shape(req("id", Id), req("line", line))
+        val memory = Shape(req("id", Id), req("line", line), later("picture", PictureName))
         val shade = Shape(
             req("stage", Num(1, 20)), req("name", short), opt("picture", PictureName), opt("pictureAlt", line),
-            req("arrives", long), req("falls", long),
+            req("arrives", long), req("falls", long), later("fallPicture", PictureName), later("fallPictureAlt", line),
         )
-        val find = Shape(req("id", Id), req("text", line))
+        val find = Shape(req("id", Id), req("text", line), later("picture", PictureName))
         val gear = Shape(
             req("id", Id), req("slot", Id), req("virtue", Id), opt("rare", Bool), req("name", short), req("text", line),
         )
+        val village = Shape(req("at", Num(0, 1_000_000)), req("picture", PictureName), req("pictureAlt", line))
+        val finder = Shape(
+            req("memory", Id), req("stage", Num(1, 20)), req("line", line), opt("picture", PictureName),
+            opt("pictureAlt", line),
+        )
+        val title = Shape(req("scene", Id), req("choice", Id), req("title", short))
+        val kept = Shape(req("label", short), req("words", Many(Id, 1, 10)))
         return Shape(
             req("title", short), req("prologue", ids), req("stages", Many(stage)), req("scenes", Many(scene)),
             req("shades", Many(shade)), opt("comeback", Id), opt("welcomeBack", Id), opt("roadGoesOn", Id),
             opt("classes", Many(classInfo)), opt("items", Many(item)), opt("memories", Many(memory)),
-            opt("finds", Many(find)), opt("gear", Many(gear)),
+            opt("finds", Many(find)), opt("gear", Many(gear)), later("progress", Many(village)), later("finder", finder),
+            later("titles", Many(title)), later("kept", Many(kept)),
         )
     }
 
-    private fun fits(value: JsonElement, kind: Kind): Boolean = when (kind) {
+    /** [engine] is that of the package; a field that needs a later one is unknown. */
+    private fun fits(value: JsonElement, kind: Kind, engine: Int): Boolean = when (kind) {
         is Text -> string(value).let { it != null && it.length >= 1 && it.length <= kind.max && clean(it) }
         Id -> string(value).let { it != null && LOCAL_ID.matches(it) }
         PictureName -> string(value).let { it != null && NAME.matches(it) }
@@ -360,17 +378,21 @@ object PackCheck {
             (value.content == "true" || value.content == "false")
         is Num -> whole(value).let { it != null && it >= kind.min && it <= kind.max }
         is Many -> value is JsonArray && value.size >= kind.min && value.size <= kind.max &&
-            value.all { fits(it, kind.of) }
+            value.all { fits(it, kind.of, engine) }
         is Shape -> value is JsonObject &&
             value.keys.all { key -> kind.fields.any { it.name == key } } &&
             kind.fields.all { field ->
                 val inner = value[field.name]
-                if (inner == null) field.optional else fits(inner, field.kind)
+                if (inner == null) field.optional else field.engine <= engine && fits(inner, field.kind, engine)
             }
     }
 
     /** Joins the story files, in path order. [source] remembers the file of every row and field. */
-    private fun joinBook(parts: Map<String, JsonElement>, source: IdentityHashMap<JsonElement, String>): JsonObject {
+    private fun joinBook(
+        parts: Map<String, JsonElement>,
+        source: IdentityHashMap<JsonElement, String>,
+        engine: Int,
+    ): JsonObject {
         fun bad(ok: Boolean, where: String = "") {
             if (!ok) throw PackError(PackCode.E_SHAPE, where)
         }
@@ -382,7 +404,7 @@ object PackCheck {
             bad(part is JsonObject, path)
             for ((key, value) in part as JsonObject) {
                 val field = shape.fields.firstOrNull { it.name == key }
-                bad(field != null && fits(value, field.kind), path)
+                bad(field != null && field.engine <= engine && fits(value, field.kind, engine), path)
                 source[value] = path
                 if (field!!.kind is Many) {
                     val list = lists.getOrPut(key) { ArrayList() }
@@ -412,6 +434,7 @@ object PackCheck {
         bad(shadeStages == (1..stages.size).map { it.toLong() })
         val gear = book.rows("gear").size
         bad(gear == 0 || gear in 4..100)
+        bad(book.rows("progress").size <= 20 && book.rows("titles").size <= 50 && book.rows("kept").size <= 10)
         bad(book.rows("finds").size <= 200)
         bad(book.rows("items").size <= 100)
         bad(book.rows("memories").size <= 200)
@@ -429,6 +452,8 @@ object PackCheck {
     private val CLASSES = setOf("Warrior", "Mage", "Ranger", "Bard")
     private val VIRTUES = setOf("might", "wit", "grit", "heart")
     private val SLOTS = setOf("hand", "off", "head", "cloak")
+    private val PICKS = setOf("habits", "rewards")
+    private val SHOWS = setOf("items", "helpers", "chronicle")
     private val OUTCOMES = listOf("result", "triumph", "cost", "setback")
 
     private fun checkRefs(book: JsonObject, files: Map<String, ByteArray>, source: IdentityHashMap<JsonElement, String>) {
@@ -469,11 +494,11 @@ object PackCheck {
             string(c["virtue"])?.let { bad(it in VIRTUES, at) }
             bad(((whole(c["min"]) ?: 0L) > 0L) == ("virtue" in c), at)
         }
-        fun picture(o: JsonObject, alt: Boolean = true, at: JsonObject = o) {
-            val name = string(o["picture"]) ?: return
+        fun picture(o: JsonObject, alt: Boolean = true, field: String = "picture") {
+            val name = string(o[field]) ?: return
             val path = "art/$name.webp"
             if (path !in files) throw PackError(PackCode.E_REF, path)
-            bad(!alt || "pictureAlt" in o, at)
+            bad(!alt || "${field}Alt" in o, o)
         }
         for (scene in scenes) {
             picture(scene)
@@ -495,6 +520,42 @@ object PackCheck {
         for (item in book.rows("items")) picture(item, alt = false)
         for (info in book.rows("classes")) bad(info.str("id") in CLASSES && info.str("virtue") in VIRTUES, info)
         for (gear in book.rows("gear")) bad(gear.str("slot") in SLOTS && gear.str("virtue") in VIRTUES, gear)
+
+        // The fields of engine 2 (CONTRACT-SAGA.md 7.1).
+        val words = scenes.flatMapTo(HashSet()) { scene -> scene.rows("inputs").map { it.str("key") } }
+        for (stage in book.rows("stages")) {
+            picture(stage, field = "opening")
+            string(stage["ward"])?.let { bad(it in words, stage) }
+        }
+        for (scene in scenes) {
+            for (input in scene.rows("inputs")) string(input["pick"])?.let { bad(it in PICKS, scene) }
+            string(scene["show"])?.let { bad(it in SHOWS, scene) }
+            for (also in scene.rows("also")) (also["requires"] as? JsonObject)?.let { condition(it, scene) }
+        }
+        for (shade in book.rows("shades")) picture(shade, field = "fallPicture")
+        for (row in book.rows("memories") + book.rows("finds")) picture(row, alt = false)
+        var before = 0L
+        book.rows("progress").forEachIndexed { i, row ->
+            val at = whole(row["at"])!!
+            bad(if (i == 0) at == 0L else at > before, row)
+            before = at
+            picture(row)
+        }
+        (book["finder"] as? JsonObject)?.let { finder ->
+            bad(finder.str("memory") in memories && whole(finder["stage"])!! <= book.rows("stages").size, finder)
+            picture(finder)
+        }
+        val ends = HashSet<Pair<String, String>>()
+        for (title in book.rows("titles")) {
+            val scene = title.str("scene")
+            val choice = title.str("choice")
+            val known = byId[scene]?.rows("choices")?.any { it.str("id") == choice } == true
+            bad(known && ends.add(scene to choice), title)
+        }
+        val kept = HashSet<String>()
+        for (row in book.rows("kept")) {
+            for (key in row.strings("words")) bad(key in words && kept.add(key), row)
+        }
     }
 
     private fun checkPlay(book: JsonObject, source: IdentityHashMap<JsonElement, String>) {
@@ -546,14 +607,18 @@ object PackCheck {
             }
         }
         for ((field, value) in book) {
-            if (value is JsonArray) value.forEach { braces(it, keysIn(field, keys), it) } else braces(value, emptySet(), value)
+            if (value is JsonArray) {
+                value.forEach { braces(it, keysIn(field, keys), it) }
+            } else {
+                braces(value, if (field == "finder") keys else emptySet(), value)
+            }
         }
     }
 
     // ---------------------------------------------------------------- hero
 
     /** Lists and fields whose texts the apps do not fill in. */
-    private val AS_IS = setOf("stages", "gear", "finds", "inputs", "skill", "pictureAlt")
+    private val AS_IS = setOf("stages", "gear", "finds", "inputs", "skill", "pictureAlt", "fallPictureAlt", "titles", "kept")
 
     private val COLOUR = Regex("#[0-9a-fA-F]{6}|(skin|hair|v)[0-2]")
     private val LAYER_KEYS = setOf("box", "back", "front", "trim")

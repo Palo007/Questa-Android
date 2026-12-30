@@ -110,9 +110,13 @@ object PackLang {
             },
             progress = book.progress.mapIndexed { i, p -> p.copy(pictureAlt = text("progress/$i/pictureAlt", p.pictureAlt, 300)) },
             finder = book.finder?.let {
-                it.copy(pictureAlt = text("finder/pictureAlt", it.pictureAlt, 300), line = text("finder/line", it.line, 300))
+                it.copy(
+                    pictureAlt = optional("finder/pictureAlt", it.pictureAlt, 300),
+                    line = text("finder/line", it.line, 300),
+                )
             },
             titles = book.titles.mapIndexed { i, t -> t.copy(title = text("titles/$i/title", t.title, 80)) },
+            kept = book.kept.mapIndexed { i, k -> k.copy(label = text("kept/$i/label", k.label, 80)) },
         )
     }
 

@@ -36,6 +36,7 @@ import com.example.text.tr
 import com.example.ui.SAVE_FAILED_TOAST
 import com.example.ui.settings.deleteFailedSave
 import com.example.ui.settings.saveFile
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,6 +82,9 @@ class SagaViewModel(
     private val prefs = SagaPrefs.forApp(app)
     private val loaded = MutableStateFlow<SagaRepository?>(null)
     private val _isOpen = MutableStateFlow(false)
+
+    /** Another one after Android had put the app away, the same after a turn of the phone. */
+    val opening: String = UUID.randomUUID().toString()
 
     val enabled: StateFlow<Boolean> = prefs.enabled
 

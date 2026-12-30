@@ -155,7 +155,8 @@ class SagaFullRoadTest {
             )
             game.copy(
                 startDay = days.first().day, days = days, heroClass = LanternClass(classId, 0, 1),
-                strikes = listOf(
+                // Every finished task left a hit, here at no Shade.
+                strikes = days.flatMap { day -> day.tasks.map { LanternRow(day.day, it.first, listOf(LanternHit(1, "0", 0))) } } + listOf(
                     LanternRow(days.last().day, "", listOf(LanternHit(9, "$LANTERN_ROAD:5", 0))),
                     LanternRow(days.last().day, "h1", listOf(LanternHit(2, "$LANTERN_ROAD:5", 0))),
                     LanternRow(days.last().day, "h2", listOf(LanternHit(3, "$LANTERN_ROAD:5", 0), LanternHit(9, "0", -1))),
@@ -257,8 +258,8 @@ class SagaFullRoadTest {
         assertEquals("dead strikes and lost tasks do not count", listOf("Task h2", "Task h1"), v.helpers)
         assertEquals(listOf("Tea"), v.rewards)
         assertEquals(setOf("Task h1", "Task h2"), v.tasks.map { it.title }.toSet())
-        assertEquals(140, v.doneTasks)
-        assertEquals(book.progress.last { it.at <= 140 }.picture, v.village!!.name)
+        assertEquals("seven a day, and h1, h2 and the lost one", 143, v.doneTasks)
+        assertEquals(book.progress.last { it.at <= 143 }.picture, v.village!!.name)
         assertEquals(FindView(book.finds[3].text, book.finds[3].picture), v.today.find)
         assertEquals(book.finder!!.picture, v.today.finder!!.name)
         assertEquals(book.finder!!.line, v.today.finderLine)
@@ -313,12 +314,11 @@ class SagaFullRoadTest {
         assertEquals(where, 2L, game().tale.content)
         assertEquals(where, 12, v.fallen.size)
         val summary = v.summary!!
-        assertEquals(where, 12 to 140, summary.fallen to summary.tasks)
+        assertEquals(where, 12 to 143, summary.fallen to summary.tasks)
         assertEquals(where, 20, summary.days)
         assertTrue(where, summary.title in shownBook.titles.map { it.title })
-        assertEquals(where, 3, summary.stays.size)
-        assertNotNull(where, summary.light)
-        assertNotNull(where, summary.promise)
+        assertEquals(where, shownBook.kept.map { it.label }, summary.kept.map { it.label })
+        assertEquals(where, listOf(1, 3, 1), summary.kept.map { it.words.size })
     }
 
     @Test

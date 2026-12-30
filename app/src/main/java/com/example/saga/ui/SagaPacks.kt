@@ -1,17 +1,18 @@
 package com.example.saga.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -23,6 +24,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -34,6 +36,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.saga.PackBook
@@ -102,6 +105,11 @@ enum class StoryState(val line: String, vararg steps: StoryStep) {
     val steps: List<StoryStep> = steps.toList()
 }
 
+// A story that comes with the app always stays. In everything else it is a story like any other.
+private fun builtIn(id: String) = id == LANTERN_ROAD
+
+private val LEAVES = setOf(StoryStep.UNINSTALL, StoryStep.FORGET)
+
 /** One card of the page. */
 data class StoryRow(
     val id: String,
@@ -118,7 +126,8 @@ data class StoryRow(
     /** The languages of a story that is on and has its files here; else none. */
     val languages: Set<String> = emptySet(),
 ) {
-    val steps: List<StoryStep> get() = state.steps.filter { it != StoryStep.RESTART || begun }
+    val steps: List<StoryStep>
+        get() = state.steps.filter { if (it == StoryStep.RESTART) begun else !builtIn(id) || it !in LEAVES }
 
     fun label(step: StoryStep) = if (step == StoryStep.PLAY && begun) "Continue this story" else step.label
 }
@@ -250,7 +259,6 @@ internal fun StoriesPage(
     stories: List<StoryRow>, work: PackWork, actions: StoryActions, speak: Speak = Speak(), onPlay: (id: String) -> Unit,
 ) {
     val say = screenText()
-    SagaHeading(say("Stories"))
     work.question?.let {
         InstallQuestion(it, work.busy, speak, actions)
         return
@@ -477,7 +485,6 @@ private fun languageName(code: String): String {
  * Only when a story here or, on a device that wants it, the screens have more than one language.
  * A chosen one stays listed when no story has it any more.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LanguageRow(stories: List<StoryRow>, speak: Speak, onPick: (String) -> Unit) {
     val choice = speak.choice
@@ -491,29 +498,46 @@ private fun LanguageRow(stories: List<StoryRow>, speak: Speak, onPick: (String) 
     SagaCard(Modifier.testTag("saga_language")) {
         Text(say("Language"), color = OptiRootTokens.Ink, fontWeight = FontWeight.Bold)
         SagaNote(say("For the whole app and the stories, on this device only."))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.selectableGroup(),
-        ) {
-            (listOf("", PackLang.EN) + others).forEach { code ->
-                val selected = choice == code
-                val label = if (code.isEmpty()) say("Same as this device") else languageName(code)
-                val spoken = say("Language: {language}", "language" to label)
-                Text(
-                    if (selected) "[$label]" else label,
-                    color = if (selected) OptiRootTokens.Gold else OptiRootTokens.Muted,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier
-                        .testTag("saga_language_${code.ifEmpty { "device" }}")
-                        .selectable(selected = selected, role = Role.RadioButton) { onPick(code) }
-                        .heightIn(min = 48.dp)
-                        .widthIn(min = 72.dp)
-                        .wrapContentHeight()
-                        .semantics { contentDescription = spoken },
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val codes = listOf(PackLang.EN) + others
+            // As many columns of at least 110 dp as fit, never more than there are languages.
+            val columns = ((maxWidth + 6.dp) / 116.dp).toInt().coerceIn(1, codes.size)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LanguageChoice("", say("Same as this device"), choice == "", Modifier.fillMaxWidth(), onPick)
+                codes.chunked(columns).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { LanguageChoice(it, languageName(it), choice == it, Modifier.weight(1f), onPick) }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun LanguageChoice(code: String, label: String, selected: Boolean, modifier: Modifier, onPick: (String) -> Unit) {
+    val say = screenText()
+    val spoken = say("Language: {language}", "language" to label)
+    Box(
+        modifier
+            .testTag("saga_language_${code.ifEmpty { "device" }}")
+            .clip(CardShape)
+            .background(if (selected) OptiRootTokens.Panel2 else OptiRootTokens.Panel)
+            .border(OptiDims.CARD_BORDER.dp, if (selected) OptiRootTokens.Accent else OptiRootTokens.Line, CardShape)
+            .selectable(selected = selected, role = Role.RadioButton) { onPick(code) }
+            .semantics { contentDescription = spoken }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            if (selected) "\u2713 $label" else label,
+            color = OptiRootTokens.Ink,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

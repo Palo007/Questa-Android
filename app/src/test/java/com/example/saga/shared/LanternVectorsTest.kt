@@ -89,7 +89,14 @@ class LanternVectorsTest {
         val own = input.at("own").takeIf { it !is JsonNull }?.let { game(it) }
         val copy = game(input.at("copy"))
         val result = replaceGame(own, copy, input.long("now"), "NEW", ZoneId.of("UTC"))
-        assertEquals(common(game(out)), common(result))
+        // New in version 2: a new run, also for the strikes that stay.
+        val want = game(out).let { g ->
+            g.copy(
+                strikes = g.strikes.map { row -> row.copy(hits = row.hits.map { it.copy(run = 1) }) },
+                packs = g.packs.map { p -> p.copy(story = p.story?.copy(run = 1)) },
+            )
+        }
+        assertEquals(common(want), common(result))
     }
 
     @Test

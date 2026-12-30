@@ -1,6 +1,7 @@
 package com.example.saga
 
-import com.example.saga.shared.LanternDay
+import com.example.saga.shared.LanternRow
+import com.example.saga.shared.splitRef
 
 /** Small rules of the full saga, the same in the web app (CONTRACT-SAGA.md). They ask the English book only. */
 object SagaRules {
@@ -26,8 +27,15 @@ object SagaRules {
     /** Which picture of `progress` shows for so many finished tasks; -1 = none. */
     fun progress(book: SagaBook, done: Int): Int = book.progress.indexOfLast { it.at <= done }
 
-    /** Finished tasks: one task counts once a day. */
-    fun done(days: List<LanternDay>): Int = days.sumOf { it.tasks.size }
+    /** What was done while a story was played. [tasks]: one task counts once a day. */
+    data class Played(val days: Int, val tasks: Int)
+
+    /** The finished tasks of this [run] of the story [pack]. Every one left a hit with its name, also without a
+     *  Shade; only habits with the difficulty "Log" leave none. */
+    fun played(strikes: List<LanternRow>, pack: String, run: Long): Played {
+        val rows = strikes.filter { row -> row.task.isNotEmpty() && row.hits.any { it.run == run && splitRef(it.target).first == pack } }
+        return Played(rows.distinctBy { it.day }.size, rows.size)
+    }
 
     /** Whether today's find is brought by the finder. [stage] = the one the hero stands in. */
     fun finder(book: SagaBook, memories: Collection<String>, stage: Int): Boolean =

@@ -177,9 +177,17 @@ class SagaExtrasScreenTest {
         assertTrue(top("The fox lays it down.") < top("A blue feather."))
     }
 
+    @Test fun `a finder without a picture still has the line`() {
+        val today = TodayView(find = FindView("A blue feather."), findPack = LANTERN_ROAD, finder = null, finderLine = "A stranger leaves it.")
+        val v = SagaView(ready = true, pack = LANTERN_ROAD, classId = "Bard", next = NextStep.RoadGoesOn, today = today)
+        rule.setContent { SagaScreen(v, book, SagaActions(), onClose = {}) }
+        assertTrue(top("A stranger leaves it.") < top("A blue feather."))
+    }
+
     @Test fun `the journal shows the village and at the end the road so far`() {
         val summary = SagaSummary(
-            days = 7, tasks = 12, fallen = 2, title = "The Long Way", light = "Read", stays = listOf("run", "tea"), promise = "a bath",
+            days = 7, tasks = 12, fallen = 2, title = "The Long Way", 
+            kept = listOf(KeptRow("Your light", listOf("Read")), KeptRow("What stays", listOf("run", "tea"))),
         )
         var v by mutableStateOf(
             SagaView(
@@ -199,7 +207,7 @@ class SagaExtrasScreenTest {
         rule.onNodeWithTag("saga_summary").assertExists()
         listOf(
             "Tvoja doterajšia cesta", "The Long Way", "Dni na ceste: 7", "Hotové úlohy: 12",
-            "Tvoje malé svetielko: Read", "Čo s tebou zostáva: run, tea", "Tvoj sľub sebe: a bath",
+            "Your light", "Read", "What stays", "run", "tea",
         ).forEach { rule.onNodeWithText(it).assertExists() }
     }
 

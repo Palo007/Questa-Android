@@ -12,15 +12,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,13 +47,19 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -53,6 +71,8 @@ import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +85,8 @@ import com.example.saga.Virtue
 import com.example.saga.shared.LANTERN_ROAD
 import com.example.ui.attachments.ZoomMath
 import com.example.ui.theme.OptiRootTokens
+import com.example.ui.theme.OptiSelectorTokens
+import com.example.ui.visuals.NavOnBg
 import com.example.ui.visuals.OptiDims
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,12 +111,138 @@ internal fun SagaButton(
         border = BorderStroke(OptiDims.CARD_BORDER.dp, if (primary && enabled) OptiRootTokens.Accent else OptiRootTokens.Line),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (primary) OptiRootTokens.Accent else OptiRootTokens.Panel,
-            contentColor = if (primary) OptiRootTokens.Bg else OptiRootTokens.Ink,
+            contentColor = if (primary) OptiSelectorTokens.ToastBg else OptiRootTokens.Ink, // the dark text of the web
             disabledContainerColor = OptiRootTokens.Panel,
             disabledContentColor = OptiRootTokens.Muted,
         ),
         contentPadding = if (narrow) PaddingValues(horizontal = 4.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
-    ) { Text(text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+    ) { Text(text, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+}
+
+/**
+ * The one bar on top: Back or Close and what is open. Inside a story ([sparks] not null) also its
+ * sparks and the way to [allStories].
+ */
+@Composable
+internal fun SagaTopBar(
+    title: AnnotatedString,
+    back: String,
+    onBack: () -> Unit,
+    sparks: String?,
+    allStories: String,
+    onAllStories: () -> Unit,
+    insets: WindowInsets,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(OptiSelectorTokens.Nav, OptiRootTokens.Bg)))
+            .drawBehind {
+                val y = size.height - 0.5.dp.toPx()
+                drawLine(OptiRootTokens.Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            }
+            .windowInsetsPadding(insets),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Row(
+            Modifier.widthIn(max = OptiRootTokens.AppWidthPx.dp).fillMaxWidth().padding(start = 4.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("saga_back")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back, tint = OptiRootTokens.Ink)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = OptiRootTokens.Ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (sparks != null) {
+                    Text(
+                        sparks,
+                        color = OptiRootTokens.Gold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("saga_embers"),
+                    )
+                }
+            }
+            if (sparks != null) {
+                Column(
+                    Modifier
+                        .clip(CardShape)
+                        .clickable(role = Role.Button, onClick = onAllStories)
+                        .testTag("saga_stories")
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 64.dp, max = 112.dp) // the title keeps its room with large text
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text("\uD83D\uDCDA", fontSize = 20.sp, modifier = Modifier.clearAndSetSemantics {})
+                    Text(allStories, color = OptiRootTokens.Accent, fontSize = 12.sp, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+/** The pages of a story, with the look of the bar under the tasks (OptiNavBar). */
+@Composable
+internal fun SagaTabBar(insets: WindowInsets, tabs: @Composable RowScope.() -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(OptiSelectorTokens.Nav)
+            .drawBehind { drawLine(OptiRootTokens.Line, Offset(0f, 0.5.dp.toPx()), Offset(size.width, 0.5.dp.toPx()), 1.dp.toPx()) }
+            .windowInsetsPadding(insets),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        // Four names share one line, so very large text grows only so far here.
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+            Row(
+                Modifier
+                    .widthIn(max = OptiRootTokens.AppWidthPx.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .selectableGroup(),
+                content = tabs,
+            )
+        }
+    }
+}
+
+/** One page of the bar. The [icon] is only for the eye: the spoken name is the [label]. */
+@Composable
+internal fun RowScope.SagaTab(label: String, icon: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .weight(1f)
+            .padding(horizontal = 2.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) NavOnBg else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .then(modifier)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(icon, fontSize = 20.sp, modifier = Modifier.clearAndSetSemantics {})
+        Text(
+            label,
+            fontSize = 11.sp,
+            color = if (selected) OptiRootTokens.Accent else OptiRootTokens.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** A small picture above the text that says it all, so it is silent for a screen reader. */

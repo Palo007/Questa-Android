@@ -569,7 +569,7 @@ class PackStore internal constructor(
 
     private companion object {
         /** What packages may ask for. */
-        const val ENGINE = 1
+        const val ENGINE = 2
         const val MANIFEST = "manifest.json"
         const val HERO = "hero.json"
         const val CREDITS = "CREDITS.md"

@@ -461,10 +461,11 @@ class SagaRepositoryTest {
         saga.linkTag("tag1", null)
         assertTrue(saga.importSave(file))
         // A link is taken by its time, so the later unlink stays. The taps of today strike again at the next count.
-        assertEquals(saved.copy(tagLinks = emptyMap(), today = saved.today.copy(strikes = emptyList())), view())
+        assertEquals(saved.copy(tagLinks = emptyMap(), today = saved.today.copy(strikes = emptyList()), doneTasks = 0), view())
         assertEquals(replacing(file), story(saga.exportSave()))
         saga.collectEmbers()
         assertEquals(saved.today, view().today)
+        assertEquals(1, view().doneTasks)
     }
 
     @Test

@@ -217,7 +217,7 @@ internal fun ChroniclePage(view: SagaView) {
         SagaPicture(it.name, it.alt, pack = view.pack)
         if (summary == null) SagaNote("${say("Finished tasks")}: ${view.doneTasks}")
     }
-    summary?.let { SummaryCard(it) }
+    summary?.let { SummaryCard(it, view.pack) }
     if (view.chronicle.isEmpty()) SagaNote(say("Your story starts with the first choice."))
     view.chronicle.forEach { entry ->
         SagaCard {
@@ -246,7 +246,7 @@ internal fun ChroniclePage(view: SagaView) {
 
 /** The road so far, in numbers and in the user's own words. */
 @Composable
-internal fun SummaryCard(s: SagaSummary) {
+internal fun SummaryCard(s: SagaSummary, pack: String) {
     val say = screenText()
     SagaCard(Modifier.testTag("saga_summary"), border = OptiRootTokens.Gold) {
         SagaHeading(say("Your road so far"))
@@ -254,8 +254,9 @@ internal fun SummaryCard(s: SagaSummary) {
         SagaBody("${say("Days on the road")}: ${s.days}")
         SagaBody("${say("Finished tasks")}: ${s.tasks}")
         SagaBody("${say("{Opponents} that fell")}: ${s.fallen}")
-        s.light?.let { SagaBody("${say("Your small light")}: $it") }
-        if (s.stays.isNotEmpty()) SagaBody("${say("What stays with you")}: ${s.stays.joinToString(", ")}")
-        s.promise?.let { SagaBody("${say("Your promise to yourself")}: $it") }
+        s.kept.forEach { row ->
+            SagaNote(story(row.label))
+            row.words.forEach { SagaBody(it) }
+        }
     }
 }

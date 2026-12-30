@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
@@ -20,7 +21,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -56,7 +60,6 @@ import com.example.saga.ui.StoryActions
 import com.example.saga.ui.StoryRow
 import com.example.saga.ui.StoryState
 import com.example.saga.ui.StoryStep
-import com.example.saga.ui.navColumns
 import com.example.saga.ui.problemText
 import com.example.saga.ui.sizeText
 import com.example.saga.ui.storyRows
@@ -203,7 +206,7 @@ class SagaPacksTest {
                 }
             }
         }
-        rule.onNodeWithText("Príbehy").assertExists()
+        rule.onNodeWithText("Príbehy").assertDoesNotExist() // the bar above the page says it
         rule.onNodeWithText("Nainštalované.").assertExists()
         rule.onNodeWithText("Autor: Ann").assertExists()
         rule.onNodeWithContentDescription("Pokračovať v tomto príbehu: The Moss Stair").assertExists()
@@ -214,9 +217,16 @@ class SagaPacksTest {
     private fun tap(tag: String) {
         val (step, id) = tag.removePrefix("saga_").split("_", limit = 2) + ""
         if (step in managed && rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) tap("saga_manage_$id")
-        rule.onNodeWithTag(tag).performScrollTo().performClick()
+        val node = rule.onNodeWithTag(tag)
+        if (tag !in bars) node.performScrollTo()
+        node.performClick()
         rule.waitForIdle()
     }
+
+    private val tabs = listOf("saga_story_tab", "saga_hero", "saga_gear", "saga_chronicle")
+
+    /** What stays in place above and under the page: there is nothing to scroll to. */
+    private val bars = tabs + "saga_back" + "saga_stories"
 
     @Test fun `each state shows its line and its buttons, no others`() {
         var state by mutableStateOf(StoryState.PLAYING)
@@ -253,7 +263,7 @@ class SagaPacksTest {
     }
 
     @Test fun `Manage says what each step means, one card at a time`() {
-        show { listOf(row(StoryState.READY), StoryRow(LANTERN_ROAD, "The Lantern Road", "", StoryState.READY)) }
+        show { listOf(row(StoryState.READY), StoryRow("fern", "The Fern Gate", "", StoryState.READY)) }
         rule.onNodeWithText("Uninstall").assertDoesNotExist()
         tap("saga_manage_moss")
         listOf(
@@ -262,15 +272,36 @@ class SagaPacksTest {
             "Delete the story with your place, gear and finds on all your devices. If you install it again, it starts as new.",
             "Your tasks, gold, level and other stories always stay as they are.",
         ).forEach { rule.onNodeWithText(it).assertExists() }
-        tap("saga_manage_$LANTERN_ROAD")
+        tap("saga_manage_fern")
         rule.onNodeWithTag("saga_uninstall_moss").assertDoesNotExist()
-        rule.onNodeWithTag("saga_uninstall_$LANTERN_ROAD").assertExists()
-        tap("saga_manage_$LANTERN_ROAD")
+        rule.onNodeWithTag("saga_uninstall_fern").assertExists()
+        tap("saga_manage_fern")
         rule.onNodeWithText("Uninstall").assertDoesNotExist()
     }
 
-    @Test fun `the pages stand in even rows`() {
-        assertEquals(listOf(4, 4, 2, 2, 1), listOf(400 to 1f, 360 to 1f, 320 to 1f, 400 to 1.5f, 320 to 2f).map { (w, f) -> navColumns(w, f) })
+    @Test fun `a story that comes with the app is never offered to leave, another one is`() {
+        val leaves = setOf(StoryStep.UNINSTALL, StoryStep.FORGET)
+        StoryState.entries.forEach { state ->
+            val own = StoryRow(LANTERN_ROAD, "The Lantern Road", "", state, begun = true)
+            assertEquals("$state", state.steps.filter { it !in leaves }, own.steps)
+            assertEquals("$state", state.steps, row(state).steps)
+        }
+    }
+
+    @Test fun `the card of the built-in story has no Uninstall and no Forget in any state`() {
+        var state by mutableStateOf(StoryState.PLAYING)
+        show { listOf(StoryRow(LANTERN_ROAD, "The Lantern Road", "", state, begun = true), row(StoryState.READY)) }
+        tap("saga_manage_$LANTERN_ROAD")
+        rule.onNodeWithTag("saga_restart_$LANTERN_ROAD").assertExists()
+        StoryState.entries.forEach {
+            state = it
+            rule.waitForIdle()
+            rule.onNodeWithTag("saga_uninstall_$LANTERN_ROAD").assertDoesNotExist()
+            rule.onNodeWithTag("saga_forget_$LANTERN_ROAD").assertDoesNotExist()
+        }
+        tap("saga_manage_moss")
+        rule.onNodeWithTag("saga_uninstall_moss").assertExists()
+        rule.onNodeWithTag("saga_forget_moss").assertExists()
     }
 
     @Test fun `a package needs a file, the Lantern Road does not`() {
@@ -486,7 +517,52 @@ class SagaPacksTest {
         roomFor(listOf("saga_package_yes", "saga_package_no"))
     }
 
-    @Test fun `the stories open when no story can be played, and Back goes to the road`() {
+    private fun selectedIs(tag: String) = tabs.forEach {
+        val node = rule.onNodeWithTag(it).assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        if (it == tag) node.assertIsSelected() else node.assertIsNotSelected()
+    }
+
+    @Test fun `the bar shows which page is open, and its pages lead back to the story`() {
+        var closed = 0
+        rule.setContent { SagaScreen(SagaView(ready = true), SagaBook(), SagaActions(), { closed++ }) }
+        selectedIs("saga_story_tab")
+        listOf("saga_hero", "saga_gear", "saga_chronicle").forEach {
+            tap(it)
+            selectedIs(it)
+            rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Back")
+            tap("saga_back")
+            selectedIs("saga_story_tab")
+        }
+        tap("saga_hero")
+        tap("saga_story_tab")
+        selectedIs("saga_story_tab")
+        assertEquals(0, closed)
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Close")
+        tap("saga_back")
+        assertEquals(1, closed)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun `the bars stay in reach on a small screen with large text`() {
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                SagaScreen(SagaView(ready = true, embers = 3), SagaBook(title = "The Lantern Road"), SagaActions(), onClose = {})
+            }
+        }
+        bars.forEach {
+            val node = rule.onNodeWithTag(it).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            val bounds = node.getUnclippedBoundsInRoot()
+            assertTrue("$it at $bounds", bounds.left >= 0.dp && bounds.right <= 320.dp)
+        }
+        val widths = tabs.map { rule.onNodeWithTag(it).getUnclippedBoundsInRoot().let { b -> (b.right - b.left).value } }
+        assertEquals(widths.min(), widths.max(), 1f)
+        val page = rule.onNodeWithTag("saga_scroll").getUnclippedBoundsInRoot()
+        assertTrue("the page ends above the bar", page.bottom <= rule.onNodeWithTag("saga_hero").getUnclippedBoundsInRoot().top)
+        assertTrue("and begins under the top bar", page.top >= rule.onNodeWithTag("saga_stories").getUnclippedBoundsInRoot().bottom)
+    }
+
+    @Test fun `the stories page has no tabs, and Back on it closes`() {
         val view = SagaView(ready = true, next = NextStep.None(CanPlay.OFF))
         var closed = 0
         rule.setContent {
@@ -494,10 +570,36 @@ class SagaPacksTest {
         }
         tap("saga_stories")
         rule.onNodeWithTag("saga_story_moss").assertExists()
-        rule.onAllNodesWithText("Stories").assertCountEquals(3) // the title, the button and the heading
+        (tabs + "saga_stories" + "saga_embers").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
+        rule.onAllNodesWithText("Stories").assertCountEquals(1) // the title alone
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Close")
+        tap("saga_back")
+        assertEquals(1, closed)
+    }
+
+    private val begin = SagaBook(title = "The Lantern Road", prologue = listOf("s1"))
+    private val newcomer = SagaView(ready = true, pack = LANTERN_ROAD, book = begin, next = NextStep.Prologue("s1"))
+
+    /** The button of the welcome is part of the page, not of a bar. */
+    private fun allStoriesOfTheWelcome() {
+        rule.onNodeWithTag("saga_stories").assertTextEquals("All stories").performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    @Test fun `before the first start Back on the stories page goes to the welcome`() {
+        var closed = 0
+        rule.setContent {
+            SagaScreen(newcomer, begin, SagaActions(), { closed++ }, stories = listOf(row(StoryState.READY)), storyActions = actions)
+        }
+        (tabs + "saga_embers").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
+        allStoriesOfTheWelcome()
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Back")
         tap("saga_back")
         rule.onNodeWithTag("saga_story_moss").assertDoesNotExist()
+        rule.onNodeWithTag("saga_welcome").assertExists()
         assertEquals("the message of the page is dropped", listOf("drop"), done)
+        assertEquals(0, closed)
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Close")
         tap("saga_back")
         assertEquals(1, closed)
     }
@@ -531,19 +633,25 @@ class SagaPacksTest {
     }
 
     @Test fun `play that did not work, or whose page was left, leads nowhere`() {
-        var view by mutableStateOf(SagaView(ready = true, pack = "fern"))
+        var view by mutableStateOf(newcomer)
         rule.setContent {
-            SagaScreen(view, SagaBook(title = "T"), SagaActions(), {}, stories = listOf(row(StoryState.READY)), storyActions = actions)
+            SagaScreen(view, begin, SagaActions(), {}, stories = listOf(row(StoryState.READY)), storyActions = actions)
         }
-        tap("saga_stories")
+        val moss = SagaView(ready = true, pack = "moss", scene = scene("m1"))
+        allStoriesOfTheWelcome()
         tap("saga_play_moss")
-        view = view.copy(pack = "moss", scene = scene("m1"))
+        view = moss
         rule.waitForIdle()
         rule.onNodeWithTag("saga_story_moss").assertExists()
-        tap("saga_hero")
+        // Only before the first start the list can be left for another page.
+        view = newcomer
+        rule.waitForIdle()
+        tap("saga_back")
+        view = moss
         rule.runOnIdle { enter(true) }
         rule.waitForIdle()
-        rule.onNodeWithText("Scene m1").assertDoesNotExist()
+        rule.onNodeWithTag("saga_next").assertExists()
+        rule.onNodeWithText("Text.").assertDoesNotExist()
         tap("saga_stories")
         rule.onNodeWithTag("saga_story_moss").assertExists()
     }
@@ -560,9 +668,11 @@ class SagaPacksTest {
         work = PackWork(question = PackQuestion(choice(PackKind.NEW)))
         rule.waitForIdle()
         rule.onNodeWithTag("saga_package").assertExists()
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Back")
         tap("saga_back")
         rule.onNodeWithTag("saga_package").assertDoesNotExist()
         rule.onNodeWithTag("saga_story_moss").assertExists()
+        rule.onNodeWithTag("saga_back").assertContentDescriptionEquals("Close")
     }
 
     @Test fun `an open scene does not turn into that of another story`() {
@@ -611,7 +721,11 @@ class SagaPacksTest {
         show { listOf(inLanguages("en", "sk")) }
         rule.onNodeWithText("For the whole app and the stories, on this device only.").assertExists()
         rule.onNodeWithTag("saga_language_device").assertIsSelected().assertHeightIsAtLeast(48.dp)
-        rule.onNodeWithTag("saga_language_en").assertIsNotSelected()
+        rule.onNodeWithTag("saga_language_en").assertIsNotSelected().assertTextEquals("English")
+        rule.onNodeWithTag("saga_language_device").assertTextEquals("\u2713 Same as this device")
+        fun width(tag: String) = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { (it.right - it.left).value }
+        assertEquals("the others share equal columns", width("saga_language_en"), width("saga_language_sk"), 1f)
+        assertTrue(width("saga_language_device") > width("saga_language_en"))
         rule.onNodeWithTag("saga_language_sk").assertContentDescriptionEquals("Language: Slovenčina")
         tap("saga_language_sk")
         tap("saga_language_en")

@@ -32,7 +32,7 @@ class PackSamplesTest {
 
     // A unit test has no platform decoder; the header has been checked before this is asked.
     private fun check(data: ByteArray, installed: PackInstalled?) =
-        PackCheck.check(data, 1, installed) { true }
+        PackCheck.check(data, 2, installed) { true }
 
     private fun installedFrom(p: PackChecked) =
         PackInstalled(p.manifest.id, p.manifest.version, p.manifest.content, p.sha256, p.book)
@@ -70,7 +70,7 @@ class PackSamplesTest {
         assertEquals("${failed.size} of ${all.size} failed", "", failed.joinToString("\n"))
     }
 
-    /** The Lantern Road has more fields than a package may use (CONTRACT-SAGA.md 2). */
+    /** A package of engine 1 may not use the fields of engine 2 (CONTRACT-SAGA.md 7.1). */
     @Test
     fun theFieldsOfTheFullSagaAreRefused() {
         val book = ZipInputStream(ByteArrayInputStream(resource("good-moss.questapack"))).use { zip ->
@@ -110,6 +110,7 @@ class PackSamplesTest {
             "progress" to JsonObject(book + ("progress" to json("[]"))),
             "finder" to JsonObject(book + ("finder" to json("{}"))),
             "titles" to JsonObject(book + ("titles" to json("[]"))),
+            "kept" to JsonObject(book + ("kept" to json("[]"))),
         )
         assertEquals(changed.mapValues { "E_SHAPE" }, changed.mapValues { outcomeOf(it.value) })
     }

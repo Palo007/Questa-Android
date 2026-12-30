@@ -33,7 +33,7 @@ object LanternGear {
         "skin" to Look(1..6, 2),
         "hair" to Look(0..5, 1),
         "haircolor" to Look(1..6, 2),
-        "face" to Look(1..5, 1),
+        "face" to Look(1..6, 1),
     )
 
     /** What the Shade of [stage] in [pack] left behind: the hero takes one. */

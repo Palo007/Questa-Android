@@ -1,6 +1,7 @@
 package com.example.saga
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import com.example.saga.shared.LANTERN_ROAD
 import com.example.saga.shared.LanternGear
 import com.example.saga.ui.HeroArt
 import com.example.saga.ui.HeroShape
+import com.example.saga.ui.LookRows
 import com.example.saga.ui.LocalScreenText
 import com.example.saga.ui.SagaActions
 import com.example.saga.ui.SagaScreen
@@ -100,7 +102,10 @@ class SagaGearTest {
     }
 
     private fun tap(tag: String) {
-        rule.onNodeWithTag(tag).performScrollTo().performClick()
+        val node = rule.onNodeWithTag(tag)
+        // The page tabs sit in a fixed bar, which has nothing to scroll.
+        if (tag !in setOf("saga_hero", "saga_gear", "saga_chronicle")) node.performScrollTo()
+        node.performClick()
         rule.waitForIdle()
     }
 
@@ -162,6 +167,47 @@ class SagaGearTest {
         tap("saga_look_hair_0")
         tap("saga_look_skin_6")
         assertEquals(listOf("look hair 0", "look skin 6"), calls)
+    }
+
+    @Test fun `six faces are offered and the sixth can be picked`() {
+        show()
+        tap("saga_look")
+        (1..6).forEach { rule.onNodeWithContentDescription("Face $it of 6").assertExists() }
+        rule.onNodeWithTag("saga_look_face_7").assertDoesNotExist()
+        tap("saga_look_face_6")
+        assertEquals(listOf("look face 6"), calls)
+    }
+
+    @Test fun `the looks are pictures with the art and numbers without it`() {
+        var art by mutableStateOf<HeroArt?>(null)
+        rule.setContent { Column { LookRows(gear.hero, art) { _, _ -> } } }
+        fun picture(tag: String) = rule.onNodeWithTag("saga_look_picture_$tag", useUnmergedTree = true)
+        fun mark(tag: String) = rule.onNodeWithTag("saga_look_mark_$tag", useUnmergedTree = true)
+        fun names() {
+            val rows = listOf("Skin" to 6, "Hair" to 5, "Hair colour" to 6, "Face" to 6)
+            rows.forEach { (look, last) -> (1..last).forEach { rule.onNodeWithContentDescription("$look $it of $last").assertExists() } }
+            rule.onNodeWithContentDescription("Hair: None").assertExists()
+        }
+        fun marked() {
+            listOf("skin_2", "hair_1", "haircolor_2", "face_1").forEach {
+                rule.onNodeWithTag("saga_look_$it").assertIsSelected()
+                mark(it).assertExists()
+            }
+            rule.onNodeWithTag("saga_look_face_2").assertIsNotSelected()
+            mark("face_2").assertDoesNotExist()
+        }
+        names()
+        marked()
+        picture("face_6").assertDoesNotExist()
+        rule.onNodeWithTag("saga_look_face_6").assertTextEquals("6")
+        rule.onNodeWithTag("saga_look_hair_0").assertTextEquals("None")
+        art = parseHeroArt(artJson())
+        rule.waitForIdle()
+        names()
+        marked()
+        listOf("skin_6", "hair_0", "haircolor_6", "face_6").forEach { picture(it).assertExists() }
+        rule.onAllNodesWithText("6", useUnmergedTree = true).assertCountEquals(0)
+        rule.onAllNodesWithText("None", useUnmergedTree = true).assertCountEquals(0)
     }
 
     // ------------------------------------------------------------ gold
@@ -251,7 +297,7 @@ class SagaGearTest {
         tap("saga_forge_hammer")
         val controls = listOf("saga_look_hair_0", "saga_look_skin_6", "saga_wear_hammer", "saga_attune_hammer_heart", "saga_temper_hammer", "saga_buy_hat")
         for (tag in pages + controls) {
-            val node = rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            val node = rule.onNodeWithTag(tag).apply { if (tag !in pages) performScrollTo() }.assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
             val bounds = node.getUnclippedBoundsInRoot()
             assertTrue("$tag at $bounds", bounds.left >= 0.dp && bounds.right <= 320.dp)
@@ -416,7 +462,7 @@ class SagaGearTest {
         rule.setContent {
             SagaScreen(SagaView(ready = true, pack = "moss", gear = GearView(owned = owned)), SagaBook(), SagaActions(), onClose = {})
         }
-        rule.onNodeWithTag("saga_gear").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_gear").performClick()
         rule.onNodeWithText("From The Lantern Road").assertExists()
         rule.onAllNodesWithText("From ", substring = true).assertCountEquals(1)
     }
@@ -443,7 +489,7 @@ class SagaGearTest {
         val art = parseHeroArt(file.readText())
         val book = SagaContent.load(listOf(File("src/main/assets/${SagaContent.DIR}/gear.json").readText()))
         assertTrue(book.gear.isNotEmpty())
-        val looks = (1..5).map { "hair$it" } + (1..5).map { "face$it" } +
+        val looks = (1..5).map { "hair$it" } + (1..6).map { "face$it" } +
             listOf("hand_l_open", "hand_l_fist", "hand_r_open", "hand_r_fist") +
             listOf("margin_book", "ferry_rope", "window_lantern", "moon_mirror").map { "hand_l_$it" } +
             listOf("kettle_hammer", "question_staff", "first_promise", "porch_lute").map { "hand_r_$it" }

@@ -142,11 +142,21 @@ data class ProgressInfo(val at: Int, val picture: String, val pictureAlt: String
 
 /** Whoever brings the finds, for a hero with [memory] from [stage] on. */
 @Serializable
-data class FinderInfo(val memory: String, val stage: Int, val picture: String, val pictureAlt: String, val line: String)
+data class FinderInfo(
+    val memory: String,
+    val stage: Int,
+    val picture: String? = null,
+    val pictureAlt: String? = null,
+    val line: String,
+)
 
 /** The title of the saga for this [choice]. */
 @Serializable
 data class TitleInfo(val scene: String, val choice: String, val title: String)
+
+/** A line of the summary: [label], and under it the user's words for the keys of [words]. */
+@Serializable
+data class Kept(val label: String, val words: List<String>)
 
 /** Something to wear. [slot] and [virtue] as in `LanternGear`; a [rare] one is only left by a Shade, never sold. */
 @Serializable
@@ -180,6 +190,7 @@ data class SagaBook(
     val progress: List<ProgressInfo> = emptyList(),
     val finder: FinderInfo? = null,
     val titles: List<TitleInfo> = emptyList(),
+    val kept: List<Kept> = emptyList(),
 ) {
     private val byId: Map<String, Scene> by lazy { scenes.associateBy { it.id } }
 
@@ -247,6 +258,7 @@ object SagaContent {
         progress = parts.flatMap { it.progress }.sortedBy { it.at },
         finder = parts.firstNotNullOfOrNull { it.finder },
         titles = parts.flatMap { it.titles },
+        kept = parts.flatMap { it.kept },
     )
 
     /** [files] = file contents, any order. */

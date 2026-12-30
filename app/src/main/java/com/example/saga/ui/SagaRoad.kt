@@ -127,6 +127,11 @@ internal fun RoadPage(view: SagaView, book: SagaBook?, actions: SagaActions, sho
         }
     }
 
+    // The welcome has no bar with it.
+    if (welcome) {
+        SagaButton(say("All stories"), actions.openStories, Modifier.fillMaxWidth().testTag("saga_stories"), primary = false)
+    }
+
     // The welcome stays free of numbers.
     if (!welcome) view.shade?.let { shade ->
         ShadePart(shade, view.pack)

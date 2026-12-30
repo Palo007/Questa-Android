@@ -95,6 +95,9 @@ class SagaScreenTest {
         rule.setContent { SagaScreen(current, begin, SagaActions(), onClose = {}) }
         rule.onNodeWithTag("saga_welcome").assertExists()
         rule.onNodeWithTag("saga_next").assertExists()
+        // The welcome has no bar of pages; its way to the stories is a button of the page.
+        listOf("saga_story_tab", "saga_hero", "saga_embers").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
+        rule.onNodeWithTag("saga_stories").assertTextEquals("All stories")
         listOf("saga_rules", "saga_shade", "saga_today").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
         rule.onNodeWithTag("saga_how").performScrollTo().performClick()
         rule.onNodeWithTag("saga_rules").assertExists()
@@ -104,7 +107,8 @@ class SagaScreenTest {
         current = current.copy(next = NextStep.Prologue("s2"))
         rule.waitForIdle()
         listOf("saga_welcome", "saga_rules").forEach { rule.onNodeWithTag(it).assertDoesNotExist() }
-        listOf("saga_shade", "saga_today").forEach { rule.onNodeWithTag(it).assertExists() }
+        listOf("saga_shade", "saga_today", "saga_story_tab", "saga_hero", "saga_embers", "saga_stories")
+            .forEach { rule.onNodeWithTag(it).assertExists() }
         rule.onNodeWithTag("saga_how").performScrollTo().performClick()
         rule.onNodeWithTag("saga_welcome").assertExists()
         rule.onNodeWithTag("saga_rules").assertExists()
@@ -126,11 +130,15 @@ class SagaScreenTest {
         rule.onNodeWithTag("saga_strip").assertTextContains("Your tasks can light a road. See how.", substring = true)
     }
 
-    @Test fun `the top tabs speak Slovak`() {
+    @Test fun `the bars speak Slovak`() {
         val say = ScreenText("sk", ScreenText.read(File("src/main/assets/lantern-ui/sk.json").readText()))
         rule.setContent { CompositionLocalProvider(LocalScreenText provides say) { SagaScreen(view(), book, SagaActions(), onClose = {}) } }
-        listOf("saga_hero" to "Postava", "saga_gear" to "Výstroj", "saga_chronicle" to "Kronika", "saga_stories" to "Príbehy")
-            .forEach { (tag, text) -> rule.onNodeWithTag(tag).assertTextEquals(text) }
+        listOf(
+            "saga_story_tab" to "Príbeh", "saga_hero" to "Postava", "saga_gear" to "Výstroj", "saga_chronicle" to "Kronika",
+            "saga_stories" to "Všetky príbehy",
+        ).forEach { (tag, text) -> rule.onNodeWithTag(tag).assertTextEquals(text) }
+        rule.onNodeWithTag("saga_stories").performClick()
+        rule.onNodeWithText("Príbehy").assertExists()
     }
 
     @Test fun `it can start on the gear page`() {
@@ -200,7 +208,7 @@ class SagaScreenTest {
         var sent = emptyMap<String, String>()
         show(v, actions = SagaActions(choose = { _, _, words -> sent = words }))
         rule.onNodeWithTag("saga_input_name").performScrollTo().performTextInput("Mist")
-        rule.onNodeWithTag("saga_back").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_back").performClick()
         rule.onNodeWithTag("saga_next").performScrollTo().performClick()
         rule.onNodeWithTag("saga_choice_look").performScrollTo().performClick()
         rule.waitForIdle()
@@ -363,11 +371,11 @@ class SagaScreenTest {
         rule.onNodeWithTag("confirm_yes").assertDoesNotExist()
     }
 
-    @Test fun `the Lantern Road keeps its words, and the stories are one more button`() {
+    @Test fun `the Lantern Road keeps its words, and all stories are one tap away`() {
         rule.setContent { SagaScreen(view().copy(pack = LANTERN_ROAD), book, SagaActions(), onClose = {}) }
         rule.onNodeWithText("The Lantern Road").assertExists()
         rule.onNodeWithText("Chronicle").assertExists()
-        rule.onNodeWithTag("saga_stories").performScrollTo().performClick()
+        rule.onNodeWithTag("saga_stories").performClick()
         rule.onNodeWithTag("saga_install_file").assertExists()
     }
 

@@ -135,7 +135,7 @@ private fun Extras(open: OpenScene, view: SagaView, book: SagaBook) {
                 helpers.forEach { SagaBody(it) }
             }
         }
-        Scene.CHRONICLE -> view.summary?.let { SummaryCard(it) }
+        Scene.CHRONICLE -> view.summary?.let { SummaryCard(it, view.pack) }
     }
 }
 

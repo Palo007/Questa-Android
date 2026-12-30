@@ -270,6 +270,15 @@ private fun paint(shapes: List<HeroShape>, skin: List<Color>?, hair: List<Color>
 /** Head and shoulders in the drawing, for the header. The web app cuts out the same part. */
 internal val HERO_FACE = Rect(44f, 6f, 156f, 118f)
 
+/** The face alone, near enough to tell the faces apart. */
+internal val HERO_CLOSE = Rect(66f, 41f, 134f, 109f)
+
+/** One choice of the looks: the part [box] of the hero. [look] wears nothing, so no packages are read. */
+@Composable
+internal fun LookPicture(art: HeroArt, look: HeroLook, box: Rect, modifier: Modifier = Modifier) {
+    ShapesPicture(remember(art, look) { layers(art, look) }, box, modifier)
+}
+
 /** The hero as he looks now, or only the part [box]. Nothing without the drawings. */
 @Composable
 internal fun HeroPicture(look: HeroLook, modifier: Modifier = Modifier, box: Rect? = null) {

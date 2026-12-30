@@ -1147,7 +1147,7 @@ class SagaRepository(
         if (today.find == null || today.findPack != play.pack.id) return today
         if (!SagaRules.finder(play.book, play.story.memories, stage.number)) return today
         return today.copy(
-            finder = PictureView(finder.picture, finder.pictureAlt),
+            finder = finder.picture?.let { PictureView(it, finder.pictureAlt.orEmpty()) },
             finderLine = SagaContent.fill(finder.line, play.shownWords),
         )
     }
@@ -1157,14 +1157,13 @@ class SagaRepository(
         if (play.book.scenes.none { it.show == Scene.CHRONICLE }) return null
         val saved = play.story.words.map { it.first }.toSet()
         fun word(key: String) = play.shownWords[key]?.takeIf { key in saved && it.isNotBlank() }
+        val played = SagaRules.played(game.strikes, play.pack.id, play.story.run)
         return SagaSummary(
-            days = game.days.count { it.tasks.isNotEmpty() },
-            tasks = SagaRules.done(game.days),
+            days = played.days,
+            tasks = played.tasks,
             fallen = play.story.shades.count { it.fellBy != null },
             title = SagaRules.title(play.shown, play.story.choices.map { it.scene to it.choice }),
-            light = word("companion"),
-            stays = listOf("kept", "kept2", "kept3").mapNotNull(::word),
-            promise = word("treat"),
+            kept = play.shown.kept.map { KeptRow(it.label, it.words.mapNotNull(::word)) }.filter { it.words.isNotEmpty() },
         )
     }
 
@@ -1241,7 +1240,6 @@ class SagaRepository(
             },
             gear = gearView(game, shelf.shown, shelf.books, gold),
             rewards = rewards,
-            doneTasks = SagaRules.done(game.days),
             helpers = SagaRules.helpers(
                 game.strikes.map { row -> row.task to row.hits.filter { it.run != DEAD_RUN }.sumOf { it.strikes } }, titles,
             ),
@@ -1263,6 +1261,7 @@ class SagaRepository(
         // Ids, order and numbers are those of the English book; only the texts differ.
         val book = play.shown
         val words = play.shownWords
+        val done = SagaRules.played(game.strikes, play.pack.id, story.run).tasks
         fun fillText(text: String) = SagaContent.fill(text, words)
         fun fillOutcome(o: Outcome) = o.copy(text = fillText(o.text))
         fun fillChoice(c: Choice) = c.copy(
@@ -1345,7 +1344,8 @@ class SagaRepository(
             finds = play.pack.finds.asReversed().map { it.second }.distinct()
                 .mapNotNull { id -> book.finds.firstOrNull { it.id == id }?.view() },
             today = withFinder(frame.today, play),
-            village = book.progress.getOrNull(SagaRules.progress(play.book, frame.doneTasks))?.let { PictureView(it.picture, it.pictureAlt) },
+            doneTasks = done,
+            village = book.progress.getOrNull(SagaRules.progress(play.book, done))?.let { PictureView(it.picture, it.pictureAlt) },
             summary = summary(game, play),
         )
     }

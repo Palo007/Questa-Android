@@ -201,10 +201,8 @@ internal fun TodayPart(today: TodayView, shade: ShadeView?, words: SagaWords, ca
         SagaCard(Modifier.testTag("saga_find"), border = OptiRootTokens.Gold) {
             SagaNote(say("Found on the {road} today"))
             InStory(today.findPack) {
-                today.finder?.let { f ->
-                    SagaPicture(f.name, f.alt, pack = today.findPack)
-                    SagaNote(story(today.finderLine))
-                }
+                today.finder?.let { f -> SagaPicture(f.name, f.alt, pack = today.findPack) }
+                if (today.finderLine.isNotEmpty()) SagaNote(story(today.finderLine))
                 SmallPicture(it.picture, today.findPack)
                 SagaBody(story(it.text))
             }

@@ -234,6 +234,11 @@ class LanternGearTest {
             assertNull("$key $value", LanternGear.look(game(), key, value, 5))
         }
         assertEquals(LanternLink("hair", "0", 5), LanternGear.look(game(), "hair", "0", 5)!!.hero.single())
+        // Six faces: the last one is saved and read back, there is no seventh.
+        val laughing = LanternGear.look(game(), "face", "6", 5)!!
+        assertEquals(LanternLink("face", "6", 5), laughing.hero.single())
+        assertEquals(6, LanternGear.looks(laughing).getValue("face"))
+        assertNull(LanternGear.look(game(), "face", "7", 5))
     }
 
     @Test
